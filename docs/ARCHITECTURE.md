@@ -1,0 +1,94 @@
+# Architecture
+
+```mermaid
+flowchart LR
+  subgraph Sources
+    CAL[Outlook / Google calendars] -->|sync every 10 min| W
+    BOT[Recall.ai bot in Teams / Meet / Zoom] -->|signed webhook| API
+    UP[Browser upload] --> API
+  end
+  API[FastAPI: API + UI] -->|jobs| PG[(Postgres 16 + pgvector:<br/>data, job queue, vectors, full-text)]
+  W[Workers, N replicas] -->|SKIP LOCKED claim| PG
+  W --> FF[ffmpeg: transcode + trim silence]
+  FF --> STT[STT: Deepgram / AssemblyAI / Whisper-compatible]
+  W --> GW[LLM gateway: Anthropic / OpenAI-compatible / self-hosted]
+  W --> EMB[Local multilingual embeddings]
+  W --> SMTP[Email sharing]
+  API --> GW
+  FS[(Audio volume or object storage)] --- W
+  FS --- API
+```
+
+Two processes from one image. The **API** serves the React UI and JSON endpoints. **Workers** run all slow work
+from a Postgres job queue (`SELECT … FOR UPDATE SKIP LOCKED`): no Redis, no broker, and jobs commit
+atomically with the data they produce. Add workers to scale processing; each job retries 3 times with backoff,
+stale locks are reclaimed, and a meeting that keeps failing is marked failed with the reason shown to its owner.
+
+## Pipeline for one meeting
+
+1. **Capture.** The bot posts the consent message in the meeting chat on joining and uploads the recording
+   when the call ends (webhook, verified with the Svix signature). Uploads require a consent attestation.
+2. **Deduplicate.** sha256 of the file; an identical recording reuses its transcript at zero cost.
+3. **Prepare audio.** ffmpeg converts to 16 kHz mono Opus (24 kbps, about 10 MB per hour) and removes silences
+   longer than 2 s. An offset map restores original timestamps, so the player and citations still line up.
+4. **Transcribe** with diarization and language detection (`language=multi` handles Hindi-English
+   code-switching). Optional PII masking before anything is stored.
+5. **Compact.** Consecutive turns by the same speaker are merged. The LLM sees `id|S1=Name|mm:ss|text`
+   lines with fillers and stutters stripped (the stored transcript keeps them).
+6. **Extract.** One structured-output call returns title, summary, key points, decisions, action items,
+   open questions and speaker names, each item carrying the ids of the lines it is based on.
+7. **Validate in code.**
+   - Items citing nonexistent lines are dropped.
+   - Items with weak word overlap with their cited lines are marked "check this".
+   - Owners must resolve to a speaker or a participant.
+   - Due dates must fall in a plausible window after the meeting.
+   - Duplicates are removed.
+   - Speaker names are accepted only when the cited line contains the name.
+8. **Escalate** to the stronger model only when validation fails badly: at least 2 problems, making up more
+   than 30% of items.
+9. **Index** 900-character windows plus the summary for search, then share by policy.
+
+Meetings longer than about 90K tokens (6+ hours) are split and merged (map-reduce). Shorter meetings go in one
+call, because a single pass sees cross-references that chunking would lose.
+
+## AI engineering
+
+| Technique | Implementation | Effect |
+|---|---|---|
+| Token optimisation | Turn merging, compact line format, filler removal, short ids instead of timestamps in citations | An estimated 50% fewer transcript tokens than raw JSON segments (the benchmark measures it) |
+| One call instead of four | All note sections in a single structured call | Transcript sent once, not four times |
+| Model routing | Haiku 5.5 for extraction and Q&A; Sonnet 5.5 only when validation fails | Expensive model on about 10% of meetings |
+| Prompt caching | Static 950-token system prompt marked `cache_control`; for Q&A, the whole transcript is a cached block, so follow-up questions read it at about 10% of the price | Lower cost and latency on repeat calls |
+| Local response cache | Exact-match cache (sha256 of the full request) for re-runs, reprocessing and translations; purged after 30 days | Repeat work costs $0 |
+| Context optimisation | Q&A on one meeting sends the full transcript (under 30K tokens); across meetings it sends the 8 best chunks from access-filtered hybrid search | Small prompts that still contain the answer |
+| Effort control | `effort: low` for extraction | Fewer thinking tokens |
+| Batch processing | Org policy "Economy": notes go through the Anthropic Message Batches API at 50% off; a poll job finishes them | Half price for non-urgent meetings |
+| Hybrid and self-hosted | Every model is a `provider:model` string. `openai:` works with any OpenAI-compatible server (vLLM, Ollama, Groq, Gemini). Embeddings run locally. Whisper-compatible STT can be self-hosted | No lock-in; data can stay in-house |
+| Observability | Every AI call (LLM, STT, cache hit) is written to `ai_usage` with tokens, cache reads and writes, latency, cost, task and meeting. Shown on the admin page and used by the benchmark | Cost per meeting-hour is measured, not guessed |
+
+## Search and Q&A
+
+Access control is applied **inside SQL before ranking**, so a user never retrieves another user's meeting,
+even indirectly through an answer. Vector similarity (pgvector, 384-dimensional multilingual MiniLM, run
+locally) and Postgres full-text search are merged with reciprocal rank fusion. Q&A citations are checked
+against the keys actually given to the model; invented ones are stripped from the answer.
+
+## Data model (main tables)
+
+`orgs` (policy JSON) · `users` (role, active, encrypted refresh token) · `meetings` (status, notes JSON,
+speaker map, consent record) · `meeting_access` (email, role: owner/editor/viewer) · `segments` ·
+`chunks` (vector + generated tsvector) · `jobs` · `ai_usage` · `llm_cache` · `calendar_events` · `audit_log`.
+
+Schema is created on start (`create_all`, guarded by an advisory lock). Add Alembic before the first schema
+change on live data.
+
+## Scaling
+
+| Load | Shape |
+|---|---|
+| 100 employees (about 650 meeting-hours a month) | 1 VM running API + 1 worker, managed Postgres |
+| 1,000 employees (about 6,500 meeting-hours) | 2 API + 3-4 workers, 8-vCPU Postgres with HA |
+
+A worker spends most of a meeting waiting on STT. Audio prep is ffmpeg at about 100× real time. Each worker
+handles roughly 30-60 meeting-hours per hour. Move audio to S3-compatible storage before running more than
+one host (see DEPLOYMENT).

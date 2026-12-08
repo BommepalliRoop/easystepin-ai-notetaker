@@ -1,0 +1,82 @@
+# EasyStepIn Notes
+
+An AI meeting notetaker for EasyStepIn. It joins Teams, Google Meet and Zoom calls (or takes an uploaded
+recording), transcribes with speaker labels, and produces a summary, decisions, action items with owners and
+due dates, key points and open questions. **Every item links to the exact transcript line it came from**, and
+anything the transcript doesn't support is removed before anyone sees it.
+
+| Brief requirement | Where |
+|---|---|
+| Teams / Meet / Zoom, automated joining and recording with consent | Recall.ai bot posts a consent message on joining; uploads require an explicit consent attestation (`integrations.py`, `worker.py`) |
+| Transcription with speaker identification | Deepgram Nova-3 or AssemblyAI Universal, with diarization; names inferred only with evidence (`stt.py`, `notes.py`) |
+| Summaries, key points, action items (owner + deadline), decisions | One structured LLM call, then grounding validation in code (`notes.py`) |
+| Multilingual | STT auto-detects language and code-switching (Hindi-English); multilingual embeddings; notes in the meeting language or a fixed one; on-demand translation |
+| History, search, AI Q&A | Hybrid search (pgvector + Postgres full-text, fused with RRF) filtered by access rights; Q&A with validated citations (`search.py`) |
+| Automated sharing | Notes emailed to owner or participants by policy; per-meeting sharing with viewer/editor roles |
+| Calendar integration and scheduling | Microsoft Graph and Google Calendar sync; pick meetings to record; schedule Teams/Meet meetings |
+| SSO, RBAC, admin | Microsoft Entra ID and Google OIDC; org admin/member; meeting owner/editor/viewer; admin console |
+| Retention and privacy | Per-org audio and transcript retention, PII masking, external-sharing switch, audit log |
+| Token optimisation, routing, caching, batch, observability | See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#ai-engineering) |
+| Cost analysis | [docs/COST_ANALYSIS.md](docs/COST_ANALYSIS.md) |
+
+## Try it in two minutes (no API keys)
+
+Needs Python 3.12, Node 22 and ffmpeg.
+
+```bash
+uv venv -p 3.12 .venv && uv pip install -r pyproject.toml --extra dev --extra local-embeddings
+```
+
+```bash
+npm --prefix web ci && npm --prefix web run build
+```
+
+```bash
+.venv/bin/python scripts/demo.py
+```
+
+Open http://localhost:8000, sign in as `aman@example.com` and upload `bench/samples/release_review.wav`.
+The demo replaces speech-to-text and the LLM with canned output for that sample, so everything else
+(audio prep, validation, search, permissions, the UI) runs for real. Costs on the admin page are not real.
+
+## Run for real
+
+Copy `.env.example` to `.env`, fill in the keys, then `docker compose up -d --build`.
+Full steps: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+## Tests and benchmark
+
+```bash
+.venv/bin/python -m pytest -q
+```
+
+The suite runs against a real embedded Postgres with pgvector, real ffmpeg, and fake AI providers. It covers
+the full pipeline, access control across users and organisations, escalation, retention, consent, CSRF and
+admin guards.
+
+```bash
+.venv/bin/python bench/run_bench.py --baseline
+```
+
+Runs every recording in `bench/samples` that has a `.ref.json` reference through the real providers in `.env`.
+It reports WER, speaker accuracy, action-item and decision precision/recall, owner and due-date accuracy,
+items removed as unsupported, tokens, cost and time, plus the naive baseline for before/after.
+`python bench/cost_model.py --from bench/results/<file>.json` turns those measurements into monthly costs.
+
+## Layout
+
+```
+backend/app/   config, models, ai (LLM gateway), stt, notes, search, security, integrations, worker, main (API)
+backend/tests/ end-to-end and unit tests
+bench/         benchmark harness, sample meeting, cost model
+web/src/       React UI (brand tokens at the top of styles.css)
+scripts/demo.py
+docs/          architecture, security, cost analysis, deployment
+```
+
+## Status
+
+Verified offline: the whole pipeline, API, permissions and UI (tests plus the demo). **Not yet run against live
+services**, because that needs your keys: Anthropic, Deepgram/AssemblyAI, Recall.ai, Microsoft Graph, Google
+Calendar and SMTP. The adapters follow each provider's documented API; run the benchmark and one real meeting
+per platform before the finale.

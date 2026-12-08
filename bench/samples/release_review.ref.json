@@ -1,0 +1,105 @@
+{
+  "date": "2026-12-08T10:00:00+05:30",
+  "title": "Mobile app release review",
+  "participants": [
+    {
+      "name": "Aman",
+      "email": "aman@example.com"
+    },
+    {
+      "name": "Flo",
+      "email": "flo@example.com"
+    },
+    {
+      "name": "Daniel",
+      "email": "daniel@example.com"
+    }
+  ],
+  "action_items": [
+    {
+      "task": "Fix the payment screen crash on older Android phones",
+      "owner": "Daniel",
+      "due": "2026-12-10"
+    },
+    {
+      "task": "Update the release notes and inform the support team",
+      "owner": "Flo",
+      "due": "2026-12-09"
+    },
+    {
+      "task": "Check with marketing whether new screenshots are needed and share an answer",
+      "owner": "Aman",
+      "due": "2026-12-14"
+    }
+  ],
+  "decisions": [
+    "Move the release to the 27th of December so QA gets a full week"
+  ],
+  "speaker_names": {
+    "S1": "Aman",
+    "S2": "Flo",
+    "S3": "Daniel"
+  },
+  "segments": [
+    {
+      "speaker": "S1",
+      "start": 0.0,
+      "end": 4.531,
+      "text": "Good morning everyone, I'm Aman. Let's do a quick review of the mobile app release."
+    },
+    {
+      "speaker": "S2",
+      "start": 5.131,
+      "end": 12.946,
+      "text": "Hi, Flo here. The new onboarding flow is done, but the payment screen still crashes on older Android phones."
+    },
+    {
+      "speaker": "S3",
+      "start": 13.546,
+      "end": 19.049,
+      "text": "This is Daniel. I looked at the crash yesterday. It's a memory issue in the image cache."
+    },
+    {
+      "speaker": "S1",
+      "start": 19.649,
+      "end": 22.555,
+      "text": "Okay. Daniel, can you fix the crash before Thursday?"
+    },
+    {
+      "speaker": "S3",
+      "start": 23.055,
+      "end": 26.563,
+      "text": "Yes, I'll fix the payment screen crash by Thursday."
+    },
+    {
+      "speaker": "S2",
+      "start": 27.263,
+      "end": 30.708,
+      "text": "Should we still release on the 20th, or wait a week?"
+    },
+    {
+      "speaker": "S1",
+      "start": 31.308,
+      "end": 36.864,
+      "text": "Let's decide now. We will move the release to the 27th of December, so QA gets a full week."
+    },
+    {
+      "speaker": "S2",
+      "start": 37.464,
+      "end": 42.665,
+      "text": "Agreed. I'll update the release notes and inform the support team tomorrow."
+    },
+    {
+      "speaker": "S3",
+      "start": 46.665,
+      "end": 51.509,
+      "text": "One more thing. We still don't know if the marketing team needs new screenshots."
+    },
+    {
+      "speaker": "S1",
+      "start": 52.109,
+      "end": 56.907,
+      "text": "Good point. I'll check with marketing and share an answer by Monday. Thanks everyone."
+    }
+  ]
+}

@@ -1,0 +1,134 @@
+# Cost analysis
+
+> **Status: PROJECTION.** These figures are published unit prices multiplied by estimated token and audio
+> volumes. They are not yet measured on live providers. Running the benchmark with real keys (below) replaces
+> every estimate with measured values, and every number on this page should be refreshed from it before the
+> finale. Prices were checked on 2026-12-08.
+
+## Headline
+
+| | Per 60-min meeting | Per 30-min meeting |
+|---|---|---|
+| Speech-to-text (Deepgram Nova-3, after silence trimming) | $0.2808 | $0.1404 |
+| LLM notes (Haiku 5.5, including 10% escalations to Sonnet 5.5) | $0.0068 | $0.0034 |
+| **Total AI cost** | **$0.2876** | **$0.1438** |
+| Meeting bot (Recall.ai), only for bot-recorded meetings | $0.50 | $0.25 |
+| LLM tokens, input (of which 950 cached system prompt) | ~13,300 | ~7,100 |
+| LLM tokens, output | ~1,800 | ~900 |
+
+Token counts use 1.33 tokens per word. Haiku 5.5's tokenizer counts about 30% more tokens for the same
+text, so the LLM line may be up to 30% low until measured. That is still under one cent per meeting-hour.
+
+**After optimisation, speech-to-text is 97% of AI cost.** The LLM is under one cent per meeting-hour, so
+further LLM savings barely matter. The real levers are the STT provider and how meetings get recorded.
+
+## Before and after optimisation (60-min meeting)
+
+"Naive" is what a straightforward build does: send the raw JSON transcript to Sonnet 5.5 in four separate
+calls (summary, decisions, actions, key points), with no caching and no audio preprocessing.
+
+| | Naive | Optimised | Saving |
+|---|---|---|---|
+| LLM input tokens | 96,160 | 13,279 | 86% |
+| LLM output tokens | 3,200 | 1,800 | 44% |
+| LLM cost | $0.2243 | $0.0068 | 97% |
+| STT cost | $0.3120 | $0.2808 | 10% |
+| **Total AI cost** | **$0.5363** | **$0.2876** | **46%** |
+
+Where the saving comes from:
+
+| Step | Tokens or $ removed |
+|---|---|
+| Compact `id\|speaker\|mm:ss\|text` lines instead of JSON segments with float timestamps | about half the transcript tokens |
+| One structured call instead of four | transcript sent once instead of four times |
+| Haiku 5.5 by default, Sonnet only when grounding validation fails | about 20× cheaper per token on 90% of meetings |
+| Cached system prompt; cached transcript for follow-up Q&A | cache reads at about 10% of the input price |
+| Silence trimming before STT | 10% of audio assumed (the benchmark measures it) |
+| Dedupe identical uploads by sha256; local cache for re-runs and translations | repeat work costs $0 |
+| Economy mode (Batch API) | another 50% off the LLM line, for meetings that can wait a few hours |
+
+## Monthly cost by company size
+
+Assumptions, all in `bench/cost_model.py`:
+
+- 10 hours of meetings per employee per week, with 4 internal attendees per meeting.
+- 60% of meetings recorded, 70% of those by bot.
+- 20 Q&A questions per employee per month.
+
+| Employees | Meeting-hours / month | AI (STT + LLM + Q&A) | Meeting bot | Infrastructure | **Total / month** | Per employee |
+|---|---|---|---|---|---|---|
+| 100 | 650 | $188 | $227 | $135 | **$550** | $5.50 |
+| 500 | 3,248 | $938 | $1,137 | $300 | **$2,375** | $4.75 |
+| 1,000 | 6,495 | $1,877 | $2,273 | $580 | **$4,730** | $4.73 |
+
+Infrastructure covers app VMs, managed Postgres, storage, backups and monitoring at typical cloud list prices.
+The breakdown is in the script. For comparison, commercial AI notetakers list business plans at roughly $10-30 per user per
+month (check current pricing).
+
+## Provider comparison
+
+Speech-to-text, per meeting-hour at published prices:
+
+| Provider / model | Speaker labels | $ / hour |
+|---|---|---|
+| Deepgram Nova-3 (multilingual) | yes | $0.312 |
+| AssemblyAI Universal-3.5 Pro (+ diarization) | yes | $0.230 |
+| AssemblyAI Universal-2 (+ diarization) | yes | $0.170 |
+| OpenAI gpt-4o-mini-transcribe | no | $0.180 |
+| Groq whisper-large-v3-turbo | no | $0.040 |
+
+LLM for the notes call, same tokens, per meeting-hour:
+
+| Model | $ / meeting-hour |
+|---|---|
+| Claude Haiku 5.5 | $0.0022 (+ escalations = $0.0068) |
+| Claude Haiku 4.5 | $0.0223 |
+| Claude Sonnet 5.5 | $0.0446 |
+| Claude Opus 5.5 | $0.0891 |
+| Self-hosted open model (vLLM on one GPU) | fixed GPU cost, about $0 marginal |
+
+At 1,000 employees the whole LLM bill, Q&A included, is about $50 a month, so self-hosting the LLM is a **data-residency
+choice, not a cost one**. The gateway supports it with one setting (`LLM_EXTRACT=openai:<model>` plus
+`OPENAI_BASE_URL`).
+
+## Where to cut next (ranked by money)
+
+1. **The meeting bot, about 48% of the total at 1,000 employees.** Teams, Zoom and Meet can record natively
+   when the licences include it. Pulling those recordings through Microsoft Graph, the Zoom recording API or
+   Google Drive would remove the $0.50/hour bot fee for those meetings. A self-hosted bot is another option,
+   at the cost of maintenance.
+2. **STT choice, about 39%.** AssemblyAI Universal-3.5 Pro is 26% cheaper than Deepgram Nova-3 at list price.
+   Pick on measured WER and speaker accuracy for Indian-English and Hindi-English audio, not on price alone.
+   Run the benchmark with both.
+3. **Economy (batch) mode** halves the LLM line. That is small in dollars but free to turn on.
+
+## Unit prices and sources
+
+| Item | Price used | Source |
+|---|---|---|
+| Claude Haiku 5.5 | $0.10 / $0.50 per M tokens in/out; cache read $0.01; $0.50 / $2.50 above 100K prompt tokens | Anthropic model table (via the Claude API skill, cached 2026-11-03) |
+| Claude Sonnet 5.5 | $2 / $10 | same |
+| Claude Opus 5.5 | $4 / $20 | same |
+| Batch API | 50% off | Anthropic docs |
+| Deepgram Nova-3 multilingual | $0.0052 / min | deepgram.com/pricing |
+| AssemblyAI Universal-3.5 Pro / Universal-2 | $0.21 / $0.15 per hour + $0.02 diarization | assemblyai.com/pricing |
+| Groq whisper-large-v3-turbo | $0.04 / hour, 10 s minimum | groq.com/pricing |
+| OpenAI gpt-4o-mini-transcribe | $0.003 / min | OpenAI pricing page |
+| Recall.ai | $0.50 / recording hour | recall.ai/pricing |
+
+All prices are in `backend/app/pricing.py`. **Re-check them on the providers' pages before presenting**:
+prices change, and some third-party sources disagree on whether Deepgram charges extra for diarization.
+
+## Producing measured numbers
+
+1. Put recordings in `bench/samples/` (or a folder you pass with `--cases`). Each recording needs a
+   `<name>.ref.json` reference: a human-checked transcript with speakers, action items and decisions; see the
+   bundled example. Use real meetings with participants' consent, or a public corpus such as AMI.
+2. Add keys to `.env`, then run the benchmark: `python bench/run_bench.py --baseline`.
+3. `bench/results/` gets JSON and markdown with, per recording:
+   - accuracy: WER, speaker accuracy, action-item and decision precision/recall, owner and due-date accuracy, and items removed as unsupported
+   - cost: tokens (input, cache reads and writes, output), cost and processing time, optimised and naive side by side
+4. To get monthly figures from the measurements: `python bench/cost_model.py --from bench/results/<file>.json`.
+
+In production the admin page shows the same metrics live: cost per meeting-hour, cache-hit share, success rate
+and latency, per model and task.

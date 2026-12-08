@@ -1,0 +1,65 @@
+"""Tests run against a real embedded Postgres 16 + pgvector (pgserver) and offline fake AI providers."""
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+
+import pytest
+
+_tmp = Path(tempfile.mkdtemp(prefix="esn-test-"))
+import pgserver  # noqa: E402
+
+_pg = pgserver.get_server(str(_tmp / "pg"), cleanup_mode="stop")
+_uri = _pg.get_uri()  # postgresql://postgres:@/postgres?host=/tmp/...
+os.environ.update({
+    "DATABASE_URL": _uri.replace("postgresql://", "postgresql+psycopg://"),
+    "STT_PROVIDER": "fake", "EMBED_MODEL": "fake", "LLM_EXTRACT": "fake:fake", "LLM_ESCALATE": "fake:fake",
+    "LLM_QA": "fake:fake", "DEV_LOGIN": "true", "STORAGE_DIR": str(_tmp / "audio"), "SMTP_HOST": "",
+    "SECRET_KEY": "test-secret-key-test-secret-key-123",
+})
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app import ai, stt  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import SessionLocal  # noqa: E402
+
+
+@pytest.fixture(scope="session")
+def tmp():
+    return _tmp
+
+
+@pytest.fixture(scope="session")
+def wav(tmp) -> Path:
+    """3 s tone, 6 s silence, 3 s tone."""
+    p = tmp / "sample.wav"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+                    "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono:d=6", "-f", "lavfi",
+                    "-i", "sine=frequency=660:duration=3", "-filter_complex",
+                    "[0:a]aresample=16000,aformat=channel_layouts=mono[a];[2:a]aresample=16000,"
+                    "aformat=channel_layouts=mono[c];[a][1:a][c]concat=n=3:v=0:a=1", str(p)], check=True)
+    return p
+
+
+@pytest.fixture
+def db():
+    s = SessionLocal()()
+    yield s
+    s.close()
+
+
+def login(email: str, name: str = "") -> TestClient:
+    c = TestClient(app)
+    c.headers["x-requested-with"] = "esn"
+    c.__enter__()
+    r = c.post("/auth/dev-login", json={"email": email, "name": name})
+    assert r.status_code == 200, r.text
+    return c
+
+
+@pytest.fixture(autouse=True)
+def _reset_fakes():
+    yield
+    ai.fake_responder = lambda s, u, sc: {}
+    stt.fake_segments = []

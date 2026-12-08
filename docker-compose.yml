@@ -1,0 +1,42 @@
+# Single-host deployment. Put a TLS-terminating proxy (Caddy, nginx, a cloud load balancer) in front of :8000.
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: easystepin_notes
+      POSTGRES_USER: esn
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U esn -d easystepin_notes"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://esn:${POSTGRES_PASSWORD}@db/easystepin_notes
+      STORAGE_DIR: /data/audio
+    volumes: [audio:/data/audio]
+    ports: ["127.0.0.1:8000:8000"]  # only the TLS proxy on this host reaches it
+    depends_on: { db: { condition: service_healthy } }
+    restart: unless-stopped
+
+  worker:
+    build: .
+    command: ["python", "-m", "app.worker"]
+    healthcheck: { disable: true }  # the image's check is for the API; the worker serves no HTTP
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://esn:${POSTGRES_PASSWORD}@db/easystepin_notes
+      STORAGE_DIR: /data/audio
+    volumes: [audio:/data/audio]
+    depends_on: { db: { condition: service_healthy } }
+    restart: unless-stopped
+    # Scale horizontally: `docker compose up -d --scale worker=4`. Jobs are claimed with SKIP LOCKED.
+
+volumes:
+  pgdata:
+  audio:

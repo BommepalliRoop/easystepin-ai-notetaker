@@ -1,0 +1,588 @@
+"""HTTP API + static web app.  Run: uvicorn app.main:app --app-dir backend"""
+import hashlib
+import json
+from contextlib import asynccontextmanager
+import logging
+import time
+import uuid
+from collections import defaultdict, deque
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Literal
+
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from sqlalchemy import case, func, select, text
+from starlette.middleware.sessions import SessionMiddleware
+
+from . import integrations, notes as notes_mod, search, worker
+from .config import settings
+from .models import (DEFAULT_POLICY, AIUsage, AuditLog, CalendarEvent, Meeting, MeetingAccess, Org, Segment,
+                     User, audit, get_db, init_db, now)
+from .security import current_user, decrypt, encrypt, grant, meeting_for, readable_ids, require_admin
+from .security import router as auth_router
+
+log = logging.getLogger("api")
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    init_db()
+    yield
+
+
+app = FastAPI(title="EasyStepIn Notes", version="1.0.0", docs_url="/api/docs", openapi_url="/api/openapi.json",
+              lifespan=lifespan)
+
+
+# ------------------------------------------------------------------ middleware
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    # CSRF: state-changing API calls must carry a custom header, which browsers never attach cross-site
+    # without a CORS preflight (that we do not allow). Webhooks are authenticated by signature instead.
+    p = request.url.path
+    if (request.method not in ("GET", "HEAD", "OPTIONS") and (p.startswith("/api") or p.startswith("/auth"))
+            and request.headers.get("x-requested-with") != "esn"):
+        return JSONResponse({"detail": "Missing CSRF header"}, status_code=403)
+    resp = await call_next(request)
+    resp.headers.update({
+        "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin",
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+        "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                                   "media-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'",
+    })
+    if settings().is_prod:
+        resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return resp
+
+
+app.add_middleware(SessionMiddleware, secret_key=settings().secret_key, session_cookie="esn_session",
+                   max_age=12 * 3600, same_site="lax", https_only=settings().is_prod)
+app.include_router(auth_router)
+
+_hits: dict[tuple, deque] = defaultdict(deque)
+
+
+def rate_limit(key: tuple, per_minute: int):
+    # ponytail: in-process limiter (per worker); move to the reverse proxy or Redis when scaling out.
+    q, t = _hits[key], time.monotonic()
+    while q and t - q[0] > 60:
+        q.popleft()
+    if len(q) >= per_minute:
+        raise HTTPException(429, "Too many requests, slow down")
+    q.append(t)
+
+
+@app.get("/healthz")
+def healthz(db=Depends(get_db)):
+    db.execute(text("select 1"))
+    return {"ok": True}
+
+
+def ip(request: Request) -> str | None:
+    return request.client.host if request.client else None
+
+
+# ------------------------------------------------------------------ me
+
+@app.get("/api/me")
+def me(user: User = Depends(current_user), db=Depends(get_db)):
+    org = db.get(Org, user.org_id)
+    return {"id": user.id, "email": user.email, "name": user.name, "role": user.role,
+            "org": {"name": org.name, "domain": org.domain},
+            "calendar_connected": bool(user.refresh_token_enc), "auto_join": org.pol("auto_join"),
+            "consent_message": org.pol("consent_message")}
+
+
+# ------------------------------------------------------------------ meetings
+
+def _meeting_row(m: Meeting, role: str) -> dict:
+    n = m.notes or {}
+    return {"id": m.id, "title": m.title, "started_at": m.started_at.isoformat(), "duration_s": m.duration_s,
+            "status": m.status, "platform": m.platform, "source": m.source, "role": role,
+            "language": m.language, "summary": (n.get("summary") or "")[:280],
+            "action_items": len(n.get("action_items") or []), "decisions": len(n.get("decisions") or [])}
+
+
+@app.get("/api/meetings")
+def list_meetings(limit: int = 50, offset: int = 0, user: User = Depends(current_user), db=Depends(get_db)):
+    rows = db.execute(select(Meeting, MeetingAccess.role).join(MeetingAccess, MeetingAccess.meeting_id == Meeting.id)
+                      .where(MeetingAccess.email == user.email, Meeting.org_id == user.org_id)
+                      .order_by(Meeting.started_at.desc()).limit(min(limit, 200)).offset(offset)).all()
+    return [_meeting_row(m, r) for m, r in rows]
+
+
+@app.get("/api/search")
+def search_meetings(q: str, meeting_id: int | None = None, user: User = Depends(current_user), db=Depends(get_db)):
+    rate_limit(("search", user.id), 60)
+    return search.search(db, user, q[:500], limit=20, meeting_id=meeting_id)
+
+
+def _emails(raw: str | list | None) -> list[str]:
+    items = raw if isinstance(raw, list) else (raw or "").replace(";", ",").split(",")
+    out = []
+    for e in items:
+        e = e.strip().lower()
+        if e:
+            if "@" not in e or len(e) > 320:
+                raise HTTPException(422, f"Invalid email: {e}")
+            out.append(e)
+    return list(dict.fromkeys(out))
+
+
+@app.post("/api/meetings")
+async def upload_meeting(request: Request, file: UploadFile = File(...), title: str = Form(""),
+                         participants: str = Form(""), language: str = Form(""), consent: bool = Form(False),
+                         started_at: str = Form(""), user: User = Depends(current_user), db=Depends(get_db)):
+    if not consent:
+        raise HTTPException(422, "Confirm that all participants consented to recording and transcription")
+    ctype = (file.content_type or "").split(";")[0]
+    if not (ctype.startswith("audio/") or ctype.startswith("video/") or ctype == "application/octet-stream"):
+        raise HTTPException(415, "Upload an audio or video file")
+    rate_limit(("upload", user.id), 20)
+    org = db.get(Org, user.org_id)
+    emails = _emails(participants)
+    if not org.pol("share_external"):
+        outside = [e for e in emails if not e.endswith("@" + org.domain)]
+        if outside:
+            raise HTTPException(422, f"External participants are not allowed by policy: {', '.join(outside)}")
+    ext = Path(file.filename or "").suffix.lower()[:8] or ".bin"
+    dest = worker.storage() / f"{uuid.uuid4().hex}{ext if ext.isascii() and ext[1:].isalnum() else '.bin'}"
+    size, h, limit = 0, hashlib.sha256(), settings().max_upload_mb * 1024 * 1024
+    with open(dest, "wb") as f:
+        while chunk := await file.read(1 << 20):
+            size += len(chunk)
+            if size > limit:
+                f.close()
+                dest.unlink(missing_ok=True)
+                raise HTTPException(413, f"File larger than {settings().max_upload_mb} MB")
+            h.update(chunk)
+            f.write(chunk)
+    when = datetime.fromisoformat(started_at) if started_at else now()
+    m = Meeting(org_id=user.org_id, owner_id=user.id, title=title.strip()[:300] or "Untitled meeting",
+                source="upload", platform="upload", started_at=when if when.tzinfo else when.replace(tzinfo=timezone.utc),
+                language=language.strip()[:10] or None, audio_path=str(dest), audio_sha256=h.hexdigest(),
+                participants=[{"email": e, "name": ""} for e in emails],
+                consent={"method": "uploader_attestation", "by": user.email, "at": now().isoformat(),
+                         "text": "Uploader confirmed all participants consented to recording and AI processing."})
+    db.add(m)
+    db.flush()
+    grant(db, m, user.email, "owner")
+    for e in emails:
+        grant(db, m, e, "viewer")
+    worker.enqueue(db, "process_meeting", meeting_id=m.id)
+    audit(db, user, "upload", f"meeting:{m.id}", ip=ip(request), bytes=size)
+    db.commit()
+    return {"id": m.id, "status": m.status}
+
+
+class BotJoin(BaseModel):
+    meeting_url: str = Field(max_length=2000)
+    title: str = Field("", max_length=300)
+    participants: list[str] = []
+
+
+@app.post("/api/meetings/bot")
+def join_with_bot(body: BotJoin, request: Request, user: User = Depends(current_user), db=Depends(get_db)):
+    org = db.get(Org, user.org_id)
+    if org.pol("auto_join") == "off":
+        raise HTTPException(403, "Meeting bots are disabled by your organisation's policy")
+    platform = integrations.detect_platform(body.meeting_url)
+    if not platform or not body.meeting_url.startswith("https://"):
+        raise HTTPException(422, "Paste a Zoom, Microsoft Teams or Google Meet link")
+    m = Meeting(org_id=org.id, owner_id=user.id, title=body.title or f"{platform.title()} meeting", source="bot",
+                platform=platform, meeting_url=body.meeting_url, status="recording",
+                participants=[{"email": e, "name": ""} for e in _emails(body.participants)],
+                consent={"method": "bot_chat_announcement", "text": org.pol("consent_message"), "by": user.email,
+                         "at": now().isoformat()})
+    db.add(m)
+    db.flush()
+    grant(db, m, user.email, "owner")
+    for p in m.participants:
+        grant(db, m, p["email"], "viewer")
+    m.bot_id = integrations.create_bot(body.meeting_url, org.pol("consent_message"))
+    audit(db, user, "bot_join", f"meeting:{m.id}", ip=ip(request), platform=platform)
+    db.commit()
+    return {"id": m.id, "status": m.status}
+
+
+@app.get("/api/meetings/{mid}")
+def get_meeting(mid: int, user: User = Depends(current_user), db=Depends(get_db)):
+    m = meeting_for(db, user, mid)
+    role = db.get(MeetingAccess, (m.id, user.email)).role
+    segs = db.scalars(select(Segment).where(Segment.meeting_id == m.id).order_by(Segment.idx)).all()
+    out = _meeting_row(m, role) | {
+        "notes": m.notes, "speaker_map": m.speaker_map or {}, "participants": m.participants or [],
+        "consent": m.consent, "error": m.error if m.status == "failed" else None,
+        "transcript_purged": m.transcript_purged, "has_audio": bool(m.audio_path),
+        "quality": (m.notes_meta or {}).get("validation"), "escalated": (m.notes_meta or {}).get("escalated"),
+        "segments": [{"id": s.idx, "speaker": s.speaker, "start": s.start, "end": s.end, "text": s.text} for s in segs],
+    }
+    if role == "owner":
+        out["access"] = [{"email": a.email, "role": a.role} for a in
+                         db.scalars(select(MeetingAccess).where(MeetingAccess.meeting_id == m.id))]
+    return out
+
+
+class MeetingPatch(BaseModel):
+    title: str | None = Field(None, max_length=300)
+    speaker_map: dict[str, str] | None = None
+    notes: dict | None = None
+
+
+@app.patch("/api/meetings/{mid}")
+def patch_meeting(mid: int, body: MeetingPatch, user: User = Depends(current_user), db=Depends(get_db)):
+    m = meeting_for(db, user, mid, need="editor")
+    if body.title is not None:
+        m.title = body.title.strip() or m.title
+    if body.speaker_map is not None:
+        m.speaker_map = {k[:20]: v.strip()[:100] for k, v in body.speaker_map.items() if v.strip()}
+    if body.notes is not None:
+        if len(json.dumps(body.notes)) > 200_000:
+            raise HTTPException(413, "Notes too large")
+        m.notes = body.notes
+    search.index_meeting(db, m)
+    audit(db, user, "edit_meeting", f"meeting:{m.id}")
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/meetings/{mid}/reprocess")
+def reprocess(mid: int, user: User = Depends(current_user), db=Depends(get_db)):
+    m = meeting_for(db, user, mid, need="owner")
+    if m.transcript_purged:
+        raise HTTPException(409, "Transcript was deleted by the retention policy")
+    m.status, m.notes = "queued", None
+    worker.enqueue(db, "process_meeting", meeting_id=m.id)
+    db.commit()
+    return {"ok": True}
+
+
+class ShareBody(BaseModel):
+    emails: list[str]
+    role: Literal["viewer", "editor"] = "viewer"
+    send_email: bool = True
+
+
+@app.post("/api/meetings/{mid}/share")
+def share(mid: int, body: ShareBody, request: Request, user: User = Depends(current_user), db=Depends(get_db)):
+    m = meeting_for(db, user, mid, need="owner")
+    org = db.get(Org, user.org_id)
+    emails = _emails(body.emails)
+    if not org.pol("share_external") and any(not e.endswith("@" + org.domain) for e in emails):
+        raise HTTPException(403, "Sharing outside the organisation is disabled by policy")
+    for e in emails:
+        grant(db, m, e, body.role)
+    if body.send_email and m.status == "ready":
+        worker.enqueue(db, "share_notes", meeting_id=m.id, by_user_id=user.id)
+    audit(db, user, "share", f"meeting:{m.id}", ip=ip(request), emails=emails, role=body.role)
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/api/meetings/{mid}/access/{email}")
+def revoke(mid: int, email: str, user: User = Depends(current_user), db=Depends(get_db)):
+    m = meeting_for(db, user, mid, need="owner")
+    acc = db.get(MeetingAccess, (m.id, email.lower()))
+    if acc and acc.role != "owner":
+        db.delete(acc)
+        audit(db, user, "revoke", f"meeting:{m.id}", email=email)
+        db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/meetings/{mid}/stop-bot")
+def stop_bot(mid: int, user: User = Depends(current_user), db=Depends(get_db)):
+    m = meeting_for(db, user, mid, need="owner")
+    if m.bot_id:
+        integrations.stop_bot(m.bot_id)
+        audit(db, user, "bot_stop", f"meeting:{m.id}")
+        db.commit()
+    return {"ok": True}
+
+
+@app.delete("/api/meetings/{mid}")
+def delete_meeting(mid: int, request: Request, user: User = Depends(current_user), db=Depends(get_db)):
+    m = meeting_for(db, user, mid, need="owner")
+    worker.delete_meeting_files(m)
+    audit(db, user, "delete_meeting", f"meeting:{m.id}", ip=ip(request), title=m.title)
+    db.delete(m)
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/meetings/{mid}/audio")
+def audio(mid: int, user: User = Depends(current_user), db=Depends(get_db)):
+    m = meeting_for(db, user, mid)
+    if not m.audio_path or not Path(m.audio_path).exists():
+        raise HTTPException(404, "Audio no longer available (retention policy)")
+    return FileResponse(m.audio_path)
+
+
+class TranslateBody(BaseModel):
+    lang: str = Field(min_length=2, max_length=20)
+
+
+@app.post("/api/meetings/{mid}/translate")
+def translate(mid: int, body: TranslateBody, user: User = Depends(current_user), db=Depends(get_db)):
+    m = meeting_for(db, user, mid)
+    if not m.notes:
+        raise HTTPException(409, "Notes are not ready yet")
+    rate_limit(("llm", user.id), 30)
+    out = notes_mod.translate(db, m.notes, body.lang, org_id=m.org_id, meeting_id=m.id)
+    db.commit()  # persist usage row + cache entry
+    return out
+
+
+@app.get("/api/meetings/{mid}/export.md", response_class=PlainTextResponse)
+def export_md(mid: int, user: User = Depends(current_user), db=Depends(get_db)):
+    m = meeting_for(db, user, mid)
+    n, names = m.notes or {}, m.speaker_map or {}
+    lines = [f"# {m.title}", f"_{m.started_at:%d %b %Y} · {round(m.duration_s / 60)} min_", "", "## Summary",
+             n.get("summary", ""), "", "## Action items"]
+    lines += [f"- [ ] **{names.get(a.get('owner'), a.get('owner')) or 'Unassigned'}**: {a['task']}"
+              + (f" (due {a['due']})" if a.get("due") else "") for a in n.get("action_items", [])]
+    for key, label in (("decisions", "Decisions"), ("key_points", "Key points"), ("open_questions", "Open questions")):
+        lines += ["", f"## {label}"] + [f"- {i['text']}" for i in n.get(key, [])]
+    return "\n".join(lines)
+
+
+class AskBody(BaseModel):
+    question: str = Field(min_length=2, max_length=1000)
+    meeting_id: int | None = None
+
+
+@app.post("/api/ask")
+def ask(body: AskBody, user: User = Depends(current_user), db=Depends(get_db)):
+    rate_limit(("llm", user.id), 30)
+    try:
+        out = search.ask(db, user, body.question, body.meeting_id)
+    except PermissionError:
+        raise HTTPException(404, "Meeting not found")
+    db.commit()
+    return out
+
+
+@app.get("/api/action-items")
+def my_action_items(user: User = Depends(current_user), db=Depends(get_db)):
+    """Open action items across the user's meetings, with the ones owned by the user first."""
+    ms = db.scalars(select(Meeting).where(Meeting.id.in_(readable_ids(user)), Meeting.status == "ready")
+                    .order_by(Meeting.started_at.desc()).limit(100)).all()
+    me_tokens = {t for t in (user.name or "").lower().split() if len(t) > 2} | {user.email.split("@")[0].lower()}
+    out = []
+    for m in ms:
+        names = m.speaker_map or {}
+        for i, a in enumerate((m.notes or {}).get("action_items", [])):
+            if a.get("done"):
+                continue
+            owner = names.get(a.get("owner"), a.get("owner")) or ""
+            out.append({"meeting_id": m.id, "meeting": m.title, "index": i, "task": a["task"], "owner": owner,
+                        "due": a.get("due"), "mine": bool(me_tokens & set(owner.lower().split()))})
+    return sorted(out, key=lambda x: (not x["mine"], x["due"] or "9999"))
+
+
+# ------------------------------------------------------------------ calendar
+
+@app.get("/api/calendar")
+def calendar(user: User = Depends(current_user), db=Depends(get_db)):
+    evs = db.scalars(select(CalendarEvent).where(CalendarEvent.user_id == user.id, CalendarEvent.end > now())
+                     .order_by(CalendarEvent.start).limit(100)).all()
+    return [{"id": e.id, "title": e.title, "start": e.start.isoformat(), "end": e.end.isoformat(),
+             "platform": e.platform, "join_url": e.join_url, "record": e.record, "meeting_id": e.meeting_id,
+             "attendees": len(e.attendees or [])} for e in evs]
+
+
+class RecordToggle(BaseModel):
+    record: bool
+
+
+@app.post("/api/calendar/{eid}/record")
+def toggle_record(eid: int, body: RecordToggle, user: User = Depends(current_user), db=Depends(get_db)):
+    ev = db.get(CalendarEvent, eid)
+    if not ev or ev.user_id != user.id:
+        raise HTTPException(404)
+    org = db.get(Org, user.org_id)
+    if body.record and org.pol("auto_join") == "off":
+        raise HTTPException(403, "Meeting bots are disabled by policy")
+    ev.record = body.record
+    if body.record and ev.platform and not ev.meeting_id:
+        worker.schedule_bot(db, user, org, ev)
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/calendar/sync")
+def calendar_sync(user: User = Depends(current_user), db=Depends(get_db)):
+    if not user.refresh_token_enc:
+        raise HTTPException(409, "Sign in with Microsoft or Google to connect your calendar")
+    worker.sync_user_calendar(db, user)
+    return {"ok": True}
+
+
+class NewEvent(BaseModel):
+    title: str = Field(max_length=300)
+    start: datetime
+    minutes: int = Field(30, ge=5, le=600)
+    attendees: list[str] = []
+    record: bool = True
+
+
+@app.post("/api/calendar/events")
+def schedule_meeting(body: NewEvent, user: User = Depends(current_user), db=Depends(get_db)):
+    if not user.refresh_token_enc:
+        raise HTTPException(409, "Connect your calendar first")
+    access, rotated = integrations._token(user.idp, decrypt(user.refresh_token_enc))
+    if rotated:
+        user.refresh_token_enc = encrypt(rotated)
+    start = body.start if body.start.tzinfo else body.start.replace(tzinfo=timezone.utc)
+    ev = integrations.create_event(user.idp, access, body.title, start, body.minutes, _emails(body.attendees))
+    row = CalendarEvent(org_id=user.org_id, user_id=user.id, external_id=ev["external_id"], title=body.title,
+                        start=start, end=start + timedelta(minutes=body.minutes), join_url=ev["join_url"],
+                        platform=integrations.detect_platform(ev["join_url"]), record=body.record,
+                        attendees=[{"email": e, "name": ""} for e in _emails(body.attendees)])
+    db.add(row)
+    db.flush()
+    if row.record and row.platform:
+        worker.schedule_bot(db, user, db.get(Org, user.org_id), row)
+    db.commit()
+    return {"id": row.id, "join_url": row.join_url}
+
+
+# ------------------------------------------------------------------ admin
+
+class Policy(BaseModel):
+    auto_join: Literal["off", "organizer_opt_in", "all"]
+    consent_message: str = Field(min_length=20, max_length=600)
+    audio_retention_days: int = Field(ge=0, le=3650)
+    transcript_retention_days: int = Field(ge=1, le=3650)
+    auto_share: Literal["off", "owner", "participants"]
+    share_external: bool
+    redact_pii: bool
+    processing_mode: Literal["standard", "batch"]
+    summary_language: str = Field(min_length=2, max_length=10)
+
+
+@app.get("/api/admin/policy")
+def get_policy(admin: User = Depends(require_admin), db=Depends(get_db)):
+    return DEFAULT_POLICY | (db.get(Org, admin.org_id).policy or {})
+
+
+@app.put("/api/admin/policy")
+def put_policy(body: Policy, request: Request, admin: User = Depends(require_admin), db=Depends(get_db)):
+    org = db.get(Org, admin.org_id)
+    before = DEFAULT_POLICY | (org.policy or {})
+    org.policy = body.model_dump()
+    audit(db, admin, "policy_update", f"org:{org.id}", ip=ip(request),
+          changed={k: [before.get(k), v] for k, v in org.policy.items() if before.get(k) != v})
+    db.commit()
+    return org.policy
+
+
+@app.get("/api/admin/users")
+def users(admin: User = Depends(require_admin), db=Depends(get_db)):
+    return [{"id": u.id, "email": u.email, "name": u.name, "role": u.role, "active": u.active,
+             "last_login": u.last_login.isoformat() if u.last_login else None}
+            for u in db.scalars(select(User).where(User.org_id == admin.org_id).order_by(User.email))]
+
+
+class UserPatch(BaseModel):
+    role: Literal["admin", "member"] | None = None
+    active: bool | None = None
+
+
+@app.patch("/api/admin/users/{uid}")
+def patch_user(uid: int, body: UserPatch, request: Request, admin: User = Depends(require_admin), db=Depends(get_db)):
+    u = db.get(User, uid)
+    if not u or u.org_id != admin.org_id:
+        raise HTTPException(404)
+    if u.id == admin.id and (body.role == "member" or body.active is False):
+        raise HTTPException(409, "You cannot demote or disable yourself")
+    if body.role:
+        u.role = body.role
+    if body.active is not None:
+        u.active = body.active
+    audit(db, admin, "user_update", f"user:{u.id}", ip=ip(request), **body.model_dump(exclude_none=True))
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/admin/usage")
+def usage(days: int = 30, admin: User = Depends(require_admin), db=Depends(get_db)):
+    since = now() - timedelta(days=min(days, 365))
+    w = (AIUsage.org_id == admin.org_id, AIUsage.created_at >= since)
+    by = db.execute(select(AIUsage.task, AIUsage.provider, AIUsage.model, func.count(),
+                           func.sum(AIUsage.input_tokens), func.sum(AIUsage.cache_read_tokens),
+                           func.sum(AIUsage.cache_write_tokens), func.sum(AIUsage.output_tokens),
+                           func.sum(AIUsage.audio_seconds), func.sum(AIUsage.cost_usd),
+                           func.avg(AIUsage.latency_ms), func.sum(case((AIUsage.local_cache_hit, 1), else_=0)))
+                    .where(*w).group_by(AIUsage.task, AIUsage.provider, AIUsage.model)).all()
+    day = func.date_trunc("day", AIUsage.created_at)
+    daily = db.execute(select(day, func.sum(AIUsage.cost_usd)).where(*w).group_by(day).order_by(day)).all()
+    mw = (Meeting.org_id == admin.org_id, Meeting.created_at >= since)
+    hours = float(db.scalar(select(func.coalesce(func.sum(Meeting.duration_s), 0)).where(*mw, Meeting.status == "ready")) or 0) / 3600
+    status = dict(db.execute(select(Meeting.status, func.count()).where(*mw).group_by(Meeting.status)).all())
+    total = float(sum(r[9] or 0 for r in by))
+    ready, failed = status.get("ready", 0), status.get("failed", 0)
+    return {
+        "days": days, "total_cost_usd": round(total, 4), "meeting_hours": round(hours, 2),
+        "cost_per_meeting_hour": round(total / hours, 4) if hours else None,
+        "meetings": status, "success_rate": round(ready / (ready + failed), 4) if ready + failed else None,
+        "by_model": [{"task": r[0], "provider": r[1], "model": r[2], "calls": r[3], "input_tokens": r[4] or 0,
+                      "cache_read_tokens": r[5] or 0, "cache_write_tokens": r[6] or 0, "output_tokens": r[7] or 0,
+                      "audio_minutes": round((r[8] or 0) / 60, 1), "cost_usd": round(float(r[9] or 0), 4),
+                      "avg_latency_ms": int(r[10] or 0), "local_cache_hits": r[11] or 0} for r in by],
+        "daily": [{"day": d.date().isoformat(), "cost_usd": round(float(c or 0), 4)} for d, c in daily],
+    }
+
+
+@app.get("/api/admin/audit")
+def audit_log(limit: int = 200, admin: User = Depends(require_admin), db=Depends(get_db)):
+    rows = db.execute(select(AuditLog, User.email).outerjoin(User, User.id == AuditLog.user_id)
+                      .where(AuditLog.org_id == admin.org_id).order_by(AuditLog.id.desc()).limit(min(limit, 1000))).all()
+    return [{"at": a.created_at.isoformat(), "user": e, "action": a.action, "target": a.target, "detail": a.detail,
+             "ip": a.ip} for a, e in rows]
+
+
+# ------------------------------------------------------------------ webhooks
+
+@app.post("/webhooks/recall")
+async def recall_webhook(request: Request, db=Depends(get_db)):
+    body = await request.body()
+    if not integrations.verify_svix(settings().recall_webhook_secret, request.headers, body):
+        raise HTTPException(401, "Bad signature")
+    ev = json.loads(body)
+    data = ev.get("data") or {}
+    bot_id = (data.get("bot") or {}).get("id")
+    code = ((data.get("data") or {}).get("code") or ev.get("event", "")).split(".")[-1]
+    m = db.scalar(select(Meeting).where(Meeting.bot_id == bot_id)) if bot_id else None
+    if not m:
+        return {"ok": True}
+    if code in ("in_call_recording", "recording"):
+        m.status = "recording"
+    elif code == "done":
+        worker.enqueue(db, "fetch_bot_recording", meeting_id=m.id)
+    elif code == "fatal":
+        m.status, m.error = "failed", "The meeting bot could not join or record (check waiting room / permissions)."
+    db.commit()
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ web app (built React bundle)
+
+WEB = Path(__file__).resolve().parents[2] / "web" / "dist"
+if WEB.exists():
+    app.mount("/assets", StaticFiles(directory=WEB / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str):
+        if path.startswith(("api/", "auth/", "webhooks/")):
+            raise HTTPException(404)
+        f = (WEB / path).resolve()
+        if path and f.is_file() and WEB in f.parents:
+            hashed = path.startswith("assets/")  # Vite fingerprints these, so they never change
+            return FileResponse(f, headers={"cache-control": "public, max-age=31536000, immutable" if hashed else "no-cache"})
+        return FileResponse(WEB / "index.html", headers={"cache-control": "no-cache"})

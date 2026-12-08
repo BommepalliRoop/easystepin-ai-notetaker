@@ -1,0 +1,119 @@
+# Deployment
+
+Target: one Linux host with Docker, a domain (for example `notes.easystepin.com`) and HTTPS in front.
+That setup handles a few hundred employees. Scaling notes are at the end.
+
+## 1. Accounts and keys
+
+| What | Where | Put in `.env` |
+|---|---|---|
+| Anthropic API | console.anthropic.com → API keys | `ANTHROPIC_API_KEY` |
+| Speech-to-text | AssemblyAI or Deepgram dashboard | `STT_PROVIDER`, `ASSEMBLYAI_API_KEY` or `DEEPGRAM_API_KEY` |
+| Meeting bot | Recall.ai dashboard: API key; add a webhook endpoint `https://<domain>/webhooks/recall` and copy its signing secret | `RECALL_API_KEY`, `RECALL_REGION`, `RECALL_WEBHOOK_SECRET` |
+| Email | Any SMTP relay (Microsoft 365, Google Workspace, SES, SendGrid) | `SMTP_*` |
+
+### Microsoft Entra ID (sign-in + Outlook calendar + Teams meetings)
+
+1. In the Entra admin centre, go to App registrations → New registration. Choose single tenant.
+2. Set the redirect URI to Web: `https://<domain>/auth/callback/microsoft`.
+3. Under Certificates & secrets, create a client secret.
+4. Under API permissions, add Microsoft Graph delegated permissions: `openid`, `email`, `profile`,
+   `offline_access`, `Calendars.ReadWrite`. Then grant admin consent for the organisation.
+5. Put the values in `.env`:
+   - `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET`
+   - `MICROSOFT_TENANT`: the **tenant id**. Don't use `organizations`, or any company's accounts could sign in.
+
+### Google Workspace (optional, for Google sign-in, Calendar and Meet)
+
+1. In Google Cloud console, create an OAuth client of type Web application. Set the redirect URI to
+   `https://<domain>/auth/callback/google`.
+2. Configure the consent screen as Internal, with scopes `openid`, `email`, `profile` and
+   `https://www.googleapis.com/auth/calendar.events`.
+3. Put the values in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+
+## 2. Configure
+
+```bash
+cp .env.example .env
+```
+
+Fill in `.env`. Generate the two secrets:
+
+```bash
+python3 -c "import secrets;print(secrets.token_urlsafe(48))"
+```
+
+```bash
+python3 -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())"
+```
+
+Set at least: `ENV=production`, `BASE_URL`, `POSTGRES_PASSWORD`, `SECRET_KEY`, `FERNET_KEY`,
+`ALLOWED_EMAIL_DOMAINS`, `BOOTSTRAP_ADMINS`. The app refuses to start in production if any security setting
+is missing or weak.
+
+## 3. Start
+
+```bash
+docker compose up -d --build
+```
+
+```bash
+curl -s localhost:8000/healthz
+```
+
+The first build downloads the embedding model (about 120 MB) into the image, so workers never download
+anything at runtime.
+
+## 4. HTTPS
+
+Put a TLS proxy in front of port 8000. With Caddy, the whole `Caddyfile` is:
+
+```
+notes.easystepin.com {
+    reverse_proxy 127.0.0.1:8000
+}
+```
+
+Only ports 80 and 443 should be open to the internet. Recall.ai must be able to reach `/webhooks/recall`.
+
+## 5. First sign-in and policy
+
+Sign in as a `BOOTSTRAP_ADMINS` user, open **Admin → Policy** and set:
+
+- whether the notetaker joins meetings (never, organiser's choice, or all)
+- the consent message
+- retention periods
+- automatic sharing and external sharing
+- PII masking
+- standard or economy processing
+
+Changes are recorded in the audit log.
+
+## Operations
+
+| Task | How |
+|---|---|
+| Logs | `docker compose logs -f api worker`. Every AI call logs model, tokens, cost and latency. |
+| Cost and health | Admin → Usage and cost: cost per meeting-hour, cache share and success rate. |
+| Backups | Nightly `docker compose exec db pg_dump -U esn easystepin_notes \| gzip > backup.sql.gz`, kept off-host. Audio is short-lived (retention), so backing up the database is enough. |
+| Upgrade | `git pull && docker compose up -d --build`. Jobs survive restarts: an interrupted job is reclaimed and retried. |
+| More throughput | `docker compose up -d --scale worker=4` |
+| Failed meeting | The meeting page shows the reason. The owner can press **Process again**, which reuses the stored transcript, so it costs only the LLM call. |
+
+## Scaling beyond one host
+
+- Use managed Postgres 16 with the `vector` extension (Azure Database for PostgreSQL, AWS RDS and Cloud SQL
+  all support it), with encryption at rest and point-in-time recovery.
+- Replace the audio volume with S3-compatible storage (SSE on, lifecycle rule matching the retention policy).
+  File locations come from `worker.storage()`; switching to object storage means changing it plus the
+  few places that read or delete files (upload, the audio endpoint, retention, meeting deletion).
+- Run 2+ API replicas behind the load balancer and add proxy-level rate limits, since the built-in limiter is
+  per process. Run as many workers as the meeting load needs; they coordinate through the database.
+
+## Pre-finale checklist
+
+- [ ] One real Teams, one Meet and one Zoom call recorded by the bot end to end
+- [ ] `python bench/run_bench.py --baseline` on real recordings, with results copied into COST_ANALYSIS.md
+- [ ] Hindi-English code-switched recording tested with both STT providers
+- [ ] Prices in `backend/app/pricing.py` re-checked against provider pages
+- [ ] Brand colours and logo swapped in `web/src/styles.css` and `web/public/favicon.svg`

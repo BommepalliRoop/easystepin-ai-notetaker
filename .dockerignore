@@ -1,0 +1,9 @@
+.venv/
+.demo/
+.env
+.pytest_cache/
+**/__pycache__/
+web/node_modules/
+web/dist/
+bench/results/
+bench/samples/
