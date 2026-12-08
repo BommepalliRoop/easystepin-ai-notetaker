@@ -71,7 +71,7 @@ backend/tests/ end-to-end and unit tests
 bench/         benchmark harness, sample meeting, cost model
 web/src/       React UI (brand tokens at the top of styles.css)
 scripts/demo.py
-docs/          architecture, security, cost analysis, deployment
+docs/          architecture, security, cost analysis, deployment, research notes (docs/RESEARCH.md)
 ```
 
 ## Status
