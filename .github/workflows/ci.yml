@@ -29,5 +29,16 @@ jobs:
           docker compose up -d --build
           curl --retry 30 --retry-delay 2 --retry-all-errors -fsS localhost:8000/healthz
           test -n "$(docker compose ps -q --status running worker)"
+      - name: Silence trimming works with the ffmpeg inside the image
+        run: |
+          docker compose exec -T worker python - <<'PY'
+          import subprocess
+          from app import stt
+          subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=440:duration=3", "-af",
+                          "adelay=10000,apad=pad_dur=8", "/tmp/check.wav"], check=True)
+          out, total, billed, offset = stt.prepare("/tmp/check.wav", "/tmp")
+          print(f"{total:.1f}s -> {billed:.1f}s, file {stt.duration(out):.1f}s")
+          assert billed < 5 and abs(stt.duration(out) - billed) < 0.1
+          PY
       - if: failure()
         run: docker compose logs --tail 100

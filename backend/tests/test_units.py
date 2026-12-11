@@ -1,6 +1,8 @@
+import array
 import base64
 import hashlib
 import hmac
+import subprocess
 import time
 from datetime import date
 
@@ -16,6 +18,46 @@ def test_silence_trim_and_timestamp_mapping(wav, tmp):
     # 3.5 s in trimmed audio is 0.5 s into the second tone, which starts at 9 s in the original
     assert abs(offset(3.5) - (9 - 0.4 + (3.5 - 3.4))) < 0.05
     assert offset(1.0) == 1.0
+
+
+def _loud(path, t):
+    """Is there sound at t seconds? Read by decoding everything, so it does not trust the file's own timestamps."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-ac", "1", "-ar", "16000", "-f", "s16le", "-"],
+                         capture_output=True, check=True).stdout
+    part = array.array("h", raw[int(t * 16000) * 2:int((t + 0.1) * 16000) * 2])
+    return len(part) > 1000 and max(map(abs, part)) > 500
+
+
+def _audio(path, filters, *codec):
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=440:duration=3", "-filter_complex", filters,
+                    *codec, str(path)], check=True)
+    return path
+
+
+def test_recording_that_starts_and_ends_silent(tmp):
+    src = _audio(tmp / "wait.wav", "adelay=10000,apad=pad_dur=8")  # 10 s silence, 3 s tone, 8 s silence
+    out, total, billed, offset = stt.prepare(src, tmp)
+    assert abs(total - 21) < 0.1 and billed < 5 and abs(stt.duration(out) - billed) < 0.1
+    assert [_loud(out, t) for t in (0.3, 1.0, 3.5, 4.1)] == [False, True, True, False]
+    assert abs(offset(1.0) - 10.2) < 0.05
+
+
+def test_recording_with_a_gap_in_its_timestamps(tmp):
+    """Screen recorders and browsers write no audio at all while muted, instead of silence."""
+    src = _audio(tmp / "gap.mka", "asetpts='PTS+if(gt(T,1.5),7,0)/TB'", "-c:a", "pcm_s16le")
+    out, total, billed, offset = stt.prepare(src, tmp)
+    assert abs(total - 10) < 0.1 and abs(stt.duration(out) - billed) < 0.1
+    second = next(t / 10 for t in range(17, 100) if _loud(out, t / 10))
+    assert abs(offset(second) - 8.5) < 0.2
+
+
+def test_silence_starting_just_before_zero_is_not_mispaired(monkeypatch):
+    """ffmpeg reports a slightly negative start when the codec has a lead-in."""
+    err = ("silence_start: -0.0065\nsilence_end: 5.0 | silence_duration: 5\n"
+           "silence_start: 20.0\nsilence_end: 30.0 | silence_duration: 10\n")
+    monkeypatch.setattr(stt.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "", err))
+    keep = stt.speech_intervals("x", 40.0)
+    assert keep == [(0.0, 0.394), (4.6, 20.4), (29.6, 40.0)]
 
 
 def test_merge_turns_and_compact():

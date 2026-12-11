@@ -57,12 +57,16 @@ def duration(path: str | Path) -> float:
     return float(out or 0)
 
 
+# Fills timestamp gaps (muted screen recordings have them) with silence, so that sample position equals time.
+STEADY = "aresample=async=1:first_pts=0"
+
+
 def speech_intervals(path: str | Path, total: float, min_silence=2.0, keep_margin=0.4) -> list[tuple[float, float]]:
     """Intervals to keep. Silences shorter than `min_silence` are left alone; longer ones shrink to 2*margin."""
     err = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af",
-                          f"silencedetect=noise=-35dB:d={min_silence}", "-f", "null", "-"],
+                          f"{STEADY},silencedetect=noise=-35dB:d={min_silence}", "-f", "null", "-"],
                          capture_output=True, text=True).stderr
-    starts = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", err)]
+    starts = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", err)]  # can be just below zero
     ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", err)]
     keep, cur = [], 0.0
     for s, e in zip(starts, ends + [total] * (len(starts) - len(ends))):
@@ -91,6 +95,29 @@ class OffsetMap:
         return round(self.orig_starts[i] + (t - self.trim_starts[i]), 3)
 
 
+RATE = 16000
+
+
+def _cut(decode: list[str], keep: list[tuple[float, float]], encode: list[str]):
+    """Copy only the `keep` seconds from one ffmpeg to another, as raw samples.
+
+    Cutting with ffmpeg's aselect/asetpts filters left the full original length in the file on some Linux builds.
+    Raw samples carry no timestamps, so the result is the same everywhere."""
+    with subprocess.Popen(decode, stdout=subprocess.PIPE) as dec, subprocess.Popen(encode, stdin=subprocess.PIPE) as enc:
+        pos = 0  # samples
+        for a, b in keep:
+            a, b = round(a * RATE), round(b * RATE)
+            for end, wanted in ((a, False), (b, True)):
+                while pos < end and (buf := dec.stdout.read(2 * min(end - pos, 1 << 18))):
+                    pos += len(buf) // 2
+                    if wanted:
+                        enc.stdin.write(buf)
+        while dec.stdout.read(1 << 19):  # drain, so the decoder ends normally
+            pass
+    if dec.returncode or enc.returncode:
+        raise STTError("ffmpeg could not prepare the audio")
+
+
 def prepare(src: str | Path, out_dir: str | Path) -> tuple[Path, float, float, OffsetMap]:
     """Transcode (and maybe trim). Returns (audio_path, original_seconds, billed_seconds, offset_map)."""
     src, out = Path(src), Path(out_dir) / (Path(src).name.split(".")[0] + ".stt.ogg")
@@ -99,12 +126,13 @@ def prepare(src: str | Path, out_dir: str | Path) -> tuple[Path, float, float, O
     kept = sum(b - a for a, b in keep)
     if kept > total * 0.95:  # <5% silence: not worth touching the audio
         keep, kept = [(0.0, total)], total
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(src), "-vn", "-ac", "1", "-ar", "16000"]
-    if len(keep) > 1:
-        expr = "+".join(f"between(t,{a},{b})" for a, b in keep)
-        cmd += ["-af", f"aselect='{expr}',asetpts=N/SR/TB"]
-    cmd += ["-c:a", "libopus", "-b:a", "24k", str(out)]
-    subprocess.run(cmd, check=True)
+    ff, opus = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"], ["-c:a", "libopus", "-b:a", "24k", str(out)]
+    mono = ["-vn", "-ac", "1", "-ar", str(RATE), "-af", STEADY]
+    if keep == [(0.0, total)]:
+        subprocess.run([*ff, "-i", str(src), *mono, *opus], check=True)
+    else:
+        _cut([*ff, "-i", str(src), *mono, "-f", "s16le", "-"], keep,
+             [*ff, "-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", "-", *opus])
     return out, total, kept, OffsetMap(keep)
 
 
