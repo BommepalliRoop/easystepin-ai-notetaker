@@ -30,7 +30,7 @@ anything the transcript doesn't support is removed before anyone sees it.
 
 ## Try it in two minutes (no API keys)
 
-Needs Python 3.12, Node 22 and ffmpeg.
+Needs Python 3.12, Node 24 and ffmpeg.
 
 ```bash
 uv venv -p 3.12 .venv && uv pip install -r pyproject.toml --extra dev --extra local-embeddings
