@@ -1,11 +1,13 @@
 """One meeting = one notetaker, however many attendees turn recording on."""
 import io
 import itertools
+import json
 import re
 import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from pathlib import Path
 
 import docx
 import httpx
@@ -14,6 +16,7 @@ from sqlalchemy import delete, func, select, update
 
 from app import ai, integrations, search, stt, worker
 from app.models import AIUsage, CalendarEvent, Job, Meeting, MeetingAccess, Org, Segment, SessionLocal, User, now
+from app.pricing import stt_cost
 from app.security import encrypt
 from conftest import login
 
@@ -418,6 +421,98 @@ def test_assemblyai_survives_a_blip_and_leaves_nothing_behind(monkeypatch, wav):
     out = stt._assemblyai(wav, None)
     assert [(x.speaker, x.start, x.end, x.text) for x in out.segments] == [("S1", 0.5, 1.5, "Hi")]
     assert calls.count("POST /v2/transcript") == 1 and calls[-1] == "DELETE /v2/transcript/t1"
+
+
+@pytest.fixture
+def sarvam(monkeypatch):
+    """A stand-in for Sarvam's batch API. Returns the requests it received; `sarvam.status` is what polling answers, in order."""
+    class Fake:
+        requests, status, busy = [], [], 0
+        output = {"language_code": "hi-IN", "transcript": "...", "diarized_transcript": {"entries": [
+            {"speaker_id": "SPEAKER_01", "start_time_seconds": 0.5, "end_time_seconds": 1.5, "transcript": " \u0920\u0940\u0915 \u0939\u0948 "},
+            {"speaker_id": "SPEAKER_00", "start_time_seconds": 2, "end_time_seconds": 3, "transcript": "Yes"}]}}
+    fake = Fake()
+    fake.requests, fake.status = [], [httpx.Response(200, json={"job_state": "Completed", "job_details": [
+        {"state": "Success", "outputs": [{"file_name": "0.json"}]}]})]
+
+    def handler(req):
+        fake.requests.append(req)
+        path = req.url.path
+        if fake.busy and path == "/speech-to-text/job/v1":
+            fake.busy -= 1
+            return httpx.Response(429)
+        if path.endswith("/status"):
+            r = fake.status.pop(0)
+            if isinstance(r, Exception):
+                raise r
+            return r
+        if path.endswith("/upload-files"):
+            return httpx.Response(200, json={"upload_urls": {f: {"file_url": "https://blob.test/in?sig=SIGNED"} for f in json.loads(req.content)["files"]}})
+        if path.endswith("/download-files"):
+            return httpx.Response(200, json={"download_urls": {"0.json": {"file_url": "https://blob.test/out?sig=SIGNED"}}})
+        if path == "/out":
+            return httpx.Response(200, json=fake.output)
+        return httpx.Response(201 if path == "/in" else 202, json={"job_id": "j1"})
+    real = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(stt.time, "sleep", lambda s: None)
+    monkeypatch.setattr(stt.settings(), "sarvam_api_key", "test-key")
+    return fake
+
+
+def test_sarvam_survives_a_blip_and_labels_speakers(sarvam, wav):
+    sarvam.status[:0] = [httpx.ConnectError("blip"), httpx.Response(429), httpx.Response(200, json={"job_state": "Running"})]
+    out = stt._sarvam(wav, None)
+    assert [(x.speaker, x.start, x.end, x.text) for x in out.segments] == [("S1", 0.5, 1.5, "\u0920\u0940\u0915 \u0939\u0948"), ("S2", 2, 3, "Yes")]
+    assert out.language == "hi" and stt_cost(out.provider_model, 3600) > stt_cost(stt._sarvam_key("hi"), 3600) > 0
+    up = next(r for r in sarvam.requests if r.url.path == "/in")
+    assert up.headers["content-type"] == "audio/ogg" and up.headers["x-ms-blob-type"] == "BlockBlob"
+    for r in sarvam.requests:  # the key goes to Sarvam, never to the file store
+        assert ("api-subscription-key" in r.headers) == (r.url.host == "api.sarvam.ai")
+    assert sum(r.url.path == "/speech-to-text/job/v1" for r in sarvam.requests) == 1  # paid for once
+
+
+def test_sarvam_waits_its_turn_when_busy(sarvam, wav):
+    """Its limit is shared by every worker, so a full queue must not fail the meeting or hand the audio to someone else."""
+    sarvam.busy = 2
+    assert len(stt._sarvam(wav, "hi").segments) == 2
+    sarvam.busy = 99
+    with pytest.raises(httpx.HTTPError, match="429"):
+        stt._sarvam(wav, "hi")
+
+
+def test_sarvam_failures_fall_back_and_leak_nothing(sarvam, wav, monkeypatch):
+    s = stt.settings()
+    monkeypatch.setattr(s, "stt_provider", "sarvam")
+    monkeypatch.setattr(s, "assemblyai_api_key", "x")
+    monkeypatch.setitem(stt.PROVIDERS, "assemblyai", lambda *a: stt.Transcript([], "fr", "assemblyai:universal-3.5-pro"))
+    assert stt.transcribe(wav, "fr").provider_model.startswith("assemblyai:") and not sarvam.requests  # French: nothing uploaded
+    sarvam.status = [httpx.Response(200, json={"job_state": "Completed", "job_details": [{"state": "API Error", "error_message": "bad audio"}]})]
+    with pytest.raises(stt.STTError, match="bad audio") as e:  # "Completed" can still hold a failed file
+        stt.transcribe(wav, "hi", provider="sarvam")
+    sent = json.loads(next(r for r in sarvam.requests if r.url.path == "/speech-to-text/job/v1").content)["job_parameters"]
+    assert sent["language_code"] == "hi-IN" and sent["with_diarization"] is True
+    assert "test-key" not in str(e.value) and "SIGNED" not in str(e.value)
+    monkeypatch.setattr(stt, "duration", lambda p: 7201.0)
+    with pytest.raises(stt.STTError, match="2 hours"):
+        stt._sarvam(wav, "hi")
+
+
+def test_failed_download_does_not_reveal_the_recording_link(monkeypatch, tmp_path):
+    with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(403))) as c:
+        monkeypatch.setattr(httpx, "stream", c.stream)
+        with pytest.raises(Exception, match="403") as e:
+            integrations.download("https://s3.test/rec.mp4?X-Amz-Signature=SECRET", tmp_path / "rec.mp4")
+    assert "SECRET" not in str(e.value)
+
+
+def test_benchmark_accepts_a_word_in_either_script_but_still_counts_mistakes(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "bench"))
+    from run_bench import wer
+    same = {"ऑफिस": "office"}
+    assert wer("नए ऑफिस में", "नए office में") == pytest.approx(1 / 3)
+    assert wer("नए ऑफिस में", "नए office में", same) == wer("नए ऑफिस में", "नए ऑफिस में", same) == 0
+    assert wer("नए ऑफिस में", "नए official में", same) == pytest.approx(1 / 3)
 
 
 def test_deepgram_is_told_not_to_keep_the_audio(monkeypatch, wav):

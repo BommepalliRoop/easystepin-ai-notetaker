@@ -117,6 +117,7 @@ HINGLISH = {
         "action_items": [{"task": "Call the internet company", "owner": "Rishi", "due": "2026-12-11"},
                          {"task": "Send everyone the new address", "owner": "Lekha", "due": "2026-12-14"}],
         "decisions": ["Move to the new office on the 1st of January"],
+        "same_words": {"ऑफिस": "office", "इंटरनेट": "internet", "कंपनी": "company", "जनवरी": "january"},
     },
 }
 CASES = {"release_review": RELEASE, "portal_planning": PLANNING, "office_move_hinglish": HINGLISH}

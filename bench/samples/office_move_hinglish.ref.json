@@ -27,6 +27,12 @@
   "decisions": [
     "Move to the new office on the 1st of January"
   ],
+  "same_words": {
+    "ऑफिस": "office",
+    "इंटरनेट": "internet",
+    "कंपनी": "company",
+    "जनवरी": "january"
+  },
   "speaker_names": {
     "S1": "Lekha",
     "S2": "Rishi"

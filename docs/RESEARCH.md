@@ -65,6 +65,7 @@ What this implies:
 | **Deepgram Nova-3, multilingual** | **$0.0052 / min** (used) | included (pricing page, 2026-12-11); +$0.002/min applies to live streaming only | Code-switching via `language=multi` |
 | AssemblyAI Universal-3.5 Pro | $0.21 / h | +$0.02 / h standard, +$0.065 / h experimental | Price page captured 2026-11-02 |
 | AssemblyAI Universal-2 | $0.15 / h | +$0.02 / h | |
+| Sarvam Saaras v4, batch | ₹0.49 / min ($0.317 / h) | +₹0.10 / min ($0.065 / h) | 22 Indian languages and English; its FAQ adds 10% for detecting the language. ₹92.78 to the dollar, GST excluded. Read 2026-12-11 |
 | AssemblyAI (old blog) | $0.27 / h flat | | Outdated; ignored |
 | OpenAI gpt-4o-mini-transcribe | $0.003 / min | no | |
 | OpenAI gpt-4o-transcribe | $0.006 / min | no | |
@@ -75,12 +76,20 @@ Sources: [Deepgram pricing](https://deepgram.com/pricing), [Cloudflare Nova-3 li
 [Gladia on Deepgram pricing](https://gladia.io/blog/deepgram-pricing), [AssemblyAI pricing](https://www.assemblyai.com/pricing),
 [AssemblyAI pricing reference](https://www.assemblyai.com/docs/pricing), [OpenAI pricing](https://developers.openai.com/api/docs/pricing),
 [gpt-4o-transcribe-diarize](https://developers.openai.com/api/docs/models/gpt-4o-transcribe-diarize),
+[Sarvam pricing](https://docs.sarvam.ai/api/getting-started/pricing), [Sarvam speech FAQ](https://docs.sarvam.ai/api/speech-to-text/faq),
+[Sarvam data retention](https://docs.sarvam.ai/api/platform/data-retention),
 [Groq pricing](https://groq.com/pricing), [Groq whisper-large-v3-turbo](https://console.groq.com/docs/model/whisper-large-v3-turbo).
 
 **Conclusion:** use Deepgram Nova-3 multilingual or AssemblyAI Universal-3.5 Pro. Both have diarization and
 language detection, and both are wired in. AssemblyAI is about 26% cheaper at list price. Whisper-based
 options are 5-8× cheaper but have no speaker labels, and speaker attribution is scored, so they are a
 fallback only.
+
+**First live result (2026-12-11, one call):** Sarvam Saaras v4 in `codemix` mode, language detected, on the 32-second
+`office_move_hinglish` sample. It misheard no words and gave all 7 turns to the right speaker, 17 seconds after we sent the
+audio. WER is 2.6%, all of it number style ("1st" for "first", "1" for "एक"); it would be 9.0% if "office" for "ऑफिस" counted
+as a mistake, so the benchmark now accepts listed words in either script, for every provider. This is one clean synthetic
+clip: it shows the integration works, not how Sarvam does on real meetings.
 
 ## 3. Meeting bot pricing
 
@@ -139,7 +148,7 @@ Sources: [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing), [V
 
 ## 6. Open questions for the team
 
-- Which STT is more accurate on Indian-English and Hindi-English audio? Benchmark Deepgram against AssemblyAI.
+- Which STT is more accurate on Indian-English and Hindi-English audio? Benchmark AssemblyAI, Deepgram and Sarvam.
 - Does EasyStepIn's Microsoft 365 licence include Teams cloud recording? If so, pulling recordings through
   Graph removes the bot fee for Teams meetings.
 - ~~Brand assets~~ Settled 2026-12-11: logo, colours (sapphire `#0F52BA`, lime `#ACDC04`, coral `#FF6B4A`) and the Outfit font

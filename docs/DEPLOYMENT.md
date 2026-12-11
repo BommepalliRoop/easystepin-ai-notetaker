@@ -8,7 +8,7 @@ That setup handles a few hundred employees. Scaling notes are at the end.
 | What | Where | Put in `.env` |
 |---|---|---|
 | Anthropic API | console.anthropic.com → API keys | `ANTHROPIC_API_KEY` |
-| Speech-to-text | AssemblyAI or Deepgram dashboard | `STT_PROVIDER`, `ASSEMBLYAI_API_KEY` or `DEEPGRAM_API_KEY` |
+| Speech-to-text | AssemblyAI, Deepgram or Sarvam dashboard. For Sarvam, **first** set Settings → Workspace → Data policy → Model APIs to **No retention**: it keeps data indefinitely until you do, and the change does not reach older data | `STT_PROVIDER`, and `ASSEMBLYAI_API_KEY`, `DEEPGRAM_API_KEY` or `SARVAM_API_KEY` |
 | Meeting bot | Recall.ai dashboard: API key; add a webhook endpoint `https://<domain>/webhooks/recall` and copy its signing secret | `RECALL_API_KEY`, `RECALL_REGION`, `RECALL_WEBHOOK_SECRET` |
 | Email | Any SMTP relay (Microsoft 365, Google Workspace, SES, SendGrid) | `SMTP_*` |
 

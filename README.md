@@ -9,7 +9,7 @@ anything the transcript doesn't support is removed before anyone sees it.
 |---|---|
 | Teams / Meet / Zoom, automated joining and recording with consent | Recall.ai bot posts a consent message on joining; uploads require an explicit consent attestation (`integrations.py`, `worker.py`) |
 | One notetaker per meeting | However many attendees turn recording on, one bot joins and everyone invited shares one record; late invitees, reschedules and cancellations follow the calendar (`worker.py`) |
-| Transcription with speaker identification | Deepgram Nova-3 or AssemblyAI Universal, with diarization; names inferred only with evidence (`stt.py`, `notes.py`) |
+| Transcription with speaker identification | AssemblyAI Universal, Deepgram Nova-3 or Sarvam Saaras (Indian languages), with diarization; names inferred only with evidence (`stt.py`, `notes.py`) |
 | Summaries, key points, action items (owner + deadline), decisions | One structured LLM call, then grounding validation in code (`notes.py`) |
 | Multilingual | STT auto-detects language and code-switching (Hindi-English); multilingual embeddings; notes in the meeting language or a fixed one; on-demand translation |
 | History, search, AI Q&A | Hybrid search (pgvector + Postgres full-text, fused with RRF) filtered by access rights; Q&A with validated citations (`search.py`) |
@@ -69,7 +69,8 @@ admin guards.
 Runs every recording in `bench/samples` that has a `.ref.json` reference through the real providers in `.env`.
 The three bundled meetings are synthetic voices: a short review, a planning call full of traps (a rejected idea, a joke
 promise, corrected dates) and a Hindi-English call. They catch regressions; accuracy claims need real recordings.
-It reports WER, speaker accuracy, action-item and decision precision/recall, owner and due-date accuracy,
+`scripts/sarvam_check.py` makes one real Sarvam call on the Hindi-English sample and prints the transcript.
+The benchmark reports WER, speaker accuracy, action-item and decision precision/recall, owner and due-date accuracy,
 items removed as unsupported, tokens, cost and time, plus the naive baseline for before/after.
 `python bench/cost_model.py --from bench/results/<file>.json` turns those measurements into monthly costs.
 
@@ -95,7 +96,7 @@ docs/          architecture, security, cost analysis, deployment, research notes
 
 ## Status
 
-Verified offline: the whole pipeline, API, permissions and UI (tests plus the demo). **Not yet run against live
-services**, because that needs your keys: Anthropic, Deepgram/AssemblyAI, Recall.ai, Microsoft Graph, Google
-Calendar and SMTP. The adapters follow each provider's documented API; run the benchmark and one real meeting
-per platform before the finale.
+Verified offline: the whole pipeline, API, permissions and UI (tests plus the demo). Verified live: one Sarvam call on the
+made-up Hindi-English sample (docs/RESEARCH.md). **Not yet run live**, because that needs your keys: Anthropic, AssemblyAI,
+Deepgram, Recall.ai, Microsoft Graph, Google Calendar and SMTP. Those adapters follow each provider's documented API; run the
+benchmark and one real meeting per platform before the finale.

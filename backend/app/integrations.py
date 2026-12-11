@@ -233,7 +233,8 @@ def verify_svix(secret: str, headers, body: bytes, tolerance_s: int = 300) -> bo
 
 def download(url: str, dest) -> None:
     with httpx.stream("GET", url, timeout=600, follow_redirects=True) as r:
-        r.raise_for_status()
+        if not r.is_success:  # not raise_for_status: it quotes the URL, which is signed, and this text is logged and shown
+            raise RuntimeError(f"the recording could not be downloaded ({r.status_code})")
         with open(dest, "wb") as f:
             for chunk in r.iter_bytes(1 << 20):
                 f.write(chunk)

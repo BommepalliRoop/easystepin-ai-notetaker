@@ -10,7 +10,7 @@ flowchart LR
   API[FastAPI: API + UI] -->|jobs| PG[(Postgres 16 + pgvector:<br/>data, job queue, vectors, full-text)]
   W[Workers, N replicas] -->|SKIP LOCKED claim| PG
   W --> FF[ffmpeg: transcode + trim silence]
-  FF --> STT[STT: Deepgram / AssemblyAI / Whisper-compatible]
+  FF --> STT[STT: AssemblyAI / Deepgram / Sarvam / Whisper-compatible]
   W --> GW[LLM gateway: Anthropic / OpenAI-compatible / self-hosted]
   W --> EMB[Local multilingual embeddings]
   W --> SMTP[Email sharing]

@@ -212,6 +212,72 @@ def _assemblyai(path: Path, language: str | None) -> Transcript:
     return Transcript(segs, j.get("language_code"), "assemblyai:universal-3.5-pro")
 
 
+SARVAM_LANGS = set("en hi bn kn ml mr or pa ta te gu as ur ne kok ks sd sa sat mni brx mai doi".split())
+
+
+def _sarvam_key(language: str | None) -> str:
+    return "sarvam:saaras:v4" + ("" if language else "+detect")  # detecting the language costs extra
+
+
+def _sarvam(path: Path, language: str | None) -> Transcript:
+    """Indian languages and English. Called directly: Sarvam's SDK has no published licence and uploads every file as WAV.
+    Sarvam has no way to delete a job; how long it keeps audio is set in its dashboard (docs/SECURITY.md)."""
+    s = settings()
+    if language and language not in SARVAM_LANGS:
+        raise STTError(f"Sarvam does not support the language '{language}'")
+    if duration(path) > 7200:
+        raise STTError("Sarvam accepts at most 2 hours of audio")
+    base, name = "https://api.sarvam.ai/speech-to-text/job/v1", "meeting.ogg"
+    h = {"api-subscription-key": s.sarvam_api_key}  # for Sarvam only: the file links point at another company's storage
+    with httpx.Client(timeout=300) as c:
+        def call(method, url, **kw) -> httpx.Response:
+            for _ in range(5):  # 429 = not accepted, so asking again can't pay twice; a 5xx might
+                r = c.request(method, url, **kw)
+                if r.status_code != 429:
+                    break
+                time.sleep(15)
+            if r.status_code == 429 or r.status_code >= 500:
+                raise httpx.TransportError(f"busy ({r.status_code})")  # worth another try, like a network blip
+            if not r.is_success:
+                raise STTError(f"sarvam {r.status_code}: {r.text[:300]}")  # never the URL: file links are signed
+            return r
+        job = call("POST", base, headers=h, json={"job_parameters": {
+            "model": "saaras:v4", "mode": s.sarvam_mode, "with_diarization": True,
+            "language_code": {"or": "od"}.get(language, language) + "-IN" if language else "unknown"}}).json()["job_id"]
+        up = call("POST", f"{base}/upload-files", headers=h, json={"job_id": job, "files": [name]}).json()
+        call("PUT", up["upload_urls"][name]["file_url"], content=path.read_bytes(),
+             headers={"x-ms-blob-type": "BlockBlob", "Content-Type": "audio/ogg"})
+        call("POST", f"{base}/{job}/start", headers=h)
+        for _ in range(240):  # up to ~1 h. Slow on purpose: the starter plan allows 20 requests a minute across all workers
+            time.sleep(15)
+            try:
+                j = call("GET", f"{base}/{job}/status", headers=h).json()
+                if j["job_state"].lower() not in ("completed", "failed"):
+                    continue
+                files = j.get("job_details") or []
+                done = next((d for d in files if d.get("state") == "Success" and d.get("outputs")), None)
+                if not done:  # a "completed" job can still hold a failed file
+                    raise STTError(f"sarvam: {next((d['error_message'] for d in files if d.get('error_message')), None) or j.get('error_message') or 'no transcript'}")
+                f = done["outputs"][0]["file_name"]
+                link = call("POST", f"{base}/download-files", headers=h, json={"job_id": job, "files": [f]}).json()
+                out = call("GET", link["download_urls"][f]["file_url"]).json()
+                break
+            except httpx.TransportError:
+                continue  # a blip must not throw away a transcription we already pay for
+        else:
+            raise STTError("sarvam: no result within an hour")
+    entries = (out.get("diarized_transcript") or {}).get("entries") or []
+    if not entries and (out.get("transcript") or "").strip():
+        raise STTError("sarvam returned text without speakers")
+    tags, segs = {}, []
+    for e in entries:
+        tag = tags.setdefault(e["speaker_id"], f"S{len(tags) + 1}")
+        if e["transcript"].strip():
+            segs.append(Seg(tag, e["start_time_seconds"], e["end_time_seconds"], e["transcript"].strip()))
+    found = (out.get("language_code") or "").split("-")[0]
+    return Transcript(segs, {"od": "or"}.get(found, found) or None, _sarvam_key(language))
+
+
 def _openai_compat(path: Path, language: str | None) -> Transcript:
     """Groq / OpenAI / self-hosted Whisper servers. No diarization: every segment is S1."""
     import openai
@@ -235,7 +301,7 @@ def _fake(path: Path, language: str | None) -> Transcript:
     return Transcript([Seg(**d) for d in data], language or "en", "fake:fake")
 
 
-PROVIDERS = {"deepgram": _deepgram, "assemblyai": _assemblyai, "openai_compat": _openai_compat, "fake": _fake}
+PROVIDERS = {"deepgram": _deepgram, "assemblyai": _assemblyai, "sarvam": _sarvam, "openai_compat": _openai_compat, "fake": _fake}
 
 
 def transcribe(path: Path, language: str | None = None, provider: str | None = None) -> Transcript:
@@ -245,9 +311,10 @@ def transcribe(path: Path, language: str | None = None, provider: str | None = N
         return PROVIDERS[name](Path(path), language)
     except (httpx.HTTPError, STTError) as e:
         err = STTError(f"{name}: {e}")
+        # Sarvam is never the spare: it covers fewer languages and can keep audio for good (docs/SECURITY.md).
         spare = next((p for p, key in (("assemblyai", s.assemblyai_api_key), ("deepgram", s.deepgram_api_key))
                       if key and p != name), None)
-        if provider or not s.stt_fallback or not spare or name not in ("assemblyai", "deepgram"):
+        if provider or not s.stt_fallback or not spare or name not in ("assemblyai", "deepgram", "sarvam"):
             raise err from e
         log.warning("%s; using %s instead", err, spare)
         return transcribe(path, language, spare)

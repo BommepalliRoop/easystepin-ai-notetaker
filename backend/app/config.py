@@ -1,4 +1,5 @@
 """All runtime configuration, read from environment variables (see .env.example)."""
+import logging
 import os
 from functools import lru_cache
 from pathlib import Path
@@ -6,6 +7,8 @@ from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 WEB = Path(__file__).resolve().parents[2] / "web" / "dist"  # the built web app
+
+logging.getLogger("httpx").setLevel(logging.WARNING)  # at INFO it logs full URLs, including signed links to recordings
 
 
 class Settings(BaseSettings):
@@ -30,10 +33,12 @@ class Settings(BaseSettings):
     bootstrap_admins: str = ""  # comma list of emails that become org admins on first login
 
     # --- Speech to text ---
-    stt_provider: str = "deepgram"  # deepgram | assemblyai | openai_compat | fake
+    stt_provider: str = "deepgram"  # deepgram | assemblyai | sarvam | openai_compat | fake
     deepgram_api_key: str = ""
     deepgram_model: str = "nova-3"
     assemblyai_api_key: str = ""
+    sarvam_api_key: str = ""
+    sarvam_mode: str = "codemix"  # English words in Latin script, Hindi in Devanagari | transcribe | translit | verbatim
     openai_stt_base_url: str = "https://api.groq.com/openai/v1"
     openai_stt_api_key: str = ""
     openai_stt_model: str = "whisper-large-v3-turbo"

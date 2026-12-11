@@ -54,6 +54,7 @@ results, AI answers and administrators.
 | OAuth refresh tokens | Encrypted with Fernet (AES-128-CBC + HMAC) using `FERNET_KEY`. |
 | LLM response cache | Contains meeting-derived text, so it is purged after 30 days. |
 | Sharing | External email addresses are blocked unless policy allows them. |
+| Links to recordings | They carry their own access token, so they are kept out of our logs and error messages. |
 | In transit | HTTPS via your proxy; HSTS in production. All provider calls are HTTPS. |
 | At rest | Use an encrypted volume or managed Postgres with encryption, and object storage with server-side encryption (see DEPLOYMENT). |
 
@@ -64,6 +65,7 @@ results, AI answers and administrators.
 | Recall.ai | Keeps the recording for its default retention period | Deleted as soon as the notes are ready, and when a meeting is deleted |
 | AssemblyAI | Keeps transcripts for 30 days and uploaded audio for 24-48 hours | Both deleted as soon as we have the transcript |
 | Deepgram | Keeps audio to improve its models | Opted out on every request (`mip_opt_out`). Its pricing page shows no different rate for this; confirm on the first invoice |
+| Sarvam (optional) | Keeps data **indefinitely** until a workspace owner sets a retention period; its API has no way to delete a job | Nothing we can do in code. Before any real recording, set its Data policy for Model APIs to "No retention" (see DEPLOYMENT). We never switch to Sarvam on our own when another provider fails |
 
 Checked against the vendors' documentation on 2026-12-11, not yet against live accounts.
 

@@ -4,7 +4,8 @@
 
 Case layout: <name>.<wav|mp3|m4a|mp4|ogg> + <name>.ref.json with
     {"date", "title", "participants":[{name,email}], "segments":[{speaker,start,end,text}],
-     "speaker_names":{"S1":"Aman"}, "action_items":[{task,owner,due}], "decisions":[str]}
+     "speaker_names":{"S1":"Aman"}, "action_items":[{task,owner,due}], "decisions":[str],
+     "same_words":{"ऑफिस":"office"}}   (optional: one word, two scripts; applied to every provider)
 
 Uses the providers configured in the environment (.env). With STT_PROVIDER=fake the reference transcript is
 fed in (WER is then not measured) - useful to test the harness and the LLM stage in isolation.
@@ -34,8 +35,10 @@ def norm_words(t: str) -> list[str]:
     return words(re.sub(r"(?<=\w)['\u2019](?=\w)", "", t))  # "don't" stays one word
 
 
-def wer(ref: str, hyp: str) -> float:
-    r, h = norm_words(ref), norm_words(hyp)
+def wer(ref: str, hyp: str, same: dict | None = None) -> float:
+    """`same` lists words the reference writes in one script and a provider may write in another: both are right."""
+    same = {k.lower(): v.lower() for k, v in (same or {}).items()}
+    r, h = ([same.get(w, w) for w in norm_words(t)] for t in (ref, hyp))
     prev = list(range(len(h) + 1))
     for i, rw in enumerate(r, 1):
         cur = [i] + [0] * len(h)
@@ -203,7 +206,7 @@ def main():
     s = settings()
     if s.llm_extract.startswith("fake:") and not args.dry_run:
         sys.exit("LLM_EXTRACT is fake: configure a real provider in .env to benchmark the notes stage")
-    need = {"assemblyai": s.assemblyai_api_key, "deepgram": s.deepgram_api_key}.get(s.stt_provider, "ok")
+    need = getattr(s, f"{s.stt_provider}_api_key", "ok")  # self-hosted Whisper needs none
     if not need and not args.dry_run:
         sys.exit(f"No key for {s.stt_provider}: set {s.stt_provider.upper()}_API_KEY in .env")
     init_db()
@@ -252,7 +255,7 @@ def main():
             "billed_audio_min": round(m.billed_audio_s / 60, 2), "processing_s": round(elapsed, 1),
             "status": m.status,
             "wer": None if s.stt_provider == "fake" else round(wer(" ".join(x["text"] for x in ref["segments"]),
-                                                                   " ".join(x.text for x in segs)), 4),
+                                                                   " ".join(x.text for x in segs), ref.get("same_words")), 4),
             "speaker_accuracy": None if s.stt_provider == "fake" else round(speaker_accuracy(ref["segments"], hyp), 4),
             "speaker_names": m.speaker_map,
             "validation": (m.notes_meta or {}).get("validation"), "escalated": (m.notes_meta or {}).get("escalated"),

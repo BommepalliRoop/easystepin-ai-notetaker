@@ -85,6 +85,7 @@ Speech-to-text, per meeting-hour at published prices:
 | Deepgram Nova-3 (multilingual) | yes | $0.312 |
 | AssemblyAI Universal-3.5 Pro (+ diarization) | yes | $0.230 |
 | AssemblyAI Universal-2 (+ diarization) | yes | $0.170 |
+| Sarvam Saaras v4, language set / detected | yes | $0.382 / $0.413, plus GST |
 | OpenAI gpt-4o-mini-transcribe | no | $0.180 |
 | Groq whisper-large-v3-turbo | no | $0.040 |
 
@@ -110,7 +111,8 @@ choice, not a cost one**. The gateway supports it with one setting (`LLM_EXTRACT
    at the cost of maintenance.
 2. **STT choice, about 34%.** AssemblyAI Universal-3.5 Pro is 26% cheaper than Deepgram Nova-3 at list price, so it is the default.
    Pick on measured WER and speaker accuracy for Indian-English and Hindi-English audio, not on price alone.
-   Run the benchmark with both.
+   Run the benchmark with both. Sarvam is built for Indian languages but costs 66-80% more than AssemblyAI, so it has to
+   be clearly more accurate on real recordings to become the default.
 3. **Economy (batch) mode** halves the LLM line. That is small in dollars but free to turn on.
 
 ## Unit prices and sources
@@ -123,6 +125,7 @@ choice, not a cost one**. The gateway supports it with one setting (`LLM_EXTRACT
 | Batch API | 50% off | Anthropic docs |
 | Deepgram Nova-3 multilingual | $0.0052 / min | deepgram.com/pricing |
 | AssemblyAI Universal-3.5 Pro / Universal-2 | $0.21 / $0.15 per hour + $0.02 diarization | assemblyai.com/pricing |
+| Sarvam Saaras v4, batch with speakers | ₹0.59 / min, +₹0.049 / min to detect the language; GST excluded; ₹92.78 to the dollar | docs.sarvam.ai pricing and speech FAQ (2026-12-11); frankfurter.dev (2026-12-10) |
 | Groq whisper-large-v3-turbo | $0.04 / hour, 10 s minimum | groq.com/pricing |
 | OpenAI gpt-4o-mini-transcribe | $0.003 / min | OpenAI pricing page |
 | Recall.ai | $0.50 / recording hour | recall.ai/pricing |
