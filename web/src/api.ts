@@ -23,10 +23,31 @@ export async function api<T = any>(path: string, opts: Opts = {}): Promise<T> {
   const data = isJson ? await r.json() : await r.text();
   if (!r.ok) {
     const d = isJson ? data.detail : data;
-    throw new ApiError(r.status, Array.isArray(d) ? d.map((x: any) => x.msg).join("; ") : String(d || r.statusText));
+    throw new ApiError(r.status, message(d, r.statusText));
   }
   return data as T;
 }
+
+/** Send a form and report progress, which fetch can't do. Recordings can be hundreds of megabytes. */
+export function upload<T = any>(path: string, form: FormData, onProgress: (percent: number) => void): Promise<T> {
+  return new Promise((ok, fail) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", path);
+    x.setRequestHeader("x-requested-with", "esn");
+    x.upload.onprogress = (e) => e.lengthComputable && onProgress(Math.round((e.loaded / e.total) * 100));
+    x.onerror = () => fail(new Error("The upload was interrupted. Check your connection and try again."));
+    x.onload = () => {
+      let d: any = null;
+      try { d = JSON.parse(x.responseText); } catch { /* a proxy's own error page */ }
+      if (x.status === 401) window.dispatchEvent(new Event("esn:signed-out"));
+      if (x.status < 300 && d) ok(d);
+      else fail(new ApiError(x.status, message(d?.detail, x.status === 413 ? "That file is too large." : `Upload failed (${x.status}).`)));
+    };
+    x.send(form);
+  });
+}
+
+const message = (d: unknown, fallback: string) => (Array.isArray(d) ? d.map((x: any) => x.msg).join("; ") : String(d || fallback));
 
 /** Load data for a component; `reload()` refetches. */
 export function useApi<T = any>(path: string | null, deps: unknown[] = []) {
@@ -63,8 +84,20 @@ export function usePath() {
   return path;
 }
 
+/** "2026-12-10" is a calendar day, not midnight in London: read it in the viewer's own time zone. */
+const day = (iso: string) => new Date(iso.length === 10 ? `${iso}T00:00` : iso);
+export const isoDay = (d: Date) => d.toLocaleDateString("en-CA"); // YYYY-MM-DD, local
+export const overdue = (due: string | null) => !!due && due < isoDay(new Date());
+export const fmtDay = (iso: string) => {
+  const d = day(iso), ago = Math.round((day(isoDay(new Date())).getTime() - day(isoDay(d)).getTime()) / 864e5);
+  if (ago === 0) return "Today";
+  if (ago === 1) return "Yesterday";
+  if (ago === -1) return "Tomorrow";
+  return d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long",
+    year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+};
 export const fmtDate = (iso: string) =>
-  new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  day(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 export const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 export const fmtClock = (s: number) => {
   const t = Math.floor(s);

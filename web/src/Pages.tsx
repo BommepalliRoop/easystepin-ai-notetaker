@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { api, fmtDate, fmtTime, useApi } from "./api";
-import { A, type Me } from "./App";
+import { api, fmtDate, fmtDay, fmtTime, overdue, useApi } from "./api";
+import { A, Band, type Me } from "./App";
 
 export type Cite = { key: string; meeting_id: number; segment: number | null };
 export type QA = { answer: string; citations: Cite[] };
@@ -49,55 +49,84 @@ export function AskPage() {
   };
   return (
     <>
-      <h1>Ask</h1>
-      <p className="muted">Answers come only from meetings you can open, with a link to each source.</p>
-      <form className="ask-bar" onSubmit={go}>
-        <label htmlFor="aq" className="sr-only">Question</label>
-        <input id="aq" value={q} onChange={(e) => setQ(e.target.value)} required minLength={2}
-          placeholder="What did we promise the customer about the March release?" />
-        <button className="primary" disabled={busy}>{busy ? "Thinking…" : "Ask"}</button>
-      </form>
-      {err && <p className="error">{err}</p>}
-      {thread.map((t, i) => (
-        <div key={thread.length - i} style={{ marginTop: 18 }}>
-          <h3>{t.q}</h3>
-          <Answer qa={t.a} />
-        </div>
-      ))}
+      <Band title="Ask" sub="Answers come only from meetings you can open, with a link to each source.">
+        <form className="ask-bar" onSubmit={go}>
+          <label htmlFor="aq" className="sr-only">Question</label>
+          <input id="aq" value={q} onChange={(e) => setQ(e.target.value)} required minLength={2} maxLength={1000}
+            placeholder="What did we promise the customer about the March release?" />
+          <button className="lime" disabled={busy}>{busy ? "Thinking…" : "Ask"}</button>
+        </form>
+      </Band>
+      <div className="wrap">
+        {err && <p className="error" role="alert">{err}</p>}
+        {thread.length === 0 && (
+          <div className="try">
+            <h2>Try one of these</h2>
+            {["What did we decide about the release date?", "What is still blocked, and on whom?", "Which questions were left open this week?"].map((x) => (
+              <button key={x} onClick={() => { setQ(x); document.getElementById("aq")?.focus(); }}>{x}</button>
+            ))}
+          </div>
+        )}
+        {thread.map((t, i) => (
+          <section key={thread.length - i} className="qa">
+            <h2>{t.q}</h2>
+            <Answer qa={t.a} />
+          </section>
+        ))}
+      </div>
     </>
   );
 }
 
-type Task = { meeting_id: number; meeting: string; index: number; task: string; owner: string; due: string | null; mine: boolean };
+type Task = { meeting_id: number; meeting: string; index: number; task: string; owner: string; due: string | null; due_text: string | null; mine: boolean; can_tick: boolean };
 
 export function TasksPage() {
   const { data, error } = useApi<Task[]>("/api/action-items");
+  const [done, setDone] = useState<Record<string, boolean>>({}); // stays on the page, so a wrong tick can be undone
+  const [err, setErr] = useState<string | null>(null);
+  const key = (t: Task) => `${t.meeting_id}-${t.index}`;
+  const tick = async (t: Task) => {
+    const v = !done[key(t)];
+    setErr(null); setDone((d) => ({ ...d, [key(t)]: v }));
+    try { await api(`/api/meetings/${t.meeting_id}/action-items/${t.index}`, { method: "PATCH", body: { was: t.task, done: v } }); }
+    catch (x: any) { setErr(x.message); setDone((d) => ({ ...d, [key(t)]: !v })); }
+  };
+  const list = (rows: Task[]) => (
+    <ul className="tasks">{rows.map((t) => (
+      <li key={key(t)} className={`task ${done[key(t)] ? "done" : ""}`}>
+        <input type="checkbox" checked={!!done[key(t)]} disabled={!t.can_tick} onChange={() => tick(t)} aria-label={`Mark “${t.task}” done`}
+          title={t.can_tick ? undefined : "Only its owner or someone who can edit the meeting can tick this off"} />
+        <div>
+          <div className="ttext">{t.task}</div>
+          <div className="tmeta">
+            {!t.mine && <b>{t.owner || "Unassigned"}</b>}
+            {t.due ? <Due due={t.due} done={done[key(t)]} /> : t.due_text && <span>Deadline as said: “{t.due_text}”</span>}
+            <A to={`/meetings/${t.meeting_id}`}>{t.meeting}</A>
+          </div>
+        </div>
+      </li>
+    ))}</ul>
+  );
   const mine = data?.filter((t) => t.mine) ?? [];
   const rest = data?.filter((t) => !t.mine) ?? [];
-  const overdue = (d: string | null) => !!d && d < new Date().toISOString().slice(0, 10);
-  const Table = ({ rows }: { rows: Task[] }) => (
-    <table>
-      <thead><tr><th>Task</th><th>Owner</th><th>Due</th><th>Meeting</th></tr></thead>
-      <tbody>{rows.map((t) => (
-        <tr key={`${t.meeting_id}-${t.index}`}>
-          <td>{t.task}</td><td>{t.owner || "Unassigned"}</td>
-          <td className={overdue(t.due) ? "danger" : ""}>{t.due ? fmtDate(t.due) : ""}{overdue(t.due) ? " (overdue)" : ""}</td>
-          <td><A to={`/meetings/${t.meeting_id}`}>{t.meeting}</A></td>
-        </tr>
-      ))}</tbody>
-    </table>
-  );
   return (
     <>
-      <h1>My tasks</h1>
-      <p className="muted">Open action items from your meetings. Tick them off on the meeting page.</p>
-      {error && <p className="error">{error}</p>}
-      <h2 style={{ marginTop: 20 }}>Assigned to you</h2>
-      {data && (mine.length ? <div className="list"><Table rows={mine} /></div> : <p className="muted">Nothing assigned to you.</p>)}
-      {rest.length > 0 && <><h2 style={{ marginTop: 28 }}>Everyone else's, from your meetings</h2><div className="list"><Table rows={rest} /></div></>}
+      <Band title="My tasks" sub="Open action items from your last 100 meetings." />
+      <div className="wrap">
+        {(err || error) && <p className="error" role="alert">{err || error}</p>}
+        <section className="day">
+          <h2>Assigned to you</h2>
+          {data && (mine.length ? list(mine) : <p className="muted">Nothing open. Tasks appear here when someone gives you one in a meeting.</p>)}
+        </section>
+        {rest.length > 0 && <section className="day"><h2>Assigned to others</h2>{list(rest)}</section>}
+      </div>
     </>
   );
 }
+
+export const Due = ({ due, done }: { due: string; done?: boolean }) => (
+  overdue(due) && !done ? <span className="late">Overdue, was due {fmtDate(due)}</span> : <span>Due {fmtDate(due)}</span>
+);
 
 type Ev = { id: number; title: string; start: string; end: string; platform: string | null; join_url: string | null;
   record: boolean; meeting_id: number | null; attendees: number };
@@ -110,58 +139,66 @@ export function CalendarPage({ me }: { me: Me }) {
 
   const schedule = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const f = new FormData(e.currentTarget);
+    const form = e.currentTarget; // React clears currentTarget once we await
+    const f = new FormData(form);
     setBusy(true); setErr(null);
     try {
       await api("/api/calendar/events", { body: {
         title: f.get("title"), start: new Date(String(f.get("start"))).toISOString(), minutes: Number(f.get("minutes")),
         attendees: String(f.get("attendees") || "").split(/[,;\s]+/).filter(Boolean), record: f.get("record") === "on" } });
-      e.currentTarget?.reset();
+      form.reset();
       reload();
     } catch (x: any) { setErr(x.message); } finally { setBusy(false); }
   };
 
   if (!me.calendar_connected) return (
     <>
-      <h1>Calendar</h1>
-      <div className="panel" style={{ marginTop: 18 }}>
-        <h2>Connect your calendar</h2>
-        <p className="muted">Sign in with Microsoft or Google so the notetaker can join your Teams, Meet and Zoom meetings automatically.</p>
-        <div className="row"><a className="btn primary" href="/auth/login/microsoft">Connect Microsoft 365</a><a className="btn" href="/auth/login/google">Connect Google</a></div>
+      <Band title="Calendar" sub="The notetaker joins the meetings in your calendar." />
+      <div className="wrap">
+        {me.calendar_lost && <p className="alert">Your calendar was disconnected, usually because of a changed password or a revoked permission. The notetaker won't join new meetings until you connect it again.</p>}
+        <div className="panel">
+          <h2>Connect your calendar</h2>
+          <p className="muted">Sign in with Microsoft or Google so the notetaker can join your Teams, Meet and Zoom meetings automatically.</p>
+          <div className="row"><a className="btn primary" href="/auth/login/microsoft">Connect Microsoft 365</a><a className="btn" href="/auth/login/google">Connect Google</a></div>
+        </div>
       </div>
     </>
   );
 
+  const days = new Map<string, Ev[]>();
+  for (const e of data ?? []) days.set(fmtDay(e.start), [...(days.get(fmtDay(e.start)) ?? []), e]);
   return (
     <>
-      <div className="spread">
-        <div><h1>Calendar</h1><p className="muted">Choose which upcoming meetings the notetaker joins.</p></div>
-        <button onClick={() => run(api("/api/calendar/sync", { method: "POST" }))}>Refresh from calendar</button>
-      </div>
-      {(error || err) && <p className="error">{error || err}</p>}
+      <Band title="Calendar" sub="Choose which upcoming meetings the notetaker joins."
+        actions={<button className="ghost" onClick={() => run(api("/api/calendar/sync", { method: "POST" }))}>Refresh from calendar</button>} />
+      <div className="wrap">
+      {(error || err) && <p className="error" role="alert">{error || err}</p>}
       {me.auto_join === "off" && <p className="note">Your organisation has turned the notetaker off, so meetings can't be recorded.</p>}
-      <div className="list" style={{ marginTop: 16 }}>
-        {data?.length === 0 && <div className="empty">No upcoming meetings in the next two weeks.</div>}
-        {data?.map((e) => (
-          <div key={e.id} className="mrow">
-            <div className="mdate"><strong>{fmtDate(e.start)}</strong>{fmtTime(e.start)}</div>
-            <div>
-              <div className="mtitle">{e.meeting_id ? <A to={`/meetings/${e.meeting_id}`}>{e.title}</A> : e.title}</div>
-              <div className="msum">{e.platform ? `${e.platform === "meet" ? "Google Meet" : e.platform === "teams" ? "Teams" : "Zoom"}, ${e.attendees} attendees` : "No online meeting link"}</div>
+      {data?.length === 0 && <div className="empty"><h2>No upcoming meetings</h2><p>Meetings from your calendar appear here a week ahead.</p></div>}
+      {[...days].map(([day, evs]) => (
+        <section key={day} className="day">
+          <h2>{day}</h2>
+          {evs.map((e) => (
+            <div key={e.id} className="mrow">
+              <div className="mtime">{fmtTime(e.start)}</div>
+              <div>
+                <div className="mtitle">{e.meeting_id ? <A to={`/meetings/${e.meeting_id}`}>{e.title}</A> : e.title}</div>
+                <div className="msum">{e.platform ? `${e.platform === "meet" ? "Google Meet" : e.platform === "teams" ? "Teams" : "Zoom"}, ${e.attendees} attendees` : "No online meeting link"}</div>
+              </div>
+              <div className="mmeta">
+                {e.platform && (
+                  <label className="check">
+                    <input type="checkbox" checked={e.record} disabled={me.auto_join === "off"}
+                      onChange={() => { setErr(null); run(api(`/api/calendar/${e.id}/record`, { body: { record: !e.record } }).then((r) => setErr(r.note))); }} />
+                    Record
+                  </label>
+                )}
+                {e.meeting_id && <span>One notetaker for everyone</span>}
+              </div>
             </div>
-            <div className="mmeta">
-              {e.platform && (
-                <label className="check" style={{ margin: 0 }}>
-                  <input type="checkbox" checked={e.record} disabled={me.auto_join === "off"}
-                    onChange={() => { setErr(null); run(api(`/api/calendar/${e.id}/record`, { body: { record: !e.record } }).then((r) => setErr(r.note))); }} />
-                  Record
-                </label>
-              )}
-              {e.meeting_id && <span>One notetaker for everyone</span>}
-            </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </section>
+      ))}
 
       <form className="panel" style={{ marginTop: 28 }} onSubmit={schedule}>
         <h2>Schedule a meeting</h2>
@@ -176,6 +213,7 @@ export function CalendarPage({ me }: { me: Me }) {
         <label className="check" style={{ marginTop: 14 }}><input type="checkbox" name="record" defaultChecked disabled={me.auto_join === "off"} /> Send the notetaker</label>
         <button className="primary" disabled={busy} style={{ marginTop: 12 }}>{busy ? "Scheduling…" : "Schedule meeting"}</button>
       </form>
+      </div>
     </>
   );
 }

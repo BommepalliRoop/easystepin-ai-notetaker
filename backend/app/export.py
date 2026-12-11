@@ -3,9 +3,11 @@ import io
 import re
 
 from docx import Document
-from docx.shared import RGBColor
+from docx.shared import Cm, RGBColor
 
-BRAND = RGBColor(0x0E, 0x5C, 0x61)
+from .config import WEB
+
+BLUE = RGBColor(0x0F, 0x52, 0xBA)
 
 
 def _clean(s) -> str:
@@ -24,12 +26,15 @@ def docx(m, segments) -> bytes:
 
     def heading(text, level=1):
         for run in d.add_heading(_clean(text), level).runs:
-            run.font.color.rgb = BRAND
+            run.font.color.rgb = BLUE
 
     def cited(i):
         times = [at[r] for r in i.get("refs") or [] if r in at]
         return _clean(i.get("text")) + (f"  [{', '.join(times)}]" if times else "")
 
+    logo = WEB / "brand" / "logo.png"
+    if logo.exists():
+        d.add_picture(str(logo), height=Cm(1.5))
     heading(m.title, 0)
     d.add_paragraph(f"{m.started_at:%d %B %Y}, {round((m.duration_s or 0) / 60)} min. EasyStepIn Notes.")
     people = [p.get("name") or p.get("email") for p in m.participants or []]

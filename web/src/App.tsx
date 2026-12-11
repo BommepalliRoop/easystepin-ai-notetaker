@@ -1,25 +1,17 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Component, useEffect, useState, type ReactNode } from "react";
 import { api, navigate, usePath, useApi } from "./api";
 import Meetings from "./Meetings";
 import MeetingView from "./MeetingView";
 import { AskPage, CalendarPage, TasksPage } from "./Pages";
 import Admin from "./Admin";
+import Ribbon, { color, type Seg } from "./Ribbon";
 
 export type Me = {
   id: number; email: string; name: string; role: "admin" | "member";
-  org: { name: string; domain: string }; calendar_connected: boolean; auto_join: string; consent_message: string;
+  org: { name: string; domain: string }; calendar_connected: boolean; calendar_lost: boolean; auto_join: string; consent_message: string;
 };
 
-export function Logo({ size = 26 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-      <rect width="32" height="32" rx="7" fill="var(--brand)" />
-      <rect x="7" y="17" width="4.5" height="8" rx="2" fill="#fff" />
-      <rect x="13.75" y="12" width="4.5" height="13" rx="2" fill="#fff" />
-      <rect x="20.5" y="7" width="4.5" height="18" rx="2" fill="var(--saffron)" />
-    </svg>
-  );
-}
+const Logo = () => <img src="/brand/logo.png" alt="EasyStepIn" width={480} height={168} />;
 
 export function A({ to, children, ...rest }: { to: string; children: ReactNode; [k: string]: any }) {
   return (
@@ -29,29 +21,65 @@ export function A({ to, children, ...rest }: { to: string; children: ReactNode; 
   );
 }
 
+/** The blue band at the top of every page. */
+export function Band({ title, sub, actions, children }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="band">
+      <div className="wrap">
+        <div className="spread">
+          <div className="band-title"><h1>{title}</h1>{sub && <div className="sub">{sub}</div>}</div>
+          {actions && <div className="row noprint">{actions}</div>}
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** Without this, one unexpected error blanks the whole page. Happens mid-deploy, when an open tab is older than the server. */
+class Catch extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError = () => ({ failed: true });
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return <Band title="This page didn't load properly" sub="Your meetings are safe. Reload to get the latest version."
+      actions={<button className="lime" onClick={() => location.reload()}>Reload</button>} />;
+  }
+}
+
+// The sign-in page shows the product working on a made-up meeting.
+const SAMPLE: Seg[] = [
+  [1, 0, 9, "Let's go through the mobile app release."], [2, 10, 24, "Onboarding is done, but payments still crash on older phones."],
+  [3, 25, 34, "I'll fix the payment crash by Thursday."], [1, 35, 39, "Thanks, Daniel."], [2, 40, 47, "Do we still release on the 20th?"],
+  [1, 48, 62, "Let's move the release to the 27th, so QA gets a full week."], [2, 63, 74, "Agreed. I'll tell the support team tomorrow."],
+  [3, 75, 80, "Works for me."],
+].map(([s, start, end, text], id) => ({ id, speaker: `S${s}`, start, end, text }) as Seg);
+const NAMES: Record<string, string> = { S1: "Aman", S2: "Flo", S3: "Daniel" };
+
 function Login() {
   const { data: p } = useApi<{ microsoft: boolean; google: boolean; dev: boolean }>("/auth/providers");
   const [email, setEmail] = useState("");
   const [err, setErr] = useState<string | null>(null);
+  const [line, setLine] = useState(SAMPLE[5]);
   const dev = async (e: React.FormEvent) => {
     e.preventDefault();
     try { await api("/auth/dev-login", { body: { email } }); location.href = "/"; }
     catch (x: any) { setErr(x.message); }
   };
   return (
-    <div className="login">
+    <main className="login">
       <div className="box">
-        <Logo size={40} />
-        <h1>EasyStepIn Notes</h1>
-        <p className="muted">Accurate notes, decisions and action items from every meeting, with a link to exactly where each one was said.</p>
+        <Logo />
+        <h1>Meeting notes you can check</h1>
+        <p className="muted">Sign in with your work account to see your meetings, decisions and action items.</p>
         <div className="sso">
           {p?.microsoft && <a className="btn primary" href="/auth/login/microsoft">Sign in with Microsoft</a>}
           {p?.google && <a className="btn" href="/auth/login/google">Sign in with Google</a>}
         </div>
         {p?.dev && (
-          <form onSubmit={dev} style={{ marginTop: 24 }}>
+          <form onSubmit={dev}>
             <label htmlFor="dev-email">Developer sign-in (disabled in production)</label>
-            <div className="row" style={{ flexWrap: "nowrap" }}>
+            <div className="row nowrap">
               <input id="dev-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@easystepin.com" />
               <button className="primary">Sign in</button>
             </div>
@@ -60,9 +88,29 @@ function Login() {
         {p && !p.microsoft && !p.google && !p.dev && <p className="error">No sign-in method is configured. Ask your administrator to set up SSO.</p>}
         {err && <p className="error">{err}</p>}
       </div>
-    </div>
+      <div className="band show">
+        <div>
+          <h2>Every decision links to the moment it was said</h2>
+          <div className="panel">
+            <Ribbon segs={SAMPLE} duration={80} label={(t) => NAMES[t]} onJump={(id) => setLine(SAMPLE[id])}
+              pins={[{ kind: "decision", seg: 5, text: "Move the release to the 27th" }, { kind: "task", seg: 2, text: "Daniel: fix the payment crash by Thursday" },
+                { kind: "task", seg: 6, text: "Flo: tell the support team tomorrow" }]} />
+            <p className="said" aria-live="polite"><span className="dot" style={{ background: color(line.speaker) }} /><b>{NAMES[line.speaker]}</b> {line.text}</p>
+          </div>
+          <p>An example meeting. Select a marker to see who said it.</p>
+        </div>
+      </div>
+    </main>
   );
 }
+
+const NAV: [string, string, string][] = [ // path, label, icon
+  ["/", "Meetings", "M4 10v4M8 6v12M12 9v6M16 4v16M20 10v4"],
+  ["/tasks", "My tasks", "M4 12l5 5L20 6"],
+  ["/ask", "Ask", "M4 5h16v11H9l-5 4z"],
+  ["/calendar", "Calendar", "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"],
+  ["/admin", "Admin", "M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4"],
+];
 
 export default function App() {
   const path = usePath();
@@ -76,13 +124,11 @@ export default function App() {
   if (loading && !me) return null;
   if (!me) return <Login />;
 
-  const nav: [string, string][] = [["/", "Meetings"], ["/tasks", "My tasks"], ["/ask", "Ask"], ["/calendar", "Calendar"]];
-  if (me.role === "admin") nav.push(["/admin", "Admin"]);
   const current = (to: string) => (to === "/" ? path === "/" || path.startsWith("/meetings") : path.startsWith(to));
   const mid = path.match(/^\/meetings\/(\d+)/)?.[1];
 
   let page: ReactNode;
-  if (mid) page = <MeetingView id={Number(mid)} me={me} />;
+  if (mid) page = <MeetingView key={mid} id={Number(mid)} me={me} />;
   else if (path.startsWith("/tasks")) page = <TasksPage />;
   else if (path.startsWith("/ask")) page = <AskPage />;
   else if (path.startsWith("/calendar")) page = <CalendarPage me={me} />;
@@ -91,12 +137,16 @@ export default function App() {
 
   return (
     <>
-      <a href="#main" className="sr-only">Skip to content</a>
+      <a href="#main" className="skip">Skip to content</a>
       <header className="top">
-        <div className="top-in">
-          <A to="/" className="mark"><Logo /> <span>EasyStepIn <b>Notes</b></span></A>
-          <nav className="nav" aria-label="Main">
-            {nav.map(([to, label]) => <A key={to} to={to} aria-current={current(to) ? "page" : undefined}>{label}</A>)}
+        <div className="wrap">
+          <A to="/" className="mark"><Logo /><span>Notes</span></A>
+          <nav aria-label="Main">
+            {NAV.filter(([to]) => to !== "/admin" || me.role === "admin").map(([to, label, icon]) => (
+              <A key={to} to={to} aria-current={current(to) ? "page" : undefined}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon} /></svg>{label}
+              </A>
+            ))}
           </nav>
           <div className="who">
             <span>{me.name || me.email}</span>
@@ -104,7 +154,7 @@ export default function App() {
           </div>
         </div>
       </header>
-      <main id="main">{page}</main>
+      <main id="main"><Catch key={path}>{page}</Catch></main>
     </>
   );
 }

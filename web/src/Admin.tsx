@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, LANGS, fmtDate, fmtTime, useApi } from "./api";
-import type { Me } from "./App";
+import { Band, type Me } from "./App";
 
 type Usage = { days: number; total_cost_usd: number; meeting_hours: number; cost_per_meeting_hour: number | null;
   meetings: Record<string, number>; success_rate: number | null;
@@ -20,8 +20,8 @@ export default function Admin({ me }: { me: Me }) {
   const [tab, setTab] = useState<"usage" | "policy" | "users" | "audit">("usage");
   return (
     <>
-      <h1>Admin</h1>
-      <p className="muted">{me.org.name}. Admins manage policy and people; they can't read meetings they weren't invited to.</p>
+      <Band title="Admin" sub={`${me.org.name}. Admins manage policy and people. They can't read meetings they weren't invited to.`} />
+      <div className="wrap">
       <div className="tabs" role="tablist">
         {(["usage", "policy", "users", "audit"] as const).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>
@@ -33,6 +33,7 @@ export default function Admin({ me }: { me: Me }) {
       {tab === "policy" && <PolicyTab />}
       {tab === "users" && <UsersTab me={me} />}
       {tab === "audit" && <AuditTab />}
+      </div>
     </>
   );
 }
@@ -61,12 +62,12 @@ function UsageTab() {
         <div className="kpi"><div className="v">{u.success_rate == null ? "–" : `${(u.success_rate * 100).toFixed(1)}%`}</div><div className="l">Processed without failure</div></div>
         <div className="kpi"><div className="v">{inTok ? `${Math.round((cached / inTok) * 100)}%` : "–"}</div><div className="l">LLM input served from cache</div></div>
       </div>
-      <div className="panel" style={{ marginBottom: 20 }}>
-        <h2>Daily cost</h2>
+      <div className="panel">
+        <h2>Daily cost{u.daily.length > 0 && <span className="muted small"> highest {usd(max)}</span>}</h2>
         {u.daily.length === 0 ? <p className="muted">No AI usage in this period.</p> : (
-          <div className="bars" role="img" aria-label={`Daily AI cost over the last ${u.days} days, peaking at ${usd(max)}`}>
+          <div className="chart"><div className="bars" role="img" aria-label={`Daily AI cost over the last ${u.days} days, peaking at ${usd(max)}`}>
             {u.daily.map((d) => <div key={d.day} style={{ height: `${(d.cost_usd / max) * 100}%` }} title={`${fmtDate(d.day)}: ${usd(d.cost_usd, 4)}`} />)}
-          </div>
+          </div><div className="axis"><span>{fmtDate(u.daily[0].day)}</span>{u.daily.length > 1 && <span>{fmtDate(u.daily.at(-1)!.day)}</span>}</div></div>
         )}
       </div>
       <div className="list" style={{ overflowX: "auto" }}>
@@ -173,7 +174,7 @@ function UsersTab({ me }: { me: Me }) {
               </td>
               <td>{u.last_login ? `${fmtDate(u.last_login)}, ${fmtTime(u.last_login)}` : "Never"}</td>
               <td>
-                <label className="check" style={{ margin: 0 }}>
+                <label className="check">
                   <input type="checkbox" checked={u.active !== false} disabled={u.id === me.id} onChange={(e) => patch(u.id, { active: e.target.checked })} />
                   {u.active !== false ? "Active" : "Turned off"}
                 </label>
@@ -197,7 +198,8 @@ function AuditTab() {
           <tbody>{data?.map((a, i) => (
             <tr key={i}>
               <td style={{ whiteSpace: "nowrap" }}>{fmtDate(a.at)}, {fmtTime(a.at)}</td><td>{a.user ?? "System"}</td><td>{a.action.replace(/_/g, " ")}</td>
-              <td>{a.target}</td><td className="small muted">{Object.keys(a.detail || {}).length ? JSON.stringify(a.detail) : ""}{a.ip ? ` ${a.ip}` : ""}</td>
+              <td>{a.target}</td><td className="small muted">{[...Object.entries(a.detail || {}).map(([k, v]) =>
+                `${k.replace(/_/g, " ")}: ${Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : v}`), a.ip && `from ${a.ip}`].filter(Boolean).join("; ")}</td>
             </tr>
           ))}</tbody>
         </table>

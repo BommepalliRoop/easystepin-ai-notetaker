@@ -11,7 +11,7 @@ from sqlalchemy import delete, func, select
 from . import ai
 from .config import settings
 from .models import Chunk, Meeting, Segment
-from .notes import compact, est_tokens, mmss
+from .notes import compact, est_tokens
 from .security import readable_ids
 
 CHUNK_CHARS = 900
@@ -68,9 +68,9 @@ def search(db, user, query: str, limit: int = 10, meeting_id: int | None = None)
 
 
 QA_SYSTEM = """You answer questions about the user's meetings for EasyStepIn Notes.
-Use ONLY the meeting excerpts provided. Each excerpt starts with a citation key in square brackets.
+Use ONLY the meeting excerpts provided. Every line starts with its citation key in square brackets.
 - Answer directly and concisely (max 150 words), in the language of the question.
-- After each claim, cite its source key(s) exactly as given, e.g. [m12:40].
+- After each claim, cite the key of the line that says it, exactly as given, e.g. [m12:40].
 - If the excerpts do not contain the answer, reply exactly: "I couldn't find that in your meetings."
 - Never guess, never use outside knowledge, never invent names, dates or numbers.
 Return JSON: {"answer": string, "citations": [string]} where citations are the keys you used."""
@@ -100,9 +100,18 @@ def ask(db, user, question: str, meeting_id: int | None = None) -> dict:
             return {"answer": "I couldn't find that in your meetings.", "citations": []}
         parts = []
         for h in hits:
-            key = f"m{h['meeting_id']}:{h['seg_from'] if h['seg_from'] >= 0 else 'summary'}"
-            keys.add(key)
-            parts.append(f"[{key}] {h['title']} ({h['date']}, {mmss(h['start'])}): {h['text']}")
+            mid = h["meeting_id"]
+            if h["seg_from"] < 0:
+                lines = [(f"m{mid}:summary", h["text"])]
+            else:  # every line gets its own key, so a citation opens the line that says it, not the passage's first line
+                names = db.get(Meeting, mid).speaker_map or {}
+                lines = [(f"m{mid}:{x.idx}", f"{names.get(x.speaker, x.speaker)}: {x.text}") for x in db.scalars(
+                    select(Segment).where(Segment.meeting_id == mid, Segment.idx.between(h["seg_from"], h["seg_to"]))
+                    .order_by(Segment.idx))]
+            lines = [(k, t) for k, t in lines if k not in keys]  # neighbouring passages overlap by one line
+            keys.update(k for k, _ in lines)
+            if lines:
+                parts.append(f"MEETING m{mid}: {h['title']} ({h['date']})\n" + "\n".join(f"[{k}] {t}" for k, t in lines))
         context = "\n".join(parts)
     r = ai.complete(db, "qa", settings().llm_qa, QA_SYSTEM, f"QUESTION: {question}", schema=QA_SCHEMA,
                     context=context, max_tokens=2000, org_id=user.org_id, meeting_id=meeting_id)

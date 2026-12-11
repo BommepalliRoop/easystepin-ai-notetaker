@@ -299,17 +299,44 @@ def sync_calendars(db):
     for u in db.scalars(select(User).where(User.refresh_token_enc.is_not(None), User.active.is_(True))):
         try:
             sync_user_calendar(db, u)
-        except Exception:  # noqa: BLE001 - one user's expired token must not stop the others
+        except CalendarLost:
+            link = f"{settings().base_url}/calendar"
+            msg = "The notetaker has lost access to your calendar, so it won't join new meetings until you connect it again."
+            try:
+                integrations.send_email([u.email], "Reconnect your calendar to EasyStepIn Notes",
+                                        integrations.branded("Reconnect your calendar", f"<p>{msg}</p>" + integrations.button(link, "Connect calendar")),
+                                        f"{msg}\n\n{link}")
+            except Exception:  # noqa: BLE001 - the app shows the same message
+                log.exception("could not tell user %s their calendar is disconnected", u.id)
+        except Exception:  # noqa: BLE001 - one user's failure must not stop the others
             log.exception("calendar sync failed for user %s", u.id)
             db.rollback()
 
 
-def sync_user_calendar(db, u: User):
-    org = db.get(Org, u.org_id)
-    access, rotated = integrations._token(u.idp, decrypt(u.refresh_token_enc))
+class CalendarLost(Exception):
+    """The person revoked access, changed their password or was disabled: only signing in again can fix it."""
+
+
+def calendar_token(db, u: User) -> str:
+    try:
+        access, rotated = integrations._token(u.idp, decrypt(u.refresh_token_enc))
+    except integrations.httpx.HTTPStatusError as e:
+        # Only these two mean this person's sign-in ended. invalid_client etc. is our setup: keep everyone connected.
+        if not any(c in e.response.text for c in ("invalid_grant", "interaction_required")):
+            raise
+        u.refresh_token_enc = None
+        audit(db, u, "calendar_disconnected", f"user:{u.id}")
+        db.commit()
+        raise CalendarLost from e
     if rotated:
         u.refresh_token_enc = encrypt(rotated)
         db.commit()
+    return access
+
+
+def sync_user_calendar(db, u: User):
+    org = db.get(Org, u.org_id)
+    access = calendar_token(db, u)
     events = integrations.list_events(u.idp, access)
     for ev in events:
         try:

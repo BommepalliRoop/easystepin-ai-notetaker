@@ -33,6 +33,8 @@ atomically with the data they produce. Add workers to scale processing.
 | A webhook never arrives | A check every 10 minutes asks Recall.ai directly; after 12 hours without a recording the meeting is marked failed | `test_lost_webhook_is_recovered_and_no_show_is_reported` |
 | The speech-to-text provider is down | Switches to the other provider when its key is set | `test_speech_provider_outage_switches_to_the_other` |
 | The cheap model's notes fail validation | Escalates to the stronger model | `test_escalates_when_cheap_model_output_fails_validation` |
+| Someone's calendar access is revoked (changed password, removed permission) | Their connection is cleared, the app shows a warning and they get one email with a reconnect button. A temporary provider error does not disconnect anyone | `test_revoked_calendar_is_reported_instead_of_silently_never_joining` |
+| Two people change action items at once | Each change locks the meeting row; a change to a task that has since been reworded is refused, not applied to the wrong one | `test_two_people_editing_tasks_at_once_keep_both_changes` |
 | Several workers run | Periodic jobs are queued once per interval, not once per worker | `test_periodic_jobs_run_once_however_many_workers` |
 
 ## What Recall.ai does, and what it does not
@@ -83,7 +85,7 @@ call, because a single pass sees cross-references that chunking would lose.
 | Model routing | Haiku 5.5 for extraction and Q&A; Sonnet 5.5 only when validation fails | Expensive model on about 10% of meetings |
 | Prompt caching | Static 950-token system prompt marked `cache_control`; for Q&A, the whole transcript is a cached block, so follow-up questions read it at about 10% of the price | Lower cost and latency on repeat calls |
 | Local response cache | Exact-match cache (sha256 of the full request) for re-runs, reprocessing and translations; purged after 30 days | Repeat work costs $0 |
-| Context optimisation | Q&A on one meeting sends the full transcript (under 30K tokens); across meetings it sends the 8 best chunks from access-filtered hybrid search | Small prompts that still contain the answer |
+| Context optimisation | Q&A on one meeting sends the full transcript (under 30K tokens); across meetings it sends the 8 best passages from access-filtered hybrid search, with every line labelled so a source link opens the exact line | Small prompts that still contain the answer |
 | Effort control | `effort: low` for extraction | Fewer thinking tokens |
 | Batch processing | Org policy "Economy": notes go through the Anthropic Message Batches API at 50% off; a poll job finishes them | Half price for non-urgent meetings |
 | Hybrid and self-hosted | Every model is a `provider:model` string. `openai:` works with any OpenAI-compatible server (vLLM, Ollama, Groq, Gemini). Embeddings run locally. Whisper-compatible STT can be self-hosted | No lock-in; data can stay in-house |

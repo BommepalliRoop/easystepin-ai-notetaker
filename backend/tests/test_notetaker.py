@@ -1,6 +1,7 @@
 """One meeting = one notetaker, however many attendees turn recording on."""
 import io
 import itertools
+import re
 import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -11,7 +12,7 @@ import httpx
 import pytest
 from sqlalchemy import delete, func, select, update
 
-from app import ai, integrations, stt, worker
+from app import ai, integrations, search, stt, worker
 from app.models import AIUsage, CalendarEvent, Job, Meeting, MeetingAccess, Org, Segment, SessionLocal, User, now
 from app.security import encrypt
 from conftest import login
@@ -238,6 +239,38 @@ def test_word_export(db):
     assert clients[b].get(f"/api/meetings/{m.id}/export.docx").status_code == 404
 
 
+def test_answers_across_meetings_cite_the_exact_line(db, monkeypatch):
+    (a, b), clients = team("cite.com", 2)
+    m = ready_meeting(db, a, [a], speaker_map={"S1": "Asha"}, notes={"summary": "Budget talk", "decisions": [], "action_items": []})
+    said = [f"Filler remark number {i} about the weather and the traffic this morning. " * 3 for i in range(12)]
+    said[7] = "We approved the budget of forty lakh for the warehouse."
+    db.add_all(Segment(meeting_id=m.id, idx=i, speaker="S1", start=i * 10, end=i * 10 + 9, text=t) for i, t in enumerate(said))
+    db.flush()
+    search.index_meeting(db, m)
+    db.commit()
+    seen = {}
+
+    def respond(system, user, schema):
+        seen["context"] = user + system
+        key = re.search(r"\[(m\d+:\d+)\] Asha: We approved the budget", seen["context"])[1]
+        return {"answer": f"Forty lakh [{key}] [m{m.id}:99].", "citations": [key, f"m{m.id}:99"]}  # 99 is invented
+    monkeypatch.setattr(ai, "fake_responder", respond)
+    r = clients[a].post("/api/ask", json={"question": "What budget was approved for the warehouse?"}).json()
+    assert [c["segment"] for c in r["citations"]] == [7] and ":99" not in r["answer"]
+    keys = re.findall(r"^\[(m\d+:\w+)\]", seen["context"], re.M)
+    assert len(keys) == len(set(keys))  # overlapping passages don't send a line twice
+    seen.clear()
+    assert clients[b].post("/api/ask", json={"question": "What budget was approved for the warehouse?"}).json()["citations"] == []
+    assert not seen  # someone without access never gets as far as the model
+
+
+def test_email_escapes_what_people_said(db):
+    (a,), _ = team("mail.com", 1)
+    m = ready_meeting(db, a, [a], title="<script>x</script>")
+    _, body, plain = integrations.render_notes_email(m, {"summary": "<b>hi</b>", "action_items": [{"task": "<i>do</i>"}]}, "https://n/1?a=1&b=2", {})
+    assert not any(t in body for t in ("<script", "<b>hi", "<i>do")) and "https://n/1?a=1&amp;b=2" in body and "/brand/logo.png" in body
+
+
 # ------------------------------------------------------------------ failure recovery
 
 def drain(db):
@@ -460,3 +493,76 @@ def test_deleting_a_bot_meeting_deletes_the_vendors_copy(db, wav, monkeypatch):
     db.commit()
     drain(db)
     assert DELETED.count("delbot") == 1
+
+
+def _refused(error, status=400):
+    def post(url, **kw):
+        return httpx.Response(status, json={"error": error}, request=httpx.Request("POST", url))
+    return post
+
+
+def test_revoked_calendar_is_reported_instead_of_silently_never_joining(db, monkeypatch):
+    (a,), clients = team("revoked.com", 1)
+    u = db.scalar(select(User).where(User.email == a))
+    u.idp = "microsoft"
+    db.commit()
+    mail = []
+    monkeypatch.setattr(integrations, "send_email", lambda to, *a: mail.append(to) or True)
+
+    # An outage or a wrong client secret is not the person's problem: stay connected and try again later.
+    monkeypatch.setattr(integrations.httpx, "post", _refused("invalid_client", 401))
+    worker.sync_calendars(db)
+    assert clients[a].get("/api/me").json()["calendar_connected"] and not mail
+    assert clients[a].post("/api/calendar/sync").status_code == 502
+
+    monkeypatch.setattr(integrations.httpx, "post", _refused("invalid_grant"))
+    worker.sync_calendars(db)
+    worker.sync_calendars(db)
+    me = clients[a].get("/api/me").json()
+    assert not me["calendar_connected"] and me["calendar_lost"]
+    assert mail.count([a]) == 1  # told once, not at every sync
+    assert clients[a].post("/api/calendar/sync").status_code == 409
+
+
+def tasks_meeting(db, *people):
+    items = [{"task": f"Task {i}", "owner": "S2", "due": None, "due_text": None, "refs": [i]} for i in range(6)]
+    return ready_meeting(db, people[0], people, speaker_map={"S1": "Lead", "S2": "P1"},
+                         notes={"summary": "", "decisions": [], "key_points": [], "open_questions": [],
+                                "action_items": [*items, {"task": "Lead's own", "owner": "S1", "due": None, "refs": [0]}]})
+
+
+def test_two_people_editing_tasks_at_once_keep_both_changes(db):
+    (a, b), clients = team("tasks.com", 2)
+    m = tasks_meeting(db, a, b)
+
+    def tick(i):
+        return clients[a].patch(f"/api/meetings/{m.id}/action-items/{i}", json={"was": f"Task {i}", "done": True}).status_code
+    with ThreadPoolExecutor(6) as pool:
+        assert set(pool.map(tick, range(6))) == {200}
+    db.refresh(m)
+    assert [x.get("done") for x in m.notes["action_items"]] == [True] * 6 + [None]
+
+
+def test_who_may_change_a_task_and_what_is_kept(db):
+    (a, b), clients = team("taskrules.com", 2)
+    m = tasks_meeting(db, a, b)
+    url = f"/api/meetings/{m.id}/action-items"
+
+    # p1 only has view access: may finish their own task, nothing else.
+    assert clients[b].patch(f"{url}/0", json={"was": "Task 0", "done": True}).status_code == 200
+    assert clients[b].patch(f"{url}/0", json={"was": "Task 0", "task": "Something easier"}).status_code == 403
+    assert clients[b].patch(f"{url}/6", json={"was": "Lead's own", "done": True}).status_code == 403
+    assert clients[b].get(f"/api/meetings/{m.id}").json()["my_tasks"] == list(range(6))
+    assert [t["can_tick"] for t in clients[b].get("/api/action-items").json() if t["task"] == "Lead's own"] == [False]
+
+    r = clients[a].patch(f"{url}/1", json={"was": "Task 1", "task": "Call the vendor", "owner": "S1", "due": "2026-12-20"})
+    assert r.status_code == 200 and r.json()["refs"] == [1]  # still linked to where it was said
+    hits = clients[a].get("/api/search", params={"q": "vendor"}).json()
+    assert [h["meeting_id"] for h in hits] == [m.id]
+    assert clients[a].patch(f"{url}/1", json={"was": "Call the vendor", "due": None}).json()["due"] is None
+
+    assert clients[a].patch(f"{url}/2", json={"was": "Task 1", "done": True}).status_code == 409  # list changed meanwhile
+    assert clients[a].patch(f"{url}/99", json={"was": "x", "done": True}).status_code == 409
+    for bad in ({"due": "Friday"}, {"task": " "}, {"task": None}, {"done": None}):
+        assert clients[a].patch(f"{url}/2", json={"was": "Task 2", **bad}).status_code == 422
+    assert login("x@elsewhere.com").patch(f"{url}/2", json={"was": "Task 2", "done": True}).status_code == 404

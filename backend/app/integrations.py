@@ -45,6 +45,21 @@ def send_email(to: list[str], subject: str, html_body: str, text_body: str) -> b
     return True
 
 
+def branded(title: str, body: str, sub: str = "") -> str:
+    """An email in EasyStepIn's colours. Inline styles and a table: Outlook ignores almost everything else."""
+    return f"""<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eaf4fc"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="640" cellpadding="0" cellspacing="0" style="max-width:640px;width:100%;background:#fff;font-family:Outfit,'Segoe UI',Arial,sans-serif;font-size:16px;line-height:1.5;color:#000a26">
+<tr><td style="padding:18px 28px"><img src="{html.escape(settings().base_url)}/brand/logo.png" alt="EasyStepIn" height="48" style="display:block;height:48px;width:auto"></td></tr>
+<tr><td style="background:#0f52ba;color:#fff;padding:22px 28px"><div style="font-size:24px;line-height:1.25">{html.escape(title)}</div>
+<div style="color:#d6e6f2">{html.escape(sub)}</div></td></tr>
+<tr><td style="padding:24px 28px 28px">{body}</td></tr></table></td></tr></table>"""
+
+
+def button(link: str, label: str) -> str:
+    return (f'<p style="margin:24px 0"><a href="{html.escape(link)}" style="background:#0f52ba;color:#fff;padding:12px 20px;'
+            f'border-radius:8px;text-decoration:none;display:inline-block">{html.escape(label)}</a></p>')
+
+
 def render_notes_email(meeting, notes: dict, link: str, names: dict) -> tuple[str, str, str]:
     e = html.escape
     subject = f"Meeting notes: {notes.get('title') or meeting.title}"
@@ -57,18 +72,12 @@ def render_notes_email(meeting, notes: dict, link: str, names: dict) -> tuple[st
         due = f" &middot; due {e(a['due'])}" if a.get("due") else (f" &middot; deadline as said: “{e(a['due_text'])}”" if a.get("due_text") else "")
         return f"<b>{e(who)}</b>: {e(a['task'])}{due}"
 
-    body = f"""<div style="font-family:Segoe UI,Arial,sans-serif;max-width:640px;margin:auto;color:#1f2937">
-<div style="background:#0e5c61;color:#fff;padding:16px 20px;border-radius:10px 10px 0 0">
-<div style="font-size:13px;opacity:.85">EasyStepIn Notes</div>
-<div style="font-size:20px;font-weight:600">{e(notes.get('title') or meeting.title)}</div>
-<div style="font-size:13px;opacity:.85">{meeting.started_at:%d %b %Y}</div></div>
-<div style="border:1px solid #e5e7eb;border-top:0;padding:20px;border-radius:0 0 10px 10px">
-<h3 style="margin-top:0">Summary</h3><p>{e(notes.get('summary', ''))}</p>
+    body = branded(notes.get("title") or meeting.title, f"""<h3 style="margin-top:0">Summary</h3><p>{e(notes.get('summary', ''))}</p>
 <h3>Action items</h3><ul>{li(notes.get('action_items', []), act)}</ul>
 <h3>Decisions</h3><ul>{li(notes.get('decisions', []), lambda d: e(d['text']))}</ul>
-<p><a href="{e(link)}" style="background:#e2a71e;color:#16202a;padding:10px 16px;border-radius:6px;text-decoration:none;font-weight:600">Open full notes &amp; transcript</a></p>
-<p style="font-size:12px;color:#6b7280">AI-generated from the meeting recording. Please verify important details.</p>
-</div></div>"""
+{button(link, "Open the notes and transcript")}
+<p style="font-size:14px;color:#4a5b78;margin:0">Written by AI from the meeting recording. Check important details against the transcript.</p>""",
+                   f"{meeting.started_at:%d %b %Y}")
     text = (f"{subject}\n\n{notes.get('summary', '')}\n\nAction items:\n"
             + "\n".join(f"- {names.get(a.get('owner'), a.get('owner')) or 'Unassigned'}: {a['task']}"
                         + (f" (due {a['due']})" if a.get("due") else "") for a in notes.get("action_items", []))

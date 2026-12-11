@@ -6,10 +6,11 @@ import logging
 import time
 import uuid
 from collections import defaultdict, deque
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
+import httpx
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -18,10 +19,10 @@ from sqlalchemy import case, delete, func, select, text
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import export, integrations, notes as notes_mod, search, worker
-from .config import settings
+from .config import WEB, settings
 from .models import (DEFAULT_POLICY, AIUsage, AuditLog, CalendarEvent, LLMCache, Meeting, MeetingAccess, Org, Segment,
                      User, audit, get_db, init_db, now)
-from .security import current_user, decrypt, encrypt, grant, meeting_for, readable_ids, require_admin
+from .security import current_user, grant, meeting_for, readable_ids, require_admin
 from .security import router as auth_router
 
 log = logging.getLogger("api")
@@ -77,6 +78,17 @@ def rate_limit(key: tuple, per_minute: int):
     q.append(t)
 
 
+@app.exception_handler(worker.CalendarLost)
+def calendar_lost(request: Request, exc):
+    return JSONResponse({"detail": "Your calendar was disconnected. Connect it again."}, 409)
+
+
+@app.exception_handler(httpx.HTTPError)
+def vendor_failed(request: Request, exc):
+    log.error("outside service failed", exc_info=exc)
+    return JSONResponse({"detail": "An outside service didn't respond. Try again in a minute."}, 502)
+
+
 @app.get("/healthz")
 def healthz(db=Depends(get_db)):
     db.execute(text("select 1"))
@@ -94,7 +106,8 @@ def me(user: User = Depends(current_user), db=Depends(get_db)):
     org = db.get(Org, user.org_id)
     return {"id": user.id, "email": user.email, "name": user.name, "role": user.role,
             "org": {"name": org.name, "domain": org.domain},
-            "calendar_connected": bool(user.refresh_token_enc), "auto_join": org.pol("auto_join"),
+            "calendar_connected": bool(user.refresh_token_enc),
+            "calendar_lost": user.idp in ("microsoft", "google") and not user.refresh_token_enc, "auto_join": org.pol("auto_join"),
             "consent_message": org.pol("consent_message")}
 
 
@@ -252,6 +265,7 @@ def get_meeting(mid: int, user: User = Depends(current_user), db=Depends(get_db)
         "segments": [{"id": s.idx, "speaker": s.speaker, "start": s.start, "end": s.end, "text": s.text} for s in segs],
     }
     out["previous"] = _previous(db, user, m)
+    out["my_tasks"] = [i for i, a in enumerate((m.notes or {}).get("action_items", [])) if _is_mine(user, _owner(m, a))]
     if role == "owner":
         have = {a.email for a in db.scalars(select(MeetingAccess).where(MeetingAccess.meeting_id == m.id))}
         out["uninvited"] = []
@@ -268,7 +282,6 @@ def get_meeting(mid: int, user: User = Depends(current_user), db=Depends(get_db)
 class MeetingPatch(BaseModel):
     title: str | None = Field(None, max_length=300)
     speaker_map: dict[str, str] | None = None
-    notes: dict | None = None
 
 
 @app.patch("/api/meetings/{mid}")
@@ -278,14 +291,42 @@ def patch_meeting(mid: int, body: MeetingPatch, user: User = Depends(current_use
         m.title = body.title.strip() or m.title
     if body.speaker_map is not None:
         m.speaker_map = {k[:20]: v.strip()[:100] for k, v in body.speaker_map.items() if v.strip()}
-    if body.notes is not None:
-        if len(json.dumps(body.notes)) > 200_000:
-            raise HTTPException(413, "Notes too large")
-        m.notes = body.notes
     search.index_meeting(db, m)
     audit(db, user, "edit_meeting", f"meeting:{m.id}")
     db.commit()
     return {"ok": True}
+
+
+class TaskPatch(BaseModel):
+    was: str  # the task as the person saw it: the list may have been rebuilt since
+    done: bool = False
+    task: str = Field("", pattern=r"\S", max_length=1000)
+    owner: str | None = Field(None, max_length=100)
+    due: date | None = None
+
+
+@app.patch("/api/meetings/{mid}/action-items/{i}")
+def patch_task(mid: int, i: int, body: TaskPatch, user: User = Depends(current_user), db=Depends(get_db)):
+    """One task at a time under a row lock, so people editing the same meeting never undo each other."""
+    m = meeting_for(db, user, mid)
+    db.refresh(m, with_for_update=True)
+    items = (m.notes or {}).get("action_items", [])
+    if not 0 <= i < len(items) or items[i]["task"] != body.was:
+        raise HTTPException(409, "These tasks have changed. Reload the page and try again.")
+    change = body.model_dump(mode="json", exclude_unset=True, exclude={"was"})
+    if change.keys() != {"done"} or not _is_mine(user, _owner(m, items[i])):  # your own task: view access is enough
+        meeting_for(db, user, mid, need="editor")
+    new = items[i] | change
+    if change.keys() - {"done"}:
+        new.pop("confidence", None)  # a person has checked it
+    if "due" in change:
+        new["due_text"] = None
+    m.notes = m.notes | {"action_items": items[:i] + [new] + items[i + 1:]}
+    if new["task"] != body.was:
+        search.index_meeting(db, m)
+    audit(db, user, "edit_task", f"meeting:{m.id}", fields=sorted(change))
+    db.commit()
+    return new
 
 
 @app.post("/api/meetings/{mid}/reprocess")
@@ -427,21 +468,30 @@ def ask(body: AskBody, user: User = Depends(current_user), db=Depends(get_db)):
     return out
 
 
+def _owner(m: Meeting, item: dict) -> str:
+    return (m.speaker_map or {}).get(item.get("owner"), item.get("owner")) or ""
+
+
+def _is_mine(user: User, owner: str) -> bool:
+    mine = {t for t in (user.name or "").lower().split() if len(t) > 2} | {user.email.split("@")[0].lower()}
+    return bool(mine & set(owner.lower().split()))
+
+
 @app.get("/api/action-items")
 def my_action_items(user: User = Depends(current_user), db=Depends(get_db)):
     """Open action items across the user's meetings, with the ones owned by the user first."""
-    ms = db.scalars(select(Meeting).where(Meeting.id.in_(readable_ids(user)), Meeting.status == "ready")
-                    .order_by(Meeting.started_at.desc()).limit(100)).all()
-    me_tokens = {t for t in (user.name or "").lower().split() if len(t) > 2} | {user.email.split("@")[0].lower()}
+    rows = db.execute(select(Meeting, MeetingAccess.role).join(MeetingAccess, MeetingAccess.meeting_id == Meeting.id)
+                      .where(MeetingAccess.email == user.email, Meeting.org_id == user.org_id, Meeting.status == "ready")
+                      .order_by(Meeting.started_at.desc()).limit(100)).all()
     out = []
-    for m in ms:
-        names = m.speaker_map or {}
+    for m, role in rows:
         for i, a in enumerate((m.notes or {}).get("action_items", [])):
             if a.get("done"):
                 continue
-            owner = names.get(a.get("owner"), a.get("owner")) or ""
+            owner = _owner(m, a)
+            mine = _is_mine(user, owner)
             out.append({"meeting_id": m.id, "meeting": m.title, "index": i, "task": a["task"], "owner": owner,
-                        "due": a.get("due"), "mine": bool(me_tokens & set(owner.lower().split()))})
+                        "due": a.get("due"), "due_text": a.get("due_text"), "mine": mine, "can_tick": mine or role != "viewer"})
     return sorted(out, key=lambda x: (not x["mine"], x["due"] or "9999"))
 
 
@@ -501,9 +551,7 @@ class NewEvent(BaseModel):
 def schedule_meeting(body: NewEvent, user: User = Depends(current_user), db=Depends(get_db)):
     if not user.refresh_token_enc:
         raise HTTPException(409, "Connect your calendar first")
-    access, rotated = integrations._token(user.idp, decrypt(user.refresh_token_enc))
-    if rotated:
-        user.refresh_token_enc = encrypt(rotated)
+    access = worker.calendar_token(db, user)
     start = body.start if body.start.tzinfo else body.start.replace(tzinfo=timezone.utc)
     ev = integrations.create_event(user.idp, access, body.title, start, body.minutes, _emails(body.attendees))
     row = CalendarEvent(org_id=user.org_id, user_id=user.id, external_id=ev["external_id"], title=body.title,
@@ -641,7 +689,6 @@ async def recall_webhook(request: Request, db=Depends(get_db)):
 
 # ------------------------------------------------------------------ web app (built React bundle)
 
-WEB = Path(__file__).resolve().parents[2] / "web" / "dist"
 if WEB.exists():
     app.mount("/assets", StaticFiles(directory=WEB / "assets"), name="assets")
 

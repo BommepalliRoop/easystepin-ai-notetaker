@@ -15,12 +15,12 @@ import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / ".demo"
+DATA = Path.home() / ".cache/easystepin-notes-demo"  # not in the project: Postgres can't start from a path with a space
 sys.path.insert(0, str(ROOT / "backend"))
 
 import pgserver  # noqa: E402
 
-DATA.mkdir(exist_ok=True)
+DATA.mkdir(parents=True, exist_ok=True)
 pg = pgserver.get_server(str(DATA / "pg"), cleanup_mode="stop")
 os.environ.update({
     "ENV_FILE": os.devnull,  # never read the real .env: no real keys, accounts or mail
@@ -66,12 +66,12 @@ def respond(system, user, schema):
     props = (schema or {}).get("properties", {})
     if "speaker_names" in props:
         return NOTES
-    if "citations" in props:  # Q&A: cite the decision line when it is in the context
-        key = next((k for k in re.findall(r"\[(m\d+:\d+)\]", user + system) if k.endswith(":6")), None)
-        if not key:
-            return {"answer": "The sample meeting doesn't cover that.", "citations": []}
-        return {"answer": f"The release moved from the 20th to the 27th of December so QA gets a full week [{key}].",
-                "citations": [key]}
+    if "citations" in props:  # Q&A: one canned answer, citing the first source that mentions the new date
+        key = re.search(r"\[(m\d+:\d+)\][^\[]*27th", user + system)
+        if not key or not re.search(r"release|date|20th|27th", user[user.rindex("QUESTION:"):], re.I):
+            return {"answer": "This offline demo has one prepared answer. Upload the sample, then ask about the release date.", "citations": []}
+        return {"answer": f"The release moved from the 20th to the 27th of December so QA gets a full week [{key[1]}].",
+                "citations": [key[1]]}
     return json.loads(user[user.index("{"):])  # translate: echo the notes unchanged
 
 

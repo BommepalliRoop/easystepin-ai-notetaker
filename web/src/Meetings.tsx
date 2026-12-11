@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
-import { api, fmtClock, fmtDate, fmtMinutes, fmtTime, navigate, useApi } from "./api";
-import { A, type Me } from "./App";
+import { api, LANGS, fmtClock, fmtDate, fmtDay, fmtMinutes, fmtTime, navigate, upload, useApi } from "./api";
+import { A, Band, type Me } from "./App";
 import { Answer, type QA } from "./Pages";
 
 type Row = { id: number; title: string; started_at: string; duration_s: number; status: string; platform: string;
   summary: string; action_items: number; decisions: number; role: string };
+const PAGE = 50; // the API's default page
+
 type Hit = { meeting_id: number; title: string; date: string; seg_from: number; start: number; text: string };
 
 const PLATFORM: Record<string, string> = { zoom: "Zoom", teams: "Teams", meet: "Google Meet", upload: "Upload" };
@@ -16,16 +18,16 @@ export function Status({ s }: { s: string }) {
 }
 
 function Upload({ me, onDone }: { me: Me; onDone: () => void }) {
-  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState<number | null>(null); // percent
   const [err, setErr] = useState<string | null>(null);
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    setBusy(true); setErr(null);
+    setSent(0); setErr(null);
     try {
-      const r = await api("/api/meetings", { form: new FormData(e.currentTarget) });
+      const r = await upload("/api/meetings", new FormData(e.currentTarget), setSent);
       onDone();
       navigate(`/meetings/${r.id}`);
-    } catch (x: any) { setErr(x.message); } finally { setBusy(false); }
+    } catch (x: any) { setErr(x.message); } finally { setSent(null); }
   };
   return (
     <form className="panel drawer" onSubmit={submit}>
@@ -47,8 +49,7 @@ function Upload({ me, onDone }: { me: Me; onDone: () => void }) {
           <label htmlFor="language">Spoken language</label>
           <select id="language" name="language" defaultValue="">
             <option value="">Detect automatically (handles Hindi-English mix)</option>
-            <option value="en">English</option><option value="hi">Hindi</option><option value="ta">Tamil</option>
-            <option value="te">Telugu</option><option value="kn">Kannada</option><option value="mr">Marathi</option>
+            {LANGS.map(([c, l]) => <option key={c} value={c}>{l}</option>)}
           </select>
         </div>
       </div>
@@ -58,7 +59,10 @@ function Upload({ me, onDone }: { me: Me; onDone: () => void }) {
       </label>
       <p className="small muted">Participants get read access and, if your organisation enables it, the notes by email.</p>
       {err && <p className="error">{err}</p>}
-      <button className="primary" disabled={busy}>{busy ? "Uploading…" : "Upload and create notes"}</button>
+      {sent !== null && <progress value={sent} max={100} aria-label="Upload progress" />}
+      <button className="primary" disabled={sent !== null}>
+        {sent === null ? "Upload and create notes" : sent < 100 ? `Uploading, ${sent}%` : "Saving the recording…"}
+      </button>
     </form>
   );
 }
@@ -79,7 +83,7 @@ function SendBot({ me, onDone }: { me: Me; onDone: () => void }) {
     <form className="panel drawer" onSubmit={submit}>
       <h2>Send the notetaker to a meeting</h2>
       <label htmlFor="url">Zoom, Microsoft Teams or Google Meet link</label>
-      <div className="row" style={{ flexWrap: "nowrap" }}>
+      <div className="row nowrap">
         <input id="url" type="url" required value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://teams.microsoft.com/l/meetup-join/…" />
         <button className="primary">Send notetaker</button>
       </div>
@@ -91,11 +95,14 @@ function SendBot({ me, onDone }: { me: Me; onDone: () => void }) {
 
 export default function Meetings({ me }: { me: Me }) {
   const { data, error, reload } = useApi<Row[]>("/api/meetings");
+  const [older, setOlder] = useState<Row[]>([]);
+  const [more, setMore] = useState(true);
   const [drawer, setDrawer] = useState<"upload" | "bot" | null>(null);
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<Hit[] | null>(null);
   const [answer, setAnswer] = useState<QA | null>(null);
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => { // refresh while anything is still being processed
     if (!data?.some((m) => ["queued", "processing", "recording"].includes(m.status))) return;
@@ -103,75 +110,93 @@ export default function Meetings({ me }: { me: Me }) {
     return () => clearInterval(t);
   }, [data, reload]);
 
-  const search = async (e: React.FormEvent) => {
+  const run = async (f: () => Promise<unknown>) => {
+    setBusy(true); setErr(null);
+    try { await f(); } catch (x: any) { setErr(x.message); } finally { setBusy(false); }
+  };
+  const search = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!q.trim()) { setHits(null); return; }
-    setAnswer(null);
-    setHits(await api(`/api/search?q=${encodeURIComponent(q)}`));
+    setAnswer(null); setHits(null);
+    if (q.trim()) run(async () => setHits(await api(`/api/search?q=${encodeURIComponent(q)}`)));
   };
-  const ask = async () => {
-    if (!q.trim()) return;
-    setBusy(true); setHits(null);
-    try { setAnswer(await api("/api/ask", { body: { question: q } })); } finally { setBusy(false); }
+  const ask = () => {
+    if (q.trim().length < 2) return;
+    setAnswer(null); setHits(null);
+    run(async () => setAnswer(await api("/api/ask", { body: { question: q } })));
   };
+  const showOlder = () => run(async () => {
+    const rows = await api<Row[]>(`/api/meetings?limit=${PAGE}&offset=${data!.length + older.length}`);
+    setOlder([...older, ...rows]); setMore(rows.length === PAGE);
+  });
+
+  const days = new Map<string, Row[]>();
+  const all = new Map([...older, ...(data ?? [])].map((m) => [m.id, m])); // a new meeting can shift one onto both pages
+  for (const m of [...all.values()].sort((a, b) => b.started_at.localeCompare(a.started_at)))
+    days.set(fmtDay(m.started_at), [...(days.get(fmtDay(m.started_at)) ?? []), m]);
 
   return (
     <>
-      <div className="spread">
-        <div>
-          <h1>Meetings</h1>
-          <p className="muted">Everything you attended or that was shared with you.</p>
-        </div>
-        <div className="row">
-          <button onClick={() => setDrawer(drawer === "bot" ? null : "bot")} aria-expanded={drawer === "bot"}>Send notetaker</button>
-          <button className="primary" onClick={() => setDrawer(drawer === "upload" ? null : "upload")} aria-expanded={drawer === "upload"}>Upload recording</button>
-        </div>
-      </div>
-      {drawer === "upload" && <Upload me={me} onDone={reload} />}
-      {drawer === "bot" && <SendBot me={me} onDone={reload} />}
+      <Band title="Meetings" sub="Everything you attended or that was shared with you."
+        actions={<>
+          <button className="ghost" onClick={() => setDrawer(drawer === "bot" ? null : "bot")} aria-expanded={drawer === "bot"}>Send notetaker</button>
+          <button className="lime" onClick={() => setDrawer(drawer === "upload" ? null : "upload")} aria-expanded={drawer === "upload"}>Upload recording</button>
+        </>}>
+        <form className="ask-bar" onSubmit={search} role="search">
+          <label htmlFor="q" className="sr-only">Search or ask about your meetings</label>
+          <input id="q" value={q} onChange={(e) => setQ(e.target.value)} placeholder="What did we decide about the release date?" />
+          <button disabled={busy}>Search</button>
+          <button type="button" className="primary" onClick={ask} disabled={busy}>Ask</button>
+        </form>
+      </Band>
+      <div className="wrap">
+        {me.calendar_lost && (
+          <p className="alert">The notetaker has lost access to your calendar, so it won't join new meetings. <A to="/calendar">Connect it again</A></p>
+        )}
+        {drawer === "upload" && <Upload me={me} onDone={reload} />}
+        {drawer === "bot" && <SendBot me={me} onDone={reload} />}
+        {(err || error) && <p className="error" role="alert">{err || error}</p>}
+        {busy && <p className="muted" role="status">Looking through your meetings…</p>}
+        {answer && <Answer qa={answer} />}
+        {hits && (
+          <section className="day">
+            <h2>{hits.length ? "Search results" : "No matches in meetings you can access"}</h2>
+            {hits.map((h, i) => (
+              <A key={i} to={`/meetings/${h.meeting_id}${h.seg_from >= 0 ? `#s${h.seg_from}` : ""}`} className="mrow">
+                <div className="mtime">{h.seg_from >= 0 ? fmtClock(h.start) : "Summary"}</div>
+                <div><div className="mtitle">{h.title}</div><div className="msum">{h.text}</div></div>
+                <div className="mmeta">{fmtDate(h.date)}</div>
+              </A>
+            ))}
+          </section>
+        )}
 
-      <form className="ask-bar" onSubmit={search} role="search">
-        <label htmlFor="q" className="sr-only">Search or ask about your meetings</label>
-        <input id="q" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search meetings, or ask: what did we decide about the release date?" />
-        <button>Search</button>
-        <button type="button" className="primary" onClick={ask} disabled={busy}>{busy ? "Thinking…" : "Ask"}</button>
-      </form>
-      {answer && <Answer qa={answer} />}
-      {hits && (
-        <div className="list" style={{ marginBottom: 20 }}>
-          {hits.length === 0 && <div className="empty">No matches in meetings you can access.</div>}
-          {hits.map((h, i) => (
-            <A key={i} to={`/meetings/${h.meeting_id}${h.seg_from >= 0 ? `#s${h.seg_from}` : ""}`} className="mrow">
-              <div className="mdate"><strong>{fmtDate(h.date)}</strong>{h.seg_from >= 0 ? fmtClock(h.start) : "Summary"}</div>
-              <div><div className="mtitle">{h.title}</div><div className="msum">{h.text}</div></div>
-              <div />
-            </A>
-          ))}
-        </div>
-      )}
-
-      {error && <p className="error">{error}</p>}
-      <div className="list">
         {data?.length === 0 && (
           <div className="empty">
             <h2>No meetings yet</h2>
             <p>Upload a recording or send the notetaker to your next call. Notes are usually ready a minute after the meeting ends.</p>
           </div>
         )}
-        {data?.map((m) => (
-          <A key={m.id} to={`/meetings/${m.id}`} className="mrow">
-            <div className="mdate"><strong>{fmtDate(m.started_at)}</strong>{fmtTime(m.started_at)}</div>
-            <div>
-              <div className="mtitle">{m.title}</div>
-              <div className="msum">{m.summary || (m.status === "ready" ? "" : "Notes will appear here when processing finishes.")}</div>
-            </div>
-            <div className="mmeta">
-              <Status s={m.status} />
-              <span>{[PLATFORM[m.platform], fmtMinutes(m.duration_s)].filter(Boolean).join(", ")}</span>
-              {m.status === "ready" && <span>{m.action_items} actions, {m.decisions} decisions</span>}
-            </div>
-          </A>
+        {[...days].map(([day, rows]) => (
+          <section key={day} className="day">
+            <h2>{day}</h2>
+            {rows.map((m) => (
+              <A key={m.id} to={`/meetings/${m.id}`} className="mrow">
+                <div className="mtime">{fmtTime(m.started_at)}</div>
+                <div>
+                  <div className="mtitle">{m.title}</div>
+                  <div className="msum">{m.summary || (["ready", "failed"].includes(m.status) ? "" : "Notes will appear here when processing finishes.")}</div>
+                </div>
+                <div className="mmeta">
+                  {m.status === "ready"
+                    ? <span className="counts"><b>{m.action_items}</b> {m.action_items === 1 ? "action" : "actions"}, <b>{m.decisions}</b> {m.decisions === 1 ? "decision" : "decisions"}</span>
+                    : <Status s={m.status} />}
+                  <span>{[PLATFORM[m.platform], fmtMinutes(m.duration_s)].filter(Boolean).join(", ")}</span>
+                </div>
+              </A>
+            ))}
+          </section>
         ))}
+        {data && data.length >= PAGE && more && <button onClick={showOlder} disabled={busy}>Show older meetings</button>}
       </div>
     </>
   );

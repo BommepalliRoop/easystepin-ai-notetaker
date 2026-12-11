@@ -142,5 +142,6 @@ Sources: [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing), [V
 - Which STT is more accurate on Indian-English and Hindi-English audio? Benchmark Deepgram against AssemblyAI.
 - Does EasyStepIn's Microsoft 365 licence include Teams cloud recording? If so, pulling recordings through
   Graph removes the bot fee for Teams meetings.
-- Brand assets: the official colours, logo and email styling are still placeholders.
+- ~~Brand assets~~ Settled 2026-12-11: logo, colours (sapphire `#0F52BA`, lime `#ACDC04`, coral `#FF6B4A`) and the Outfit font
+  taken from easystepin.com and used in the app, emails, Word export and print.
 - Reference recordings for the benchmark: own meetings (with consent) or a public corpus such as AMI.

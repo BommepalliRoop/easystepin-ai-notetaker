@@ -16,11 +16,14 @@ anything the transcript doesn't support is removed before anyone sees it.
 | Automated sharing | Notes emailed to owner or participants by policy; per-meeting sharing with viewer/editor roles |
 | **Beyond the brief:** still open from last time | Each meeting shows unfinished action items from the previous one in its series, for the same group of people, at no AI cost |
 | **Beyond the brief:** uninvited guests | The owner sees who joined without an invite and can share in one step. A display name never grants access |
+| **Beyond the brief:** who spoke when | Each meeting opens with a timeline of speakers, with every decision and action item pinned to the moment it was said. Selecting one jumps to that line |
+| **Beyond the brief:** tasks stay current | Tick off, reassign or correct action items on the meeting or in My tasks. People with view access can tick off only their own |
 | **Beyond the brief:** export | Word (with transcript and source times), print or PDF, and Markdown |
 | Calendar integration and scheduling | Microsoft Graph and Google Calendar sync; pick meetings to record; schedule Teams/Meet meetings |
 | SSO, RBAC, admin | Microsoft Entra ID and Google OIDC; org admin/member; meeting owner/editor/viewer; admin console |
 | Retention and privacy | Per-org audio and transcript retention, PII masking, external-sharing switch, audit log |
 | Token optimisation, routing, caching, batch, observability | See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#ai-engineering) |
+| EasyStepIn branding | Official logo, colours and font in the app, emails, Word export and print; works on phones |
 | Cost analysis | [docs/COST_ANALYSIS.md](docs/COST_ANALYSIS.md) |
 
 ## Try it in two minutes (no API keys)
@@ -42,6 +45,7 @@ npm --prefix web ci && npm --prefix web run build
 Open http://localhost:8000, sign in as `aman@example.com` and upload `bench/samples/release_review.wav`.
 The demo replaces speech-to-text and the LLM with canned output for that sample, so everything else
 (audio prep, validation, search, permissions, the UI) runs for real. Costs on the admin page are not real.
+Its data is kept in `~/.cache/easystepin-notes-demo`; delete that folder to start again.
 
 ## Run for real
 

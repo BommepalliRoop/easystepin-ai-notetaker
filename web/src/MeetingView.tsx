@@ -1,25 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import { api, LANGS, fmtClock, fmtDate, fmtMinutes, fmtTime, navigate, useApi } from "./api";
-import { A, type Me } from "./App";
+import { A, Band, type Me } from "./App";
 import { Status } from "./Meetings";
-import { Answer, type QA } from "./Pages";
+import { Answer, Due, type QA } from "./Pages";
+import Ribbon, { color, type Pin, type Seg } from "./Ribbon";
 
 type Item = { text: string; refs: number[]; confidence?: string };
 type Action = { task: string; owner: string | null; due: string | null; due_text: string | null; refs: number[];
   confidence?: string; done?: boolean };
 type Notes = { title: string; summary: string; key_points: Item[]; decisions: Item[]; action_items: Action[];
   open_questions: Item[]; language?: string };
-type Seg = { id: number; speaker: string; start: number; end: number; text: string };
 type Meeting = { id: number; title: string; started_at: string; duration_s: number; status: string; platform: string;
   role: "owner" | "editor" | "viewer"; notes: Notes | null; speaker_map: Record<string, string>; segments: Seg[];
   participants: { email: string; name: string }[]; access?: { email: string; role: string }[]; error: string | null;
   quality: { dropped: number; low_support: number } | null; escalated: boolean; has_audio: boolean;
   previous: { id: number; title: string; started_at: string; open: { task: string; owner: string; due: string | null }[] } | null;
   uninvited?: { name: string; suggest: string | null }[];
-  transcript_purged: boolean; consent: { method: string; by?: string } | null };
-
-const COLORS = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)", "var(--s6)"];
-const color = (tag: string) => COLORS[(parseInt(tag.replace(/\D/g, "") || "1") - 1) % COLORS.length];
+  my_tasks: number[]; transcript_purged: boolean; consent: { method: string; by?: string } | null };
 
 export default function MeetingView({ id, me }: { id: number; me: Me }) {
   const { data: m, error, reload, setData } = useApi<Meeting>(`/api/meetings/${id}`);
@@ -28,7 +25,9 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
   const [hit, setHit] = useState<number | null>(null);
   const [panel, setPanel] = useState<"share" | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [editing, setEditing] = useState<number | null>(null);
   const audio = useRef<HTMLAudioElement>(null);
+  const playhead = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!m || ["ready", "failed"].includes(m.status)) return;
@@ -42,8 +41,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [m?.segments.length]);
 
-  if (error) return <p className="error">{error}</p>;
-  if (!m) return null;
+  if (!m) return <Band title={error ? "This meeting can't be opened" : "Loading…"} sub={error && <>{error}. <A to="/">Back to your meetings</A></>} />;
 
   const segById = new Map(m.segments.map((s) => [s.id, s]));
   const name = (tag: string | null) => (tag ? m.speaker_map[tag] || tag : "Unassigned");
@@ -52,10 +50,10 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
 
   function jump(segId: number) {
     const el = document.getElementById(`s${segId}`);
-    const box = el?.parentElement; // scroll the transcript panel only, not the page
+    const box = el?.parentElement;
     if (el && box) {
-      box.scrollTo({ top: el.offsetTop - box.clientHeight / 3 });
-      box.scrollIntoView({ block: "nearest" }); // stacked mobile layout: bring the panel into view
+      box.scrollTo({ top: el.offsetTop - box.clientHeight / 5, behavior: "instant" });
+      el.scrollIntoView({ block: "nearest" }); // moves the page only if the line is still out of sight
     }
     setHit(segId);
     setTimeout(() => setHit((h) => (h === segId ? null : h)), 2500);
@@ -65,7 +63,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
 
   const Refs = ({ refs }: { refs: number[] }) => (
     <>
-      {refs.filter((r) => segById.has(r)).map((r) => (
+      {" "}{refs.filter((r) => segById.has(r)).map((r) => (
         <button key={r} className="ref" onClick={() => jump(r)} aria-label={`Show where this was said, at ${fmtClock(segById.get(r)!.start)}`}>
           {fmtClock(segById.get(r)!.start)}
         </button>
@@ -74,15 +72,19 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
   );
   const Low = ({ c }: { c?: string }) => (c === "low" ? <span className="lowtag" title="The cited transcript only partly supports this. Check it.">check this</span> : null);
 
-  const save = async (patch: Partial<Pick<Meeting, "title" | "speaker_map">> & { notes?: Notes }) => {
-    await api(`/api/meetings/${m.id}`, { method: "PATCH", body: patch });
-    setData({ ...m, ...patch } as Meeting);
-  };
-  const toggleDone = (i: number) => {
-    if (!m.notes) return;
-    const action_items = m.notes.action_items.map((a, j) => (j === i ? { ...a, done: !a.done } : a));
-    save({ notes: { ...m.notes, action_items } });
-  };
+  const tell = (x: Error) => setMsg(x.message);
+  const save = (patch: Partial<Pick<Meeting, "title" | "speaker_map">>) =>
+    api(`/api/meetings/${m.id}`, { method: "PATCH", body: patch }).then(() => { setMsg(null); setData((d) => d && { ...d, ...patch }); }).catch(tell);
+  const saveTask = (i: number, change: Partial<Action>) =>
+    api<Action>(`/api/meetings/${m.id}/action-items/${i}`, { method: "PATCH", body: { was: m.notes!.action_items[i].task, ...change } }).then((a) => {
+      setMsg(null); setEditing(null);
+      setData((d) => d && { ...d, notes: { ...d.notes!, action_items: d.notes!.action_items.map((x, j) => (j === i ? a : x)) } });
+    }).catch(tell);
+  const speakers = [...new Set(m.segments.map((s) => s.speaker))];
+  const pins: Pin[] = [
+    ...(notes?.decisions ?? []).map((d) => ({ kind: "decision" as const, seg: d.refs[0], text: d.text })),
+    ...(notes?.action_items ?? []).map((a) => ({ kind: "task" as const, seg: a.refs[0], text: `${name(a.owner)}: ${a.task}` })),
+  ];
   const doTranslate = async (l: string) => {
     setLang(l);
     if (!l) { setTranslated(null); return; }
@@ -93,44 +95,49 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
 
   return (
     <>
-      <div className="mhead">
-        <div className="spread">
-          <div style={{ flex: 1, minWidth: 260 }}>
-            {canEdit ? (
-              <h1><textarea className="title" rows={1} aria-label="Meeting title" defaultValue={m.title} maxLength={300}
-                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
-                onBlur={(e) => e.target.value !== m.title && save({ title: e.target.value })} /></h1>
-            ) : <h1>{m.title}</h1>}
-            <div className="row muted small">
-              <Status s={m.status} />
-              <span>{fmtDate(m.started_at)}, {fmtTime(m.started_at)}</span>
-              {m.duration_s > 0 && <span>{fmtMinutes(m.duration_s)}</span>}
-              {m.participants.length > 0 && <span>{m.participants.length} participant{m.participants.length > 1 && "s"}</span>}
-            </div>
-          </div>
-          <div className="row">
-            {m.notes && (
-              <select aria-label="Show notes in another language" value={lang} onChange={(e) => doTranslate(e.target.value)} style={{ width: "auto" }}>
-                <option value="">Original language</option>
-                {LANGS.map(([c, l]) => <option key={c} value={l}>{l}</option>)}
-              </select>
-            )}
-            {m.notes && <a className="btn" href={`/api/meetings/${m.id}/export.docx`} download>Word</a>}
-            {m.notes && <button onClick={() => window.print()}>Print or PDF</button>}
-            {m.notes && <a className="btn" href={`/api/meetings/${m.id}/export.md`} download={`${m.title}.md`}>Text</a>}
-            {m.role === "owner" && <button onClick={() => setPanel(panel ? null : "share")} aria-expanded={panel === "share"}>Share</button>}
-            {m.role === "owner" && m.status === "recording" && (
-              <button onClick={() => api(`/api/meetings/${m.id}/stop-bot`, { method: "POST" }).then(reload)}>Stop recording</button>
-            )}
-          </div>
+      <img className="letterhead" src="/brand/logo.png" alt="EasyStepIn" />
+      <Band
+        title={canEdit
+          ? <textarea className="title" rows={1} aria-label="Meeting title" defaultValue={m.title} maxLength={300}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
+              onBlur={(e) => e.target.value !== m.title && save({ title: e.target.value })} />
+          : m.title}
+        sub={<>
+          {m.status !== "ready" && <Status s={m.status} />}
+          <span>{fmtDate(m.started_at)}, {fmtTime(m.started_at)}</span>
+          {m.duration_s > 0 && <span>{fmtMinutes(m.duration_s)}</span>}
+          {m.participants.length > 0 && <span>{m.participants.length} participant{m.participants.length > 1 && "s"}</span>}
+        </>}
+        actions={<>
+          {m.notes && (
+            <select aria-label="Show notes in another language" value={lang} onChange={(e) => doTranslate(e.target.value)}>
+              <option value="">Original language</option>
+              {LANGS.map(([c, l]) => <option key={c} value={l}>{l}</option>)}
+            </select>
+          )}
+          {m.notes && <a className="btn ghost" href={`/api/meetings/${m.id}/export.docx`} download>Word</a>}
+          {m.notes && <button className="ghost" onClick={() => window.print()}>Print or PDF</button>}
+          {m.notes && <a className="btn ghost" href={`/api/meetings/${m.id}/export.md`} download={`${m.title}.md`}>Text</a>}
+          {m.role === "owner" && m.status === "recording" && (
+            <button className="ghost" onClick={() => api(`/api/meetings/${m.id}/stop-bot`, { method: "POST" }).then(reload).catch(tell)}>Stop recording</button>
+          )}
+          {m.role === "owner" && <button className="lime" onClick={() => setPanel(panel ? null : "share")} aria-expanded={panel === "share"}>Share</button>}
+        </>} />
+      <div className={`wrap ${notes && m.segments.length ? "lift" : ""}`}>
+      {notes && m.segments.length > 0 && (
+        <div className="panel noprint">
+          <Ribbon segs={m.segments} duration={m.duration_s} pins={pins} onJump={jump} playhead={m.has_audio ? playhead : undefined} label={(tag) => (canEdit
+            ? <input key={m.speaker_map[tag]} aria-label={`Name for speaker ${tag.slice(1)}`} defaultValue={m.speaker_map[tag] ?? ""} placeholder={`Speaker ${tag.slice(1)}`}
+                maxLength={100} onBlur={(e) => e.target.value !== (m.speaker_map[tag] ?? "") && save({ speaker_map: { ...m.speaker_map, [tag]: e.target.value } })} />
+            : <span className="clip" title={name(tag)}>{name(tag)}</span>)} />
         </div>
-        {msg && <p className="note" style={{ marginTop: 10 }}>{msg}</p>}
-        {panel === "share" && <Share m={m} me={me} onDone={() => { setPanel(null); reload(); }} />}
-      </div>
+      )}
+      {msg && <p className="note" role="status">{msg}</p>}
+      {panel === "share" && <Share m={m} me={me} onDone={() => { setPanel(null); reload(); }} />}
 
       {m.status === "failed" && <p className="error">Processing failed: {m.error}. {m.role === "owner" && "Try “Process again” below."}</p>}
       {!["ready", "failed"].includes(m.status) && (
-        <div className="panel" style={{ marginBottom: 20 }}>
+        <div className="panel">
           <h2>{m.status === "recording" ? "Recording in progress" : m.status === "scheduled" ? "Notetaker scheduled" : "Creating your notes"}</h2>
           <p className="muted">
             {m.status === "recording" ? "The notetaker is in the meeting. Notes are created automatically when it ends."
@@ -141,16 +148,16 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
       )}
 
       {m.uninvited && m.uninvited.length > 0 && panel !== "share" && (
-        <div className="note row noprint" style={{ marginBottom: 16 }}>
+        <div className="note row noprint">
           <span>{m.uninvited.map((u) => u.name).join(", ")} joined but {m.uninvited.length > 1 ? "don't match anyone" : "doesn't match anyone"} on the invite, so can't see these notes.</span>
           <button onClick={() => setPanel("share")}>Choose who to share with</button>
         </div>
       )}
       {m.previous && m.previous.open.length > 0 && (
-        <div className="panel noprint" style={{ marginBottom: 20 }}>
+        <div className="carry noprint">
           <h2>Still open from last time</h2>
           <ul>{m.previous.open.map((t, i) => (
-            <li key={i}><b>{t.owner || "Unassigned"}</b> {t.task}{t.due && <span className="muted small">, due {fmtDate(t.due)}</span>}</li>
+            <li key={i}>{t.task} <span className="tmeta"><b>{t.owner || "Unassigned"}</b>{t.due && <Due due={t.due} />}</span></li>
           ))}</ul>
           <A to={`/meetings/${m.previous.id}`}>Open the {fmtDate(m.previous.started_at)} meeting to tick these off</A>
         </div>
@@ -169,18 +176,22 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
             <section>
               <h2>Action items</h2>
               {notes.action_items.length === 0 && <p className="muted">No action items were agreed.</p>}
-              <ul>
-                {notes.action_items.map((a, i) => (
+              <ul className="tasks">
+                {notes.action_items.map((a, i) => (editing === i && !translated ? (
+                  <TaskEdit key={i} a={a} speakers={speakers} name={name} onSave={(c) => saveTask(i, c)} onCancel={() => setEditing(null)} />
+                ) : (
                   <li key={i} className={`task ${a.done ? "done" : ""}`}>
-                    <input type="checkbox" checked={!!a.done} disabled={!canEdit || !!translated} onChange={() => toggleDone(i)} aria-label={`Mark “${a.task}” done`} />
+                    <input type="checkbox" checked={!!(m.notes?.action_items[i] ?? a).done} disabled={!(canEdit || m.my_tasks.includes(i)) || !!translated} onChange={() => saveTask(i, { done: !a.done })} aria-label={`Mark “${a.task}” done`} />
                     <div>
-                      <span className="towner">{name(a.owner)}</span>{" "}
-                      <span className={`ttext ${a.confidence === "low" ? "low" : ""}`}>{a.task}</span>
-                      {(a.due || a.due_text) && <span className="muted small">, {a.due ? `due ${fmtDate(a.due)}` : `deadline as said: “${a.due_text}”`}</span>}
-                      <Refs refs={a.refs} /><Low c={a.confidence} />
+                      <div><span className={`ttext ${a.confidence === "low" ? "low" : ""}`}>{a.task}</span><Refs refs={a.refs} /><Low c={a.confidence} /></div>
+                      <div className="tmeta">
+                        <span>{a.owner && speakers.includes(a.owner) && <span className="dot" style={{ background: color(a.owner) }} />}<b>{name(a.owner)}</b></span>
+                        {a.due ? <Due due={a.due} done={a.done} /> : a.due_text && <span>Deadline as said: “{a.due_text}”</span>}
+                        {canEdit && !translated && <button className="link noprint" onClick={() => setEditing(i)} aria-label={`Edit “${a.task}”`}>Edit</button>}
+                      </div>
                     </div>
                   </li>
-                ))}
+                )))}
               </ul>
             </section>
             {([["decisions", "Decisions", "No decisions were recorded."], ["key_points", "Key points", ""],
@@ -189,7 +200,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
                 <section key={k}>
                   <h2>{label}</h2>
                   {notes[k].length === 0 && <p className="muted">{none}</p>}
-                  <ul>{notes[k].map((d, i) => (
+                  <ul className={k}>{notes[k].map((d, i) => (
                     <li key={i}><span className={d.confidence === "low" ? "low" : ""}>{d.text}</span><Refs refs={d.refs} /><Low c={d.confidence} /></li>
                   ))}</ul>
                 </section>
@@ -198,15 +209,14 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
               <h2>Ask about this meeting</h2>
               <AskMeeting id={m.id} onCite={jump} />
             </section>
-            <section className="small muted">
+            <section className="small muted noprint">
               <p>Consent: {m.consent?.method === "bot_chat_announcement" ? "the notetaker announced the recording in the meeting chat" : `confirmed by ${m.consent?.by ?? "the uploader"} at upload`}.</p>
               {m.role === "owner" && (
                 <div className="row">
-                  <button onClick={() => api(`/api/meetings/${m.id}/reprocess`, { method: "POST" }).then(reload)} disabled={m.transcript_purged}>Process again</button>
+                  <button onClick={() => api(`/api/meetings/${m.id}/reprocess`, { method: "POST" }).then(reload).catch(tell)} disabled={m.transcript_purged}>Process again</button>
                   <button className="danger" onClick={async () => {
                     if (!confirm("Delete this meeting, its recording, transcript and notes for everyone? This cannot be undone.")) return;
-                    await api(`/api/meetings/${m.id}`, { method: "DELETE" });
-                    navigate("/");
+                    await api(`/api/meetings/${m.id}`, { method: "DELETE" }).then(() => navigate("/")).catch(tell);
                   }}>Delete meeting</button>
                 </div>
               )}
@@ -215,19 +225,10 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
 
           <aside className="panel transcript" aria-label="Transcript">
             <header>
-              <h2 style={{ margin: 0 }}>Transcript</h2>
-              <div className="speakers">
-                {[...new Set(m.segments.map((s) => s.speaker))].map((tag) => (
-                  <span key={tag} className="chip">
-                    <span className="dot" style={{ background: color(tag) }} />
-                    {canEdit ? (
-                      <input aria-label={`Name for speaker ${tag}`} defaultValue={m.speaker_map[tag] ?? ""} placeholder={`Speaker ${tag.slice(1)}`}
-                        onBlur={(e) => e.target.value !== (m.speaker_map[tag] ?? "") && save({ speaker_map: { ...m.speaker_map, [tag]: e.target.value } })} />
-                    ) : name(tag)}
-                  </span>
-                ))}
-              </div>
-              {m.has_audio && <audio ref={audio} controls preload="none" src={`/api/meetings/${m.id}/audio`} />}
+              <h2>Transcript</h2>
+              {m.has_audio && <audio ref={audio} controls preload="none" src={`/api/meetings/${m.id}/audio`} onTimeUpdate={(e) => {
+                if (playhead.current) playhead.current.style.left = `${(e.currentTarget.currentTime / Math.max(m.duration_s, 1)) * 100}%`;
+              }} />}
             </header>
             <div className="tbody">
               {m.transcript_purged && <p className="muted">The transcript was deleted under your organisation's retention policy. The notes are kept.</p>}
@@ -235,7 +236,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
                 <div key={s.id} id={`s${s.id}`} className={`seg ${hit === s.id ? "hit" : ""}`}>
                   <span className="bar" style={{ background: color(s.speaker) }} />
                   <div>
-                    <span className="who2" style={{ color: color(s.speaker) }}>{name(s.speaker)}</span>
+                    <span className="who2">{name(s.speaker)}</span>
                     <button className="when" onClick={() => audio.current && ((audio.current.currentTime = s.start), audio.current.play())}
                       aria-label={`Play from ${fmtClock(s.start)}`}>{fmtClock(s.start)}</button>
                     <div className="txt">{s.text}</div>
@@ -246,7 +247,33 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
           </aside>
         </div>
       )}
+      </div>
     </>
+  );
+}
+
+function TaskEdit({ a, speakers, name, onSave, onCancel }: { a: Action; speakers: string[]; name: (t: string | null) => string;
+  onSave: (c: Partial<Action>) => void; onCancel: () => void }) {
+  const submit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget), who = String(f.get("owner")).trim(), due = String(f.get("due")) || null;
+    onSave({ task: String(f.get("task")).trim(), owner: speakers.find((t) => name(t) === who) ?? (who || null),
+      ...(due !== a.due && { due }) }); // leave "deadline as said" alone unless a date was picked
+  };
+  return (
+    <li>
+      <form className="panel edit" onSubmit={submit}>
+        <label htmlFor="et">Task</label>
+        <textarea id="et" name="task" defaultValue={a.task} required maxLength={1000} rows={2} autoFocus />
+        <div className="form-grid">
+          <div><label htmlFor="eo">Owner</label>
+            <input id="eo" name="owner" defaultValue={a.owner ? name(a.owner) : ""} list="owners" placeholder="Unassigned" maxLength={100} />
+            <datalist id="owners">{speakers.map((t) => <option key={t} value={name(t)} />)}</datalist></div>
+          <div><label htmlFor="ed">Due</label><input id="ed" name="due" type="date" defaultValue={a.due ?? ""} /></div>
+        </div>
+        <div className="row"><button className="primary">Save task</button><button type="button" onClick={onCancel}>Cancel</button></div>
+      </form>
+    </li>
   );
 }
 
@@ -263,7 +290,7 @@ function AskMeeting({ id, onCite }: { id: number; onCite: (seg: number) => void 
   };
   return (
     <form className="qa" onSubmit={go}>
-      <div className="row" style={{ flexWrap: "nowrap" }}>
+      <div className="row nowrap">
         <label htmlFor="mq" className="sr-only">Question about this meeting</label>
         <input id="mq" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Who is following up with the vendor?" required minLength={2} />
         <button className="primary" disabled={busy}>{busy ? "Thinking…" : "Ask"}</button>
@@ -291,21 +318,21 @@ function Share({ m, me, onDone }: { m: Meeting; me: Me; onDone: () => void }) {
       {m.uninvited && m.uninvited.length > 0 && (
         <p className="small muted">Joined without an invite: {m.uninvited.map((u) => u.name).join(", ")}. Names in a call aren't verified, so check each email before sharing.</p>
       )}
-      <div className="row" style={{ alignItems: "stretch" }}>
+      <div className="row">
         <label htmlFor="se" className="sr-only">Emails</label>
-        <input id="se" value={emails} onChange={(e) => setEmails(e.target.value)} placeholder={`colleague@${me.org.domain}`} required style={{ flex: "1 1 220px", width: "auto" }} />
-        <select aria-label="Access" value={role} onChange={(e) => setRole(e.target.value)} style={{ width: 130 }}>
+        <input id="se" value={emails} onChange={(e) => setEmails(e.target.value)} placeholder={`colleague@${me.org.domain}`} required className="grow" />
+        <select aria-label="Access" value={role} onChange={(e) => setRole(e.target.value)}>
           <option value="viewer">Can view</option><option value="editor">Can edit</option>
         </select>
         <button className="primary">Share and email notes</button>
       </div>
       {err && <p className="error">{err}</p>}
       {m.access && (
-        <table style={{ marginTop: 14 }}>
+        <table>
           <tbody>{m.access.map((a) => (
             <tr key={a.email}><td>{a.email}</td><td>{a.role}</td>
               <td className="num">{a.role !== "owner" && (
-                <button className="link danger" type="button" onClick={() => api(`/api/meetings/${m.id}/access/${encodeURIComponent(a.email)}`, { method: "DELETE" }).then(onDone)}>Remove</button>
+                <button className="link danger" type="button" onClick={() => api(`/api/meetings/${m.id}/access/${encodeURIComponent(a.email)}`, { method: "DELETE" }).then(onDone).catch((x) => setErr(x.message))}>Remove</button>
               )}</td></tr>
           ))}</tbody>
         </table>

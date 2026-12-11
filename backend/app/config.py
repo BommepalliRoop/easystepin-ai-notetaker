@@ -1,8 +1,11 @@
 """All runtime configuration, read from environment variables (see .env.example)."""
 import os
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+WEB = Path(__file__).resolve().parents[2] / "web" / "dist"  # the built web app
 
 
 class Settings(BaseSettings):

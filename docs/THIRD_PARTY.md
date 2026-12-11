@@ -22,6 +22,11 @@ Prices and sources: [COST_ANALYSIS.md](COST_ANALYSIS.md).
 | FFmpeg (Debian build, run as a separate program) | GPL-2.0-or-later |
 | paraphrase-multilingual-MiniLM-L12-v2 (embedding model) | Apache-2.0 |
 
+## Brand
+
+The EasyStepIn name and logo (`web/public/brand`, `web/public/*.png`) are EasyStepIn's trademarks, used for its own
+challenge. They are not offered for reuse with this code.
+
 ## Python packages
 
 | Package | Version | Licence |
@@ -40,11 +45,11 @@ Prices and sources: [COST_ANALYSIS.md](COST_ANALYSIS.md).
 | docstring_parser | 0.18.0 | MIT License |
 | fastapi | 0.167.0 | MIT |
 | fastembed | 0.9.1 | Apache-2.0 |
-| filelock | 4.3.3 | MIT |
+| filelock | 4.5.0 | MIT |
 | flatbuffers | 25.12.19 | Apache Software License |
 | fsspec | 2026.9.0 | BSD-3-Clause |
 | h11 | 0.16.0 | MIT License |
-| hf-xet | 1.8.0 | Apache-2.0 |
+| hf-xet | 1.8.2 | Apache-2.0 |
 | httpcore | 1.0.9 | BSD-3-Clause |
 | httpcore2 | 2.18.1 | BSD-3-Clause |
 | httptools | 0.9.0 | MIT |
@@ -67,7 +72,7 @@ Prices and sources: [COST_ANALYSIS.md](COST_ANALYSIS.md).
 | packaging | 26.4 | Apache-2.0 OR BSD-2-Clause |
 | pgvector | 0.5.1 | MIT |
 | pillow | 13.0.0 | MIT-CMU |
-| protobuf | 7.36.2 | 3-Clause BSD License |
+| protobuf | 7.37.0 | BSD-3-Clause |
 | psycopg | 3.3.10 | LGPL-3.0-only |
 | psycopg-binary | 3.3.10 | LGPL-3.0-only |
 | py_rust_stemmers | 0.1.8 | MIT |
@@ -98,6 +103,7 @@ Prices and sources: [COST_ANALYSIS.md](COST_ANALYSIS.md).
 
 | Package | Version | Licence | Use |
 |---|---|---|---|
+| @fontsource-variable/outfit | 5.3.1 | OFL-1.1 | shipped |
 | @oxc-project/types | 0.160.0 | MIT | build only |
 | @rolldown/pluginutils | 1.1.1 | MIT | build only |
 | @types/react | 19.3.3 | MIT | build only |
