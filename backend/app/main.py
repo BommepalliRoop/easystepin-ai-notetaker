@@ -1,25 +1,23 @@
 """HTTP API + static web app.  Run: uvicorn app.main:app --app-dir backend"""
-import hashlib
 import json
-from contextlib import asynccontextmanager
 import logging
+import shutil
 import time
-import uuid
 from collections import defaultdict, deque
+from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import httpx
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.concurrency import run_in_threadpool
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 from sqlalchemy import case, delete, func, select, text
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import export, integrations, notes as notes_mod, search, stt, worker
+from . import ai, export, integrations, notes as notes_mod, search, stt, worker
 from .config import WEB, settings
 from .models import (DEFAULT_POLICY, AIUsage, AuditLog, CalendarEvent, LLMCache, Meeting, MeetingAccess, Org, Segment,
                      User, audit, get_db, init_db, now)
@@ -42,6 +40,9 @@ app = FastAPI(title="EasyStepIn Notes", version="1.0.0", docs_url="/api/docs", o
 
 # ------------------------------------------------------------------ middleware
 
+MAX_BODY = 5 << 20  # recordings arrive in pieces of 4 MB, so no request needs more
+
+
 @app.middleware("http")
 async def guard(request: Request, call_next):
     # CSRF: state-changing API calls must carry a custom header, which browsers never attach cross-site
@@ -50,6 +51,12 @@ async def guard(request: Request, call_next):
     if (request.method not in ("GET", "HEAD", "OPTIONS") and (p.startswith("/api") or p.startswith("/auth"))
             and request.headers.get("x-requested-with") != "esn"):
         return JSONResponse({"detail": "Missing CSRF header"}, status_code=403)
+    # FastAPI reads the whole body before it checks who is asking, so the size has to be settled here.
+    size = request.headers.get("content-length")
+    if size is None and "transfer-encoding" in request.headers:
+        return JSONResponse({"detail": "Say how large the request is"}, status_code=411)
+    if int(size or 0) > MAX_BODY:
+        return JSONResponse({"detail": "That request is too large"}, status_code=413)
     resp = await call_next(request)
     resp.headers.update({
         "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin",
@@ -92,6 +99,12 @@ def vendor_failed(request: Request, exc):
     return JSONResponse({"detail": "An outside service didn't respond. Try again in a minute."}, 502)
 
 
+@app.exception_handler(ai.LLMError)
+def ai_failed(request: Request, exc):
+    log.error("AI call failed: %s", exc)
+    return JSONResponse({"detail": "The AI service couldn't answer. Try again in a minute."}, 502)
+
+
 @app.get("/healthz")
 def healthz(db=Depends(get_db)):
     db.execute(text("select 1"))
@@ -111,7 +124,7 @@ def me(user: User = Depends(current_user), db=Depends(get_db)):
             "org": {"name": org.name, "domain": org.domain},
             "calendar_connected": bool(user.refresh_token_enc),
             "calendar_lost": user.idp in ("microsoft", "google") and not user.refresh_token_enc, "auto_join": org.pol("auto_join"),
-            "consent_message": org.pol("consent_message")}
+            "consent_message": org.pol("consent_message"), "max_upload_mb": settings().max_upload_mb}
 
 
 # ------------------------------------------------------------------ meetings
@@ -153,41 +166,91 @@ def _emails(raw: str | list | None) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+# What people record with, and how the browser should play it. Python only knows some of these by itself. Nothing else
+# is ever named as a type: a file called page.html must not open as a page.
+AUDIO_TYPES = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav", ".ogg": "audio/ogg", ".opus": "audio/ogg",
+               ".aac": "audio/aac", ".flac": "audio/flac", ".amr": "audio/amr", ".wma": "audio/x-ms-wma", ".mp4": "video/mp4",
+               ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".mkv": "video/x-matroska",
+               ".avi": "video/x-msvideo", ".3gp": "video/3gpp"}
+UploadKey = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]  # picked by the browser, new for each upload
+
+
+def _part(user: User, key: str) -> Path:
+    """An unfinished upload. Its name carries the person's id, so nobody can see, add to or use someone else's.
+    Abandoned ones are swept after a day by worker.retention."""
+    return worker.storage() / f"{user.id}_{key}.part"
+
+
+def _size(p: Path) -> int:
+    return p.stat().st_size if p.exists() else 0
+
+
+@app.get("/api/uploads/{key}")
+def upload_state(key: UploadKey, user: User = Depends(current_user)):
+    return {"size": _size(_part(user, key))}
+
+
+@app.put("/api/uploads/{key}")
+def upload_piece(key: UploadKey, at: int = Query(ge=0), piece: bytes = Body(media_type="application/octet-stream"),
+                 user: User = Depends(current_user)):
+    """One piece of a recording, so a dropped connection costs seconds instead of the whole upload. Answers how much is
+    here now, and the browser goes on from there. Sending a piece twice does no harm."""
+    p = _part(user, key)
+    have = _size(p)
+    if at > have:
+        return {"size": have}
+    if at + len(piece) > settings().max_upload_mb << 20:
+        p.unlink(missing_ok=True)
+        raise HTTPException(413, f"File larger than {settings().max_upload_mb} MB")
+    if not have:
+        rate_limit(("upload", user.id), 20)
+    if shutil.disk_usage(p.parent).free < 1 << 30:  # keep the last GB: the database usually shares this disk
+        raise HTTPException(507, "The server has no room for recordings. Tell your administrator.")
+    p.touch()
+    with open(p, "r+b") as f:
+        f.seek(at)
+        f.write(piece)
+    return {"size": _size(p)}
+
+
+class NewMeeting(BaseModel):
+    upload: UploadKey
+    filename: str = ""
+    size: int = Field(gt=0)
+    title: str = Field("", max_length=300)
+    participants: str = ""
+    language: str = Field("", max_length=10)
+    consent: bool = False
+    started_at: datetime | None = None
+
+
 @app.post("/api/meetings")
-async def upload_meeting(request: Request, file: UploadFile = File(...), title: str = Form(""),
-                         participants: str = Form(""), language: str = Form(""), consent: bool = Form(False),
-                         started_at: datetime | None = Form(None), user: User = Depends(current_user), db=Depends(get_db)):
-    if not consent:
+def create_meeting(body: NewMeeting, request: Request, user: User = Depends(current_user), db=Depends(get_db)):
+    """Turns a finished upload into a meeting. Asking twice gives the same meeting: the first answer may have got lost."""
+    if not body.consent:
         raise HTTPException(422, "Confirm that all participants consented to recording and transcription")
-    ctype = (file.content_type or "").split(";")[0]
-    if not (ctype.startswith("audio/") or ctype.startswith("video/") or ctype == "application/octet-stream"):
-        raise HTTPException(415, "Upload an audio or video file")
-    rate_limit(("upload", user.id), 20)
     org = db.get(Org, user.org_id)
-    emails = _emails(participants)
+    emails = _emails(body.participants)
     if not org.pol("share_external"):
         outside = [e for e in emails if not e.endswith("@" + org.domain)]
         if outside:
             raise HTTPException(422, f"External participants are not allowed by policy: {', '.join(outside)}")
-    ext = Path(file.filename or "").suffix.lower()[:8] or ".bin"
-    dest = worker.storage() / f"{uuid.uuid4().hex}{ext if ext.isascii() and ext[1:].isalnum() else '.bin'}"
-    size, h, limit = 0, hashlib.sha256(), settings().max_upload_mb * 1024 * 1024
-    with open(dest, "wb") as f:
-        while chunk := await file.read(1 << 20):
-            size += len(chunk)
-            if size > limit:
-                f.close()
-                dest.unlink(missing_ok=True)
-                raise HTTPException(413, f"File larger than {settings().max_upload_mb} MB")
-            h.update(chunk)
-            f.write(chunk)
-    if not await run_in_threadpool(stt.has_sound, dest):
+    part, ext = _part(user, body.upload), Path(body.filename).suffix.lower()
+    dest = part.with_suffix(ext if ext in AUDIO_TYPES else ".bin")
+    db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(str(dest), 0))))  # the same question twice at once
+    if done := db.scalar(select(Meeting).where(Meeting.owner_id == user.id, Meeting.audio_path == str(dest))):
+        return {"id": done.id, "status": done.status}
+    if _size(part) == body.size:
+        part.rename(dest)
+    if _size(dest) != body.size:  # it can be there already, if something failed right after the renaming
+        raise HTTPException(409, "The upload isn't complete. Try again.")
+    if not stt.has_sound(dest):
         dest.unlink(missing_ok=True)
         raise HTTPException(422, str(stt.BadAudio()))
-    when = started_at or now()
-    m = Meeting(org_id=user.org_id, owner_id=user.id, title=title.strip()[:300] or "Untitled meeting",
+    when = body.started_at or now()
+    m = Meeting(org_id=user.org_id, owner_id=user.id, title=body.title.strip() or "Untitled meeting",
                 source="upload", platform="upload", started_at=when if when.tzinfo else when.replace(tzinfo=timezone.utc),
-                language=language.strip()[:10] or None, audio_path=str(dest), audio_sha256=h.hexdigest(),
+                language=body.language.strip() or None, audio_path=str(dest), audio_sha256=stt.sha256_file(dest),
                 participants=[{"email": e, "name": ""} for e in emails],
                 consent={"method": "uploader_attestation", "by": user.email, "at": now().isoformat(),
                          "text": "Uploader confirmed all participants consented to recording and AI processing."})
@@ -197,7 +260,7 @@ async def upload_meeting(request: Request, file: UploadFile = File(...), title: 
     for e in emails:
         grant(db, m, e, "viewer")
     worker.enqueue(db, "process_meeting", meeting_id=m.id)
-    audit(db, user, "upload", f"meeting:{m.id}", ip=ip(request), bytes=size)
+    audit(db, user, "upload", f"meeting:{m.id}", ip=ip(request), bytes=body.size)
     db.commit()
     return {"id": m.id, "status": m.status}
 
@@ -301,7 +364,7 @@ def patch_meeting(mid: int, body: MeetingPatch, user: User = Depends(current_use
         m.title = body.title.strip() or m.title
     if body.speaker_map is not None:
         m.speaker_map = {k[:20]: v.strip()[:100] for k, v in body.speaker_map.items() if v.strip()}
-    search.index_meeting(db, m)
+    worker.enqueue(db, "reindex", meeting_id=m.id)
     audit(db, user, "edit_meeting", f"meeting:{m.id}")
     db.commit()
     return {"ok": True}
@@ -333,7 +396,7 @@ def patch_task(mid: int, i: int, body: TaskPatch, user: User = Depends(current_u
         new["due_text"] = None
     m.notes = m.notes | {"action_items": items[:i] + [new] + items[i + 1:]}
     if new["task"] != body.was:
-        search.index_meeting(db, m)
+        worker.enqueue(db, "reindex", meeting_id=m.id)
     audit(db, user, "edit_task", f"meeting:{m.id}", fields=sorted(change))
     db.commit()
     return new
@@ -438,7 +501,7 @@ def audio(mid: int, user: User = Depends(current_user), db=Depends(get_db)):
     m = meeting_for(db, user, mid)
     if not m.audio_path or not Path(m.audio_path).exists():
         raise HTTPException(404, "Audio no longer available (retention policy)")
-    return FileResponse(m.audio_path)
+    return FileResponse(m.audio_path, media_type=AUDIO_TYPES.get(Path(m.audio_path).suffix, "application/octet-stream"))
 
 
 class TranslateBody(BaseModel):
@@ -451,9 +514,7 @@ def translate(mid: int, body: TranslateBody, user: User = Depends(current_user),
     if not m.notes:
         raise HTTPException(409, "Notes are not ready yet")
     rate_limit(("llm", user.id), 30)
-    out = notes_mod.translate(db, m.notes, body.lang, org_id=m.org_id, meeting_id=m.id)
-    db.commit()  # persist usage row + cache entry
-    return out
+    return notes_mod.translate(db, m.notes, body.lang, org_id=m.org_id, meeting_id=m.id)
 
 
 @app.get("/api/meetings/{mid}/export.md", response_class=PlainTextResponse)
@@ -487,11 +548,9 @@ class AskBody(BaseModel):
 def ask(body: AskBody, user: User = Depends(current_user), db=Depends(get_db)):
     rate_limit(("llm", user.id), 30)
     try:
-        out = search.ask(db, user, body.question, body.meeting_id)
+        return search.ask(db, user, body.question, body.meeting_id)
     except PermissionError:
         raise HTTPException(404, "Meeting not found")
-    db.commit()
-    return out
 
 
 def _owner(m: Meeting, item: dict) -> str:

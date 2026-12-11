@@ -17,7 +17,6 @@ dependencies = [
   "anthropic>=0.60",
   "openai>=1.50",
   "cryptography>=43",
-  "python-multipart>=0.0.9",
   "python-docx>=1.1",
 ]
 

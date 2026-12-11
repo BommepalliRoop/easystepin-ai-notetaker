@@ -25,6 +25,9 @@ Outside services are simulated in these tests. **What only real recordings and a
 | Long silences, also at the start or end | Removed before paying for speech-to-text; the times still match the player | `test_silence_trim_and_timestamp_mapping`, `test_recording_that_starts_and_ends_silent` |
 | Nobody speaks | "No speech was detected", and no AI charge | `test_silent_recording_costs_nothing_and_says_so` |
 | Noise makes speech hard to follow | The page says the recording was hard to hear and to check names, numbers and dates | `test_company_terms_reach_speech_to_text_and_the_notes` |
+| The connection drops, the server restarts or the tab is closed during an upload | It goes on where it stopped. After closing the tab, choose the same file again within a day | `test_interrupted_upload_continues_where_it_stopped` |
+| A recording of more than 10 hours, or a damaged file that claims to be | Not sent to speech-to-text, and the page says to split it | `test_endless_recording_is_refused` |
+| A video file | Only its sound is read, so it is ready as fast as plain audio | `test_picture_of_a_video_is_never_decoded` |
 | A file that is empty, damaged or not a recording | Refused at upload with the reason, and not kept | `test_unreadable_upload_is_refused_and_not_kept`, `test_files_without_readable_sound_are_refused` |
 | A recording that was cut off, or has gaps or no length | Everything that is there is used | `test_cut_off_recording_is_measured_by_what_is_really_there`, `test_recording_with_a_gap_in_its_timestamps`, `test_browser_recording_without_a_length_in_its_header` |
 | The call drops halfway | The part that was recorded becomes notes | `test_call_that_crashed_halfway_keeps_what_was_recorded` |
@@ -63,6 +66,10 @@ Jokes, "if we had time", declined requests, finished work and reversed decisions
 |---|---|---|
 | A speech-to-text service is down | With both keys set, AssemblyAI and Deepgram cover for each other. Sarvam is never used as a spare | `test_speech_provider_outage_switches_to_the_other` |
 | The notes AI is down | Tried three times. The transcript is kept and shown, and Process again doesn't pay for it twice | `test_failures_are_explained_without_internals` |
+| The app is updated while a meeting is being processed | The worker finishes it first, so nothing is paid for twice | `test_stopped_worker_finishes_its_job_first` |
+| Something fails after the AI has answered | The cost stays on record and the answer is used again, not bought again | `test_paid_answers_survive_a_later_failure` |
+| The AI is down or slow while someone asks a question | They are told to try again in a minute. Everyone else can go on working | `test_ask_explains_an_ai_outage`, `test_no_database_connection_is_held_while_the_ai_thinks` |
+| The disk is nearly full | New uploads are refused while 1 GB is left, so the database can go on working | `test_too_much_data_is_refused_before_it_is_stored` |
 | A server stops in the middle of a meeting | Another one finishes it. A slow one is left alone | `test_dead_worker_is_detected_but_a_slow_one_is_left_alone` |
 | Two servers take the same meeting | Only one works on it | `test_two_workers_never_transcribe_the_same_meeting` |
 | Two people edit tasks at the same moment | Both changes are kept | `test_two_people_editing_tasks_at_once_keep_both_changes` |
@@ -76,6 +83,9 @@ Jokes, "if we had time", declined requests, finished work and reversed decisions
 | Having only the meeting link | Gives no access to the record | `test_manual_toggle_and_paste_link_reuse_the_bot_without_leaking_access` |
 | Uploading without consent, sharing outside the company, forged requests | Refused | `test_security_guards`, `test_full_flow_and_access_control` |
 | A false "recording is ready" message | Refused: the signature is wrong | `test_svix_signature` |
+| Sending gigabytes without signing in, or more than the limit | Refused before anything is stored | `test_too_much_data_is_refused_before_it_is_stored` |
+| Reading, adding to or using someone else's unfinished upload | Not possible | `test_interrupted_upload_continues_where_it_stopped` |
+| Uploading a web page dressed up as a recording | Never opened as a page | `test_recording_is_never_served_as_a_web_page` |
 | A viewer changes someone else's task | Refused | `test_who_may_change_a_task_and_what_is_kept` |
 | HTML spoken or typed into notes | Shown as plain text in emails | `test_email_escapes_what_people_said` |
 | Old recordings, deleted meetings, leftover files | Deleted here, and at the vendor where its API allows it | `test_retention_purges_audio_and_transcripts`, `test_deleting_a_bot_meeting_deletes_the_vendors_copy`, `test_files_nobody_owns_are_swept_but_nothing_else_is_touched` |

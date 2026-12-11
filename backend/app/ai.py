@@ -10,7 +10,7 @@ import hashlib
 import json
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import Callable
 
@@ -37,7 +37,6 @@ class LLMResult:
     latency_ms: int = 0
     cost: float = 0.0
     local_cache_hit: bool = False
-    raw: dict = field(default_factory=dict)
 
 
 # Tests (and offline demos) install a function(system, user, schema) -> dict | str here.
@@ -138,6 +137,7 @@ def complete(db, task: str, model_key: str, system: str, user: str, *, schema: d
         return LLMResult(text=text, data=json.loads(text) if schema else None, model=model_key,
                          local_cache_hit=True)
 
+    db.commit()  # gives the connection back: an answer can take a minute, and the pool is shared by everyone
     t0 = time.monotonic()
     if provider == "anthropic":
         text, usage = _call_anthropic(model, system, user, schema, max_tokens, context, effort, cache_prompt)
@@ -161,6 +161,7 @@ def complete(db, task: str, model_key: str, system: str, user: str, *, schema: d
            **usage)
     if use_cache:
         db.merge(LLMCache(key=key, meeting_id=meeting_id, response={"text": text}))
+    db.commit()  # it is paid for, so a later failure must not undo the bill or the saved answer
     log.info("llm task=%s model=%s in=%s cr=%s cw=%s out=%s cost=%.5f ms=%s", task, model_key,
              usage["input_tokens"], usage["cache_read"], usage["cache_write"], usage["output_tokens"], cost, latency)
     return LLMResult(text=text, data=data, model=model_key, latency_ms=latency, cost=cost, **usage)

@@ -1,7 +1,10 @@
 # Single-host deployment. Put a TLS-terminating proxy (Caddy, nginx, a cloud load balancer) in front of :8000.
+x-logs: &logs { driver: json-file, options: { max-size: 20m, max-file: "5" } }  # by default Docker's logs grow until the disk is full
+
 services:
   db:
     image: pgvector/pgvector:pg16
+    logging: *logs
     environment:
       POSTGRES_DB: easystepin_notes
       POSTGRES_USER: esn
@@ -15,6 +18,7 @@ services:
 
   api:
     build: .
+    logging: *logs
     env_file: .env
     environment:
       DATABASE_URL: postgresql+psycopg://esn:${POSTGRES_PASSWORD}@db/easystepin_notes
@@ -26,6 +30,8 @@ services:
 
   worker:
     build: .
+    logging: *logs
+    stop_grace_period: 10m  # it finishes the recording in hand, which is paid for; an idle one stops within seconds
     command: ["python", "-m", "app.worker"]
     healthcheck: { disable: true }  # the image's check is for the API; the worker serves no HTTP
     env_file: .env

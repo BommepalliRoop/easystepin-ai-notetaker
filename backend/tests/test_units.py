@@ -85,6 +85,21 @@ def test_cut_off_recording_is_measured_by_what_is_really_there(tmp):
     assert 1 < stt.duration(tmp / "half.mp3") < 2  # its header still says 3 seconds
 
 
+def test_picture_of_a_video_is_never_decoded(wav, tmp, monkeypatch):
+    """Reading the picture took 30 times as long as the sound."""
+    run, seen = subprocess.run, []
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **k: seen.append(cmd) or run(cmd, **k))
+    stt.prepare(wav, tmp)
+    assert seen and all("-vn" in c for c in seen if c[0] == "ffmpeg")
+
+
+def test_endless_recording_is_refused(wav, monkeypatch):
+    """Speech-to-text is paid by the hour, and a damaged file can claim to last for years."""
+    monkeypatch.setattr(stt, "MAX_HOURS", 10 / 3600)  # the sample lasts 12 seconds
+    with pytest.raises(stt.BadAudio, match="longer than"):
+        stt.measure(wav)
+
+
 def test_files_without_readable_sound_are_refused(tmp):
     m4a = _audio(tmp / "ok.m4a", "apad=pad_dur=0.01").read_bytes()
     bad = {"empty.wav": b"", "text.mp3": b"not a recording " * 90, "cut.m4a": m4a[:len(m4a) // 2],

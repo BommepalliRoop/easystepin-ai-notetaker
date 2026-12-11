@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
@@ -82,9 +83,11 @@ def main():
 
             def upload(i):
                 # trailing bytes make every file unique, so the duplicate-recording shortcut does not flatter the result
-                r = users[i % a.users].post("/api/meetings", data={"title": f"Load {i}", "consent": "true"},
-                                            files={"file": ("m.wav", wav + i.to_bytes(4, "little"), "audio/wav")})
-                r.raise_for_status()
+                data, key, c = wav + i.to_bytes(4, "little"), uuid.uuid4().hex, users[i % a.users]
+                for at in range(0, len(data), 4 << 20):
+                    c.put(f"/api/uploads/{key}?at={at}", content=data[at:at + (4 << 20)]).raise_for_status()
+                c.post("/api/meetings", json={"upload": key, "filename": "m.wav", "size": len(data), "title": f"Load {i}",
+                                              "consent": True}).raise_for_status()
             t0 = time.monotonic()
             with ThreadPoolExecutor(a.users) as pool:
                 list(pool.map(upload, range(a.meetings)))

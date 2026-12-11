@@ -438,6 +438,25 @@ def test_dead_worker_is_detected_but_a_slow_one_is_left_alone(db):
     db.commit()
 
 
+def test_stopped_worker_finishes_its_job_first(db, monkeypatch):
+    """Updating the app must not throw away a transcription that is being paid for."""
+    done = []
+
+    def job(db):
+        worker.stop()  # `docker compose up` asks us to stop in the middle of a job
+        done.append(1)
+    monkeypatch.setitem(worker.HANDLERS, "retention", job)
+    monkeypatch.setattr(worker, "stopping", False)
+    db.execute(delete(Job))
+    worker.enqueue(db, "retention")
+    worker.enqueue(db, "retention", delay_s=-1)
+    db.commit()
+    worker.main()  # returns instead of being killed
+    assert done == [1] and sorted(db.scalars(select(Job.status).where(Job.kind == "retention"))) == ["done", "queued"]
+    db.execute(delete(Job))  # main() also queued calendar and notetaker checks, which would call the real services
+    db.commit()
+
+
 def test_periodic_jobs_run_once_however_many_workers(db):
     db.execute(delete(Job))
     db.commit()
@@ -448,7 +467,8 @@ def test_periodic_jobs_run_once_however_many_workers(db):
     with ThreadPoolExecutor(6) as pool:
         list(pool.map(tick, range(6)))
     assert db.scalar(select(func.count()).select_from(Job)) == 1
-    drain(db)
+    db.execute(delete(Job))  # running it would ask Microsoft about every calendar the other tests connected
+    db.commit()
 
 
 def test_speech_provider_outage_switches_to_the_other(monkeypatch, wav):
@@ -762,6 +782,8 @@ def test_who_may_change_a_task_and_what_is_kept(db):
 
     r = clients[a].patch(f"{url}/1", json={"was": "Task 1", "task": "Call the vendor", "owner": "S1", "due": "2026-12-20"})
     assert r.status_code == 200 and r.json()["refs"] == [1]  # still linked to where it was said
+    while worker.run_once(db):  # the worker updates the search
+        pass
     hits = clients[a].get("/api/search", params={"q": "vendor"}).json()
     assert [h["meeting_id"] for h in hits] == [m.id]
     assert clients[a].patch(f"{url}/1", json={"was": "Call the vendor", "due": None}).json()["due"] is None

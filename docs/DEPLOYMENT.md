@@ -83,9 +83,15 @@ Put a TLS proxy in front of port 8000. With Caddy, the whole `Caddyfile` is:
 
 ```
 notes.easystepin.com {
+    encode                  # compresses pages and transcripts
+    request_body {
+        max_size 6MB        # recordings arrive in pieces of 4 MB
+    }
     reverse_proxy 127.0.0.1:8000
 }
 ```
+
+Another proxy needs the same limit (nginx allows only 1 MB unless you set `client_max_body_size 6m`).
 
 Only ports 80 and 443 should be open to the internet. Recall.ai must be able to reach `/webhooks/recall`.
 
@@ -110,7 +116,7 @@ Changes are recorded in the audit log.
 | Logs | `docker compose logs -f api worker`. Every AI call logs model, tokens, cost and latency. |
 | Cost and health | Admin → Usage and cost: cost per meeting-hour, cache share and success rate. |
 | Backups | Nightly `docker compose exec db pg_dump -U esn easystepin_notes \| gzip > backup.sql.gz`, kept off-host. Audio is short-lived (retention), so backing up the database is enough. |
-| Upgrade | Back up first, then `git pull && docker compose up -d --build`. Database migrations run on start. Jobs survive restarts: an interrupted one is retried within about a minute. |
+| Upgrade | Back up first, then `git pull && docker compose up -d --build`. Database migrations run on start. A worker finishes the recording in hand before it stops, so this can take up to 10 minutes; uploads wait and go on by themselves. After a crash, the interrupted job is retried within about a minute. |
 | Change the schema | Edit `models.py`, then `cd backend && alembic revision --autogenerate -m "what changed"` against a development database. Review and commit the file. |
 | More throughput | `docker compose up -d --scale worker=4` |
 | Failed meeting | The meeting page shows the reason in plain words; the technical error is in `docker compose logs worker` and in `last_error` of the `jobs` table. The owner can press **Process again**, which reuses the stored transcript, so it costs only the LLM call. **Transcribe again** pays for speech-to-text once more. |
@@ -121,12 +127,14 @@ Changes are recorded in the audit log.
   all support it), with encryption at rest and point-in-time recovery.
 - Replace the audio volume with S3-compatible storage (SSE on, lifecycle rule matching the retention policy).
   File locations come from `worker.storage()`; switching to object storage means changing it plus the
-  few places that read or delete files (upload, the audio endpoint, retention, meeting deletion).
+  few places that read or delete files (upload, the audio endpoint, retention, meeting deletion). All API replicas
+  need the same storage, as the pieces of one upload can reach different ones.
 - Run 2+ API replicas behind the load balancer and add proxy-level rate limits, since the built-in limiter is
   per process. Run as many workers as the meeting load needs; they coordinate through the database.
 
 ## Pre-finale checklist
 
+- [ ] A recording of over 100 MB uploaded through the HTTPS proxy (the app refuses requests that don't say how large they are)
 - [ ] One real Teams, one Meet and one Zoom call recorded by the bot end to end
 - [ ] `python bench/run_bench.py --baseline` on real recordings, with results copied into COST_ANALYSIS.md
 - [ ] The same with `--noise 10`, and `UNCLEAR` in `backend/app/main.py` set from the measured `stt_confidence`

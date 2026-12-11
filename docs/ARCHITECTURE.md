@@ -28,6 +28,8 @@ atomically with the data they produce. Add workers to scale processing.
 | Failure | Behaviour | Test |
 |---|---|---|
 | A worker crashes or is killed mid-job | Its advisory lock disappears with its connection; another worker picks the job up within about a minute. A slow job keeps its lock, so it is never run twice | `test_dead_worker_is_detected_but_a_slow_one_is_left_alone` |
+| The app is updated, so workers are asked to stop | Each finishes the job in hand first (up to 10 minutes) | `test_stopped_worker_finishes_its_job_first` |
+| A connection drops during an upload | Recordings are sent in 4 MB pieces. The browser asks how much arrived and goes on from there | `test_interrupted_upload_continues_where_it_stopped` |
 | A job raises an error | 3 attempts with backoff, then the meeting is marked failed with the reason and a **Process again** button | same test: a job on its last attempt is marked failed |
 | A webhook arrives twice, late or out of order | Ignored once the recording is in; speech-to-text is billed once | `test_repeated_and_late_webhooks_bill_once` |
 | A webhook never arrives | A check every 10 minutes asks Recall.ai directly; after 12 hours without a recording the meeting is marked failed | `test_lost_webhook_is_recovered_and_no_show_is_reported` |
@@ -51,7 +53,8 @@ functions in `integrations.py`, and uploaded recordings never touch it.
    simultaneous syncs from booking twice. Other attendees attach to the same record. The bot moves when the
    meeting moves and is cancelled when nobody wants the recording. Changes arrive with the 10-minute sync.
 1. **Capture.** The bot posts the consent message in the meeting chat on joining and uploads the recording
-   when the call ends (webhook, verified with the Svix signature). Uploads require a consent attestation.
+   when the call ends (webhook, verified with the Svix signature). Uploads require a consent attestation. They arrive
+   in pieces and are written to disk once, so size and sign-in are checked before anything is stored.
 2. **Deduplicate.** sha256 of the file; an identical recording reuses its transcript at zero cost.
 3. **Prepare audio.** ffmpeg converts to 16 kHz mono Opus (24 kbps, about 10 MB per hour) and removes silences
    longer than 2 s. An offset map restores original timestamps, so the player and citations still line up.

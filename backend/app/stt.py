@@ -12,7 +12,7 @@ import logging
 import re
 import subprocess
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from itertools import accumulate
 from pathlib import Path
 
@@ -47,18 +47,15 @@ class STTError(Exception):
 class BadAudio(Exception):
     """The file itself is the problem, so trying again can't help. The message is shown to the person."""
 
-    def __init__(self):
-        super().__init__("This file has no sound we can read. It may be empty, damaged or cut off, or not be a recording at all.")
+    def __init__(self, why="This file has no sound we can read. It may be empty, damaged or cut off, or not be a recording at all."):
+        super().__init__(why)
 
 
 # ------------------------------------------------------------------ audio prep
 
 def sha256_file(path: str | Path) -> str:
-    h = hashlib.sha256()
     with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 # Uploads come from people: without this list ffmpeg also opens playlists, which can point at other files on the server.
@@ -76,16 +73,20 @@ def has_sound(path: str | Path) -> bool:
 
 # Fills timestamp gaps (muted screen recordings have them) with silence, so that sample position equals time.
 STEADY = "aresample=async=1:first_pts=0"
+MAX_HOURS = 10  # AssemblyAI takes no more, and a file with damaged times can claim to last for years
 
 
 def measure(path: str | Path) -> tuple[float, float]:
     """(seconds, average loudness in dB). Plays the file through: a header can be missing (browser recordings) or wrong
     (a recording that was cut off)."""
     r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", *ONLY, "-i", str(path), "-vn", "-af", f"{STEADY},volumedetect",
-                        "-progress", "-", "-f", "null", "/dev/null"], capture_output=True, text=True, errors="replace")
+                        "-t", str(MAX_HOURS * 3600 + 1), "-progress", "-", "-f", "null", "/dev/null"],
+                       capture_output=True, text=True, errors="replace")
     us, db = re.findall(r"out_time_us=(\d+)", r.stdout), re.search(r"mean_volume: (-?[\d.]+)", r.stderr)
     if not us or not int(us[-1]) or not db:
         raise BadAudio
+    if int(us[-1]) / 1e6 > MAX_HOURS * 3600:
+        raise BadAudio(f"This recording is longer than {MAX_HOURS:g} hours. Split it and upload the parts.")
     return int(us[-1]) / 1e6, float(db[1])
 
 
@@ -98,7 +99,7 @@ def speech_intervals(path: str | Path, total: float, mean_db=-20.0, min_silence=
 
     Only near-total silence counts: at -35 dB, a person far from the microphone was cut out along with it. (Below -85 dB
     ffmpeg's 16-bit arithmetic rounds to zero, and then finds no silence at all.)"""
-    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", *ONLY, "-i", str(path), "-af",
+    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", *ONLY, "-i", str(path), "-vn", "-af",
                           f"{STEADY},silencedetect=noise={max(-85.0, min(-50.0, mean_db - 30))}dB:d={min_silence}", "-f", "null", "-"],
                          capture_output=True, text=True).stderr
     starts = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", err)]  # can be just below zero
@@ -373,7 +374,3 @@ def transcribe(path: Path, language: str | None = None, provider: str | None = N
             raise err from e
         log.warning("%s; using %s instead", err, spare)
         return transcribe(path, language, spare, terms)
-
-
-def to_dicts(segs: list[Seg]) -> list[dict]:
-    return [asdict(s) for s in segs]

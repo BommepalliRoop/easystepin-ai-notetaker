@@ -49,7 +49,7 @@ results, AI answers and administrators.
 
 | Data | Protection |
 |---|---|
-| Audio | Deleted after N days (default 7; 0 deletes it as soon as notes are ready). Never sent to the LLM. Files without a meeting record, left by a crash, are deleted after a day. The compressed copy for STT is removed right after the STT call, even when that call fails. |
+| Audio | Deleted after N days (default 7; 0 deletes it as soon as notes are ready). Never sent to the LLM. Files without a meeting record, left by a crash or an unfinished upload, are deleted after a day. The compressed copy for STT is removed right after the STT call, even when that call fails. |
 | Transcripts | Deleted after N days (default 365); notes and summary are kept. Optional masking of emails, phone numbers, PAN, Aadhaar-shaped and card numbers before storage. |
 | OAuth refresh tokens | Encrypted with Fernet (AES-128-CBC + HMAC) using `FERNET_KEY`. |
 | LLM response cache | Contains meeting-derived text, so it is purged after 30 days. |
@@ -79,11 +79,13 @@ content in your network.
   can't send. This is combined with `SameSite=Lax` cookies.
 - **Headers:** strict CSP (`default-src 'self'`), `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`,
   `Permissions-Policy`, and HSTS in production.
-- **Rate limits per user:** uploads 20 per minute, search 60 per minute, AI calls 30 per minute. Upload size is
-  capped (`MAX_UPLOAD_MB`).
+- **Rate limits per user:** uploads 20 per minute, search 60 per minute, AI calls 30 per minute.
+- **Size limits:** no request may be larger than 5 MB, checked before it is read, so nobody can fill the memory or disk
+  without signing in. Recordings arrive in pieces, up to `MAX_UPLOAD_MB` in total, and the last free GB is never used.
 - **Webhooks:** Recall.ai webhooks are verified with Svix HMAC signatures, with a 5-minute replay window.
 - **Uploaded files:** ffmpeg opens them with a fixed list of audio and video formats. Playlists, which can point to other
-  files or addresses, are refused.
+  files or addresses, are refused. The player gets a type from a fixed list, whatever the file is called, so an uploaded
+  web page can't run in a colleague's session.
 - **Validation:** all input passes through Pydantic models. SQL goes through SQLAlchemy only, with no string
   building. React escapes all output, and the app never uses `dangerouslySetInnerHTML`.
 - **Audit log:** sign-ins, uploads, shares, revocations, deletions, policy and user changes, bot scheduling and

@@ -82,7 +82,6 @@ challenge. They are not offered for reuse with this code.
 | pydantic-settings | 2.16.4 | MIT |
 | python-docx | 1.2.0 | MIT License |
 | python-dotenv | 1.2.4 | BSD-3-Clause |
-| python-multipart | 0.0.34 | Apache-2.0 |
 | PyYAML | 6.0.4 | MIT License |
 | requests | 2.34.2 | Apache Software License |
 | sniffio | 1.3.1 | MIT License; Apache Software License |

@@ -1,8 +1,10 @@
 """Tests run against a real embedded Postgres 16 + pgvector (pgserver) and offline fake AI providers."""
 import base64
 import os
+import socket
 import subprocess
 import tempfile
+import uuid
 from pathlib import Path
 
 import pytest
@@ -23,7 +25,7 @@ os.environ.update({
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import ai, stt  # noqa: E402
+from app import ai, main, stt  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import SessionLocal  # noqa: E402
 
@@ -61,8 +63,34 @@ def login(email: str, name: str = "") -> TestClient:
     return c
 
 
+def send(c: TestClient, data: bytes, name: str = "standup.wav", piece: int = 4 << 20, **form):
+    """Upload a recording the way the browser does: in pieces, then create the meeting."""
+    key, at = uuid.uuid4().hex, 0
+    while at < len(data):
+        r = c.put(f"/api/uploads/{key}?at={at}", content=data[at:at + piece])
+        assert r.status_code == 200, r.text
+        at = r.json()["size"]
+    return c.post("/api/meetings", json={"upload": key, "filename": name, "size": len(data), "consent": True, **form})
+
+
+@pytest.fixture(autouse=True)
+def _no_outside_calls(monkeypatch):
+    """Refuse and report them: the worker catches network errors, so a test could call a real service unnoticed."""
+    tried, real = [], socket.getaddrinfo
+
+    def look_up(host, *a, **kw):
+        if host in ("localhost", "127.0.0.1", "::1", None):
+            return real(host, *a, **kw)
+        tried.append(host)
+        raise OSError(f"tests may not call {host}")
+    monkeypatch.setattr(socket, "getaddrinfo", look_up)
+    yield
+    assert not tried, f"this test tried to call {set(tried)}"
+
+
 @pytest.fixture(autouse=True)
 def _reset_fakes():
+    main._hits.clear()  # the suite uploads more in a minute than a person may
     yield
     ai.fake_responder = lambda s, u, sc: {}
     stt.fake_segments, stt.fake_confidence = [], None

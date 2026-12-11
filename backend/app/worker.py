@@ -9,7 +9,6 @@ import logging
 import re
 import shutil
 import signal
-import sys
 import time
 import uuid
 from contextlib import contextmanager
@@ -22,6 +21,7 @@ from . import ai, integrations, notes, stt
 from .config import settings
 from .models import (AuditLog, CalendarEvent, Chunk, Job, LLMCache, Meeting, MeetingAccess, Org, Segment, User, audit,
                      engine, init_db, now, SessionLocal)
+from .pricing import stt_cost
 from .search import index_meeting
 from .security import decrypt, encrypt, grant
 
@@ -143,6 +143,7 @@ def transcribe_meeting(db, m: Meeting, org: Org, fresh: bool = False):
     """Fills segments. Reuses an identical recording's transcript (same sha256) at zero cost, unless it is in another
     language than the one asked for, or `fresh`: the person wants it done again."""
     db.execute(delete(Segment).where(Segment.meeting_id == m.id))
+    db.commit()  # what follows can take an hour: don't keep a transaction open for it
     twin = None if fresh else db.scalar(
         select(Meeting).where(Meeting.org_id == m.org_id, Meeting.audio_sha256 == m.audio_sha256, Meeting.id != m.id,
                               Meeting.status == "ready", Meeting.transcript_purged.is_(False),
@@ -166,7 +167,6 @@ def transcribe_meeting(db, m: Meeting, org: Org, fresh: bool = False):
         if audio != Path(m.audio_path):
             audio.unlink(missing_ok=True)
     latency = int((time.monotonic() - t0) * 1000)
-    from .pricing import stt_cost
     ai.record(db, "stt", *tr.provider_model.split(":", 1), org_id=m.org_id, meeting_id=m.id,
               audio_seconds=billed, latency_ms=latency, cost=stt_cost(tr.provider_model, billed))
     if not tr.provider_model.startswith("fake:"):  # fake transcripts are already in original time
@@ -194,10 +194,6 @@ def name_speakers(db, m: Meeting):
     m.speaker_map = notes.names_from_timeline(segs, turns) | (m.speaker_map or {})  # names set by hand win
 
 
-def _out_lang(org: Org) -> str:
-    return org.pol("summary_language")
-
-
 def process_meeting(db, meeting_id: int, fresh: bool = False):
     with held(f"meeting:{meeting_id}") as mine:
         if mine:
@@ -215,6 +211,7 @@ def _process(db, meeting_id: int, fresh: bool):
     db.commit()
     if not db.scalar(select(Segment.id).where(Segment.meeting_id == m.id).limit(1)):
         transcribe_meeting(db, m, org, fresh)
+        db.commit()  # paid for: safe from anything that goes wrong next
         name_speakers(db, m)
         db.commit()
     rows = _rows(db, m.id)
@@ -223,7 +220,7 @@ def _process(db, meeting_id: int, fresh: bool):
                          **{k: [] for k in notes.LIST_KEYS}}, {"empty": True})
         return
     s = settings()
-    prompt = notes.build_prompt(rows, m.speaker_map or {}, m.title, m.started_at, m.participants or [], _out_lang(org), org.pol("terms"))
+    prompt = notes.build_prompt(rows, m.speaker_map or {}, m.title, m.started_at, m.participants or [], org.pol("summary_language"), org.pol("terms"))
     if (org.pol("processing_mode") == "batch" and s.llm_extract.startswith("anthropic:")
             and notes.est_tokens(prompt) <= s.map_reduce_threshold_tokens):
         bid = ai.batch_submit([{"custom_id": f"m{m.id}", "model_key": s.llm_extract, "system": notes.SYSTEM,
@@ -236,9 +233,19 @@ def _process(db, meeting_id: int, fresh: bool):
 
 def run_notes(db, m: Meeting, org: Org, precomputed: dict | None = None):
     result, meta = notes.extract(db, rows=_rows(db, m.id), speaker_map=m.speaker_map or {}, title=m.title,
-                                 when=m.started_at, participants=m.participants or [], out_lang=_out_lang(org),
+                                 when=m.started_at, participants=m.participants or [], out_lang=org.pol("summary_language"),
                                  org_id=m.org_id, meeting_id=m.id, precomputed=precomputed, terms=org.pol("terms"))
     finalize(db, m, result, meta)
+
+
+def reindex(db, meeting_id: int):
+    """Search again finds what a person corrected. In the worker, as reading a long meeting takes the local model a while."""
+    with held(f"meeting:{meeting_id}") as mine:  # two at once would store every passage twice
+        if not mine:
+            enqueue(db, "reindex", delay_s=10, meeting_id=meeting_id)
+        elif m := db.get(Meeting, meeting_id, populate_existing=True):
+            index_meeting(db, m)
+            db.commit()
 
 
 def poll_batch(db, meeting_id: int, batch_id: str, polls: int):
@@ -603,12 +610,22 @@ HANDLERS = {
     "delete_bot_media": delete_bot_media,
     "process_meeting": process_meeting,
     "poll_batch": poll_batch,
+    "reindex": reindex,
     "share_notes": share_notes,
     "retention": retention,
     "sync_calendars": sync_calendars,
     "fetch_bot_recording": fetch_bot_recording,
     "check_bots": check_bots,
 }
+
+
+stopping = False
+
+
+def stop(*_):
+    """Finish the job in hand, then leave: a transcription cut off halfway has to be paid for again."""
+    global stopping
+    stopping = True
 
 
 def main():
@@ -619,7 +636,7 @@ def main():
     db = SessionLocal()()
     periodic = {"retention": (6 * 3600, 0.0), "sync_calendars": (600, 0.0), "check_bots": (600, 0.0)}
     log.info("worker started")
-    while True:
+    while not stopping:
         t = time.time()
         for kind, (every, last) in periodic.items():
             if t - last >= every:
@@ -630,5 +647,5 @@ def main():
 
 
 if __name__ == "__main__":
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # as PID 1 in Docker, Python would otherwise ignore it
+    signal.signal(signal.SIGTERM, stop)  # as PID 1 in Docker, Python would otherwise ignore it
     main()

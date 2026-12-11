@@ -4,11 +4,13 @@ import Meetings from "./Meetings";
 import MeetingView from "./MeetingView";
 import { AskPage, CalendarPage, TasksPage } from "./Pages";
 import Admin from "./Admin";
+import { useUploads } from "./Uploads";
 import Ribbon, { color, type Seg } from "./Ribbon";
 
 export type Me = {
   id: number; email: string; name: string; role: "admin" | "member";
   org: { name: string; domain: string }; calendar_connected: boolean; calendar_lost: boolean; auto_join: string; consent_message: string;
+  max_upload_mb: number;
 };
 
 const Logo = () => <img src="/brand/logo.png" alt="EasyStepIn" width={480} height={168} />;
@@ -115,6 +117,7 @@ const NAV: [string, string, string][] = [ // path, label, icon
 export default function App() {
   const path = usePath();
   const { data: me, loading, reload, setData } = useApi<Me>("/api/me");
+  const uploads = useUploads();
   useEffect(() => {
     const out = () => setData(null);
     addEventListener("esn:signed-out", out);
@@ -133,7 +136,7 @@ export default function App() {
   else if (path.startsWith("/ask")) page = <AskPage />;
   else if (path.startsWith("/calendar")) page = <CalendarPage me={me} />;
   else if (path.startsWith("/admin") && me.role === "admin") page = <Admin me={me} />;
-  else page = <Meetings me={me} />;
+  else page = <Meetings me={me} send={uploads.send} />;
 
   return (
     <>
@@ -154,6 +157,7 @@ export default function App() {
           </div>
         </div>
       </header>
+      {uploads.bar}
       <main id="main"><Catch key={path}>{page}</Catch></main>
     </>
   );

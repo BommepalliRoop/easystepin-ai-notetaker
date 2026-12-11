@@ -1,13 +1,19 @@
 """End-to-end: upload -> worker -> notes, plus access control, Q&A grounding, dedupe, escalation, retention."""
+import shutil
 import subprocess
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 
+from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
 
-from app import ai, stt, worker
-from app.models import AIUsage, Job, Meeting, Segment, now
-from conftest import login
+from app import ai, search, stt, worker
+from app.config import settings
+from app.main import app
+from app.models import AIUsage, Job, Meeting, Segment, engine, now
+from conftest import login, send
 
 TRANSCRIPT = [
     {"speaker": "S1", "start": 0.0, "end": 4.0, "text": "Hi everyone, I'm Anita. Let's review the Q1 launch plan."},
@@ -40,9 +46,7 @@ def drain(db):
 
 
 def upload(c, wav: Path, **form):
-    with open(wav, "rb") as f:
-        return c.post("/api/meetings", files={"file": ("standup.wav", f, "audio/wav")},
-                      data={"title": "", "consent": "true", **form})
+    return send(c, wav.read_bytes(), **form)
 
 
 def test_full_flow_and_access_control(wav, db):
@@ -190,9 +194,7 @@ def test_zero_day_audio_and_no_leftover_copies(wav, db, monkeypatch):
 def test_security_guards(wav):
     a = login("anita@acme.com")
     assert a.post("/api/ask", json={"question": "hi"}, headers={"x-requested-with": ""}).status_code == 403  # CSRF
-    with open(wav, "rb") as f:  # consent is mandatory
-        r = a.post("/api/meetings", files={"file": ("a.wav", f, "audio/wav")}, data={"consent": "false"})
-    assert r.status_code == 422
+    assert upload(a, wav, consent=False).status_code == 422  # consent is mandatory
     member = login("ravi@acme.com")
     assert member.get("/api/admin/policy").status_code == 403
     assert member.get("/api/admin/usage").status_code == 403
@@ -225,9 +227,58 @@ def test_meeting_date_is_the_office_day_and_bad_input_is_refused(wav, db):
 def test_unreadable_upload_is_refused_and_not_kept(wav, db):
     a = login("anita@acme.com")
     before = set(worker.storage().iterdir())
-    r = a.post("/api/meetings", files={"file": ("notes.mp3", b"just text" * 99, "audio/mpeg")}, data={"consent": "true"})
+    r = send(a, b"just text" * 99, "notes.mp3")
     assert r.status_code == 422 and "sound" in r.json()["detail"]
     assert set(worker.storage().iterdir()) == before
+
+
+def test_interrupted_upload_continues_where_it_stopped(wav):
+    a, other, data, key = login("anita@acme.com"), login("ravi@acme.com"), wav.read_bytes(), uuid.uuid4().hex
+    url, new = f"/api/uploads/{key}", {"upload": key, "filename": "a.part", "size": len(data), "consent": True}
+    assert a.get(url).json() == {"size": 0}
+    assert a.put(f"{url}?at=0", content=data[:1000]).json() == {"size": 1000}
+    assert a.put(f"{url}?at=0", content=data[:1000]).json() == {"size": 1000}  # the answer got lost, so it is sent again
+    assert a.put(f"{url}?at=5000", content=data[5000:]).json() == {"size": 1000}  # never leaves a hole
+    assert a.post("/api/meetings", json=new).status_code == 409  # not complete yet
+    assert other.get(url).json() == {"size": 0}  # nobody sees or adds to another person's upload
+    other.put(f"{url}?at=0", content=b"x" * 2000)
+    assert a.get(url).json() == {"size": 1000}  # the page was closed and opened again
+    a.put(f"{url}?at=1000", content=data[1000:])
+    with ThreadPoolExecutor(4) as pool:  # the last answer got lost, so it is asked again: still one meeting
+        [mid] = {r.json()["id"] for r in pool.map(lambda _: a.post("/api/meetings", json=new), range(4))}
+    a.put(f"{url}?at=0", content=b"x" * 2000)  # a finished recording can't be changed any more
+    assert a.get(f"/api/meetings/{mid}/audio").content == data
+
+
+def test_file_is_checked_under_its_own_name(wav, monkeypatch):
+    """ffmpeg falls back on the file's extension when the content alone doesn't say what it is."""
+    seen, real = [], stt.has_sound
+    monkeypatch.setattr(stt, "has_sound", lambda p: seen.append(p.suffix) or real(p))
+    a = login("anita@acme.com")
+    assert send(a, wav.read_bytes(), "Call.MP3").status_code == 200 and seen == [".mp3"]
+
+
+def test_too_much_data_is_refused_before_it_is_stored(wav, monkeypatch):
+    before = set(worker.storage().iterdir())
+    stranger = TestClient(app, headers={"x-requested-with": "esn"})
+    assert stranger.put(f"/api/uploads/{uuid.uuid4().hex}?at=0", content=b"x" * 1000).status_code == 401
+    assert stranger.post("/api/ask", content=b"x" * (6 << 20)).status_code == 413  # no request is this large
+    assert stranger.post("/api/ask", content=iter([b"x"])).status_code == 411  # nor may one hide its size
+    a, url = login("anita@acme.com"), f"/api/uploads/{uuid.uuid4().hex}"
+    assert a.put("/api/uploads/..%2f..%2fsecret?at=0", content=b"x").status_code in (404, 405, 422)
+    assert a.put("/api/uploads/not-a-key?at=0", content=b"x").status_code == 422
+    monkeypatch.setattr(settings(), "max_upload_mb", 1)
+    assert a.put(f"{url}?at=0", content=b"x" * (2 << 20)).status_code == 413
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: shutil._ntuple_diskusage(10, 10, 0))
+    assert a.put(f"{url}?at=0", content=b"x").status_code == 507  # the database needs room on this disk too
+    assert set(worker.storage().iterdir()) == before
+
+
+def test_recording_is_never_served_as_a_web_page(wav):
+    a = login("anita@acme.com")
+    kind = lambda name: a.get(f"/api/meetings/{send(a, wav.read_bytes(), name).json()['id']}/audio").headers["content-type"]
+    assert kind("evil.html") == kind("evil.part") == "application/octet-stream"
+    assert kind("New Recording 4.M4A") == "audio/mp4"  # Python in the Docker image does not know this type
 
 
 def test_silent_recording_costs_nothing_and_says_so(tmp, db, monkeypatch):
@@ -264,6 +315,62 @@ def test_failures_are_explained_without_internals(wav, db, monkeypatch):
     assert a.get(f"/api/meetings/{mid}").json()["status"] == "ready"
     paid = db.scalar(select(func.count()).select_from(AIUsage).where(AIUsage.meeting_id == mid, AIUsage.task == "stt"))
     assert paid == 1
+
+
+def test_paid_answers_survive_a_later_failure(wav, db, monkeypatch):
+    """Something failing after the AI answered must not erase the bill, or pay for the answer again."""
+    asked, index = [], iter([lambda *_: 1 / 0])
+    monkeypatch.setattr(worker, "index_meeting", lambda *x: next(index, search.index_meeting)(*x))  # fails once
+    stt.fake_segments, ai.fake_responder = TRANSCRIPT, lambda *x: asked.append(1) or notes_responder(*x)
+    a = login("anita@acme.com")
+    mid = upload(a, wav, title="Saving failed").json()["id"]
+    drain(db)
+    bills = lambda: db.scalars(select(AIUsage.local_cache_hit).where(AIUsage.meeting_id == mid, AIUsage.task == "extract").order_by(AIUsage.id)).all()
+    assert bills() == [False]
+    db.execute(update(Job).values(run_after=now()))
+    db.commit()
+    drain(db)
+    assert bills() == [False, True] and len(asked) == 1
+    assert a.get(f"/api/meetings/{mid}").json()["status"] == "ready"
+
+
+def test_ask_explains_an_ai_outage(wav, db):
+    stt.fake_segments, ai.fake_responder = TRANSCRIPT, notes_responder
+    a = login("anita@acme.com")
+    mid = upload(a, wav, title="Outage").json()["id"]
+    drain(db)
+
+    def down(*_):
+        raise ai.LLMError("anthropic 529: overloaded, request req_123")
+    ai.fake_responder = down
+    for path, body in (("/api/ask", {"question": "When is the launch?", "meeting_id": mid}), (f"/api/meetings/{mid}/translate", {"lang": "German"})):
+        r = a.post(path, json=body)
+        assert r.status_code == 502 and "AI service" in r.json()["detail"] and "529" not in r.text
+
+
+def test_no_database_connection_is_held_while_the_ai_thinks(wav, db):
+    stt.fake_segments, ai.fake_responder = TRANSCRIPT, notes_responder
+    a = login("anita@acme.com")
+    mid = upload(a, wav, title="Slow answer").json()["id"]
+    drain(db)
+    db.commit()
+    held = []
+    ai.fake_responder = lambda s, u, sc: held.append(engine().pool.checkedout()) or notes_responder(s, u, sc)
+    assert a.post("/api/ask", json={"question": "Is the launch late?", "meeting_id": mid}).status_code == 200
+    assert held == [0]
+
+
+def test_new_names_reach_search_through_the_worker(wav, db):
+    """Reading the passages again takes seconds in a long meeting, so saving a name must not wait for it."""
+    stt.fake_segments, ai.fake_responder = TRANSCRIPT, notes_responder
+    a = login("anita@acme.com")
+    mid = upload(a, wav, title="Names").json()["id"]
+    drain(db)
+    a.patch(f"/api/meetings/{mid}", json={"speaker_map": {"S2": "Venkatesh"}})
+    found = lambda: any("Venkatesh" in h["text"] for h in a.get("/api/search", params={"q": "Venkatesh", "meeting_id": mid}).json())
+    assert not found()
+    drain(db)
+    assert found()
 
 
 def test_transcribing_again_in_another_language(wav, db):

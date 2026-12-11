@@ -209,7 +209,8 @@ class AuditLog(Base):
 def engine():
     # Dates come back in this zone whatever the database server is set to.
     return create_engine(settings().database_url, pool_pre_ping=True, pool_size=10, max_overflow=20,
-                         connect_args={"options": f"-c timezone={settings().timezone}"})
+                         connect_args={"options": f"-c timezone={settings().timezone}",
+                                       "keepalives_idle": 60})  # firewalls drop quiet connections, and a job's lock with them
 
 
 @lru_cache

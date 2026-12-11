@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, LANGS, fmtClock, fmtDate, fmtDay, fmtMinutes, fmtTime, isoDay, navigate, upload, useApi } from "./api";
+import { api, LANGS, fmtClock, fmtDate, fmtDay, fmtMinutes, fmtTime, isoDay, navigate, useApi } from "./api";
 import { A, Band, type Me } from "./App";
 import { Answer, type QA } from "./Pages";
 
@@ -17,32 +17,23 @@ export function Status({ s }: { s: string }) {
   return <span className={`pill ${s}`}>{STATUS[s] ?? s}</span>;
 }
 
-function Upload({ me, onDone, close }: { me: Me; onDone: () => void; close: () => void }) {
-  const [sent, setSent] = useState<number | null>(null); // percent
+export type Send = (files: File[], details: object) => void;
+
+/** Why a file can't be sent, found out before sending hundreds of megabytes. */
+const unfit = (f: File, me: Me) =>
+  !f.size ? `${f.name} is empty.`
+    : f.size > me.max_upload_mb * 2 ** 20 ? `${f.name} is larger than ${me.max_upload_mb} MB.`
+      : f.type && !/^(audio|video)\/|ogg|octet-stream/.test(f.type) ? `${f.name} isn't an audio or video file.` : "";
+
+function Upload({ me, send, close }: { me: Me; send: Send; close: () => void }) {
   const [files, setFiles] = useState<File[]>([]);
-  const [now, setNow] = useState(0); // the file being sent
-  const [err, setErr] = useState<string | null>(null);
-  const submit = async (e: React.FormEvent<HTMLFormElement>) => {
+  const err = files.map((f) => unfit(f, me)).filter(Boolean).join("\n");
+  const submit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const form = new FormData(e.currentTarget);
-    form.set("started_at", new Date(String(form.get("started_at"))).toISOString()); // the picker has no time zone
-    setErr(null);
-    const failed: File[] = [], why: string[] = [];
-    let id = 0;
-    for (const [i, f] of files.entries()) { // one after another, so one bad file doesn't stop the rest
-      setNow(i); setSent(0);
-      form.set("file", f);
-      try { id = (await upload("/api/meetings", form, setSent)).id; }
-      catch (x: any) { failed.push(f); why.push(files.length > 1 ? `${f.name}: ${x.message}` : x.message); }
-    }
-    setSent(null);
-    onDone();
-    if (failed.length) { // pressing the button again sends only these
-      setErr((files.length > 1 ? `${files.length - failed.length} of ${files.length} uploaded. These were not:\n` : "") + why.join("\n"));
-      setFiles(failed);
-    }
-    else if (files.length === 1) navigate(`/meetings/${id}`);
-    else close();
+    const { file: _, ...details } = Object.fromEntries(new FormData(e.currentTarget));
+    details.started_at = new Date(String(details.started_at)).toISOString(); // the picker has no time zone
+    send(files, details);
+    close();
   };
   return (
     <form className="panel drawer" onSubmit={submit}>
@@ -50,7 +41,7 @@ function Upload({ me, onDone, close }: { me: Me; onDone: () => void; close: () =
       <div className="form-grid">
         <div>
           <label htmlFor="file">Audio or video files</label>
-          <input id="file" name="file" type="file" accept="audio/*,video/*" multiple required onChange={(e) => { setFiles([...e.target.files!]); setErr(null); }} />
+          <input id="file" name="file" type="file" accept="audio/*,video/*" multiple required onChange={(e) => setFiles([...e.target.files!])} />
           {files.length > 1 && <p className="small muted" style={{ margin: "4px 0 0" }}>{files.length} recordings, one meeting each. The details here apply to all of them.</p>}
         </div>
         <div>
@@ -80,10 +71,7 @@ function Upload({ me, onDone, close }: { me: Me; onDone: () => void; close: () =
       </label>
       <p className="small muted">Participants get read access and, if your organisation enables it, the notes by email.</p>
       {err && <p className="error" role="alert" style={{ whiteSpace: "pre-line" }}>{err}</p>}
-      {sent !== null && <progress value={sent} max={100} aria-label="Upload progress" />}
-      <button className="primary" disabled={sent !== null}>
-        {sent === null ? "Upload and create notes" : `${files.length > 1 ? `${now + 1} of ${files.length}: ` : ""}${sent < 100 ? `Uploading, ${sent}%` : "Saving the recording…"}`}
-      </button>
+      <button className="primary" disabled={!!err}>Upload and create notes</button>
     </form>
   );
 }
@@ -114,7 +102,7 @@ function SendBot({ me, onDone }: { me: Me; onDone: () => void }) {
   );
 }
 
-export default function Meetings({ me }: { me: Me }) {
+export default function Meetings({ me, send }: { me: Me; send: Send }) {
   const { data, error, reload } = useApi<Row[]>("/api/meetings");
   const [older, setOlder] = useState<Row[]>([]);
   const [more, setMore] = useState(true);
@@ -130,6 +118,11 @@ export default function Meetings({ me }: { me: Me }) {
     const t = setInterval(reload, 5000);
     return () => clearInterval(t);
   }, [data, reload]);
+
+  useEffect(() => {
+    addEventListener("esn:uploaded", reload);
+    return () => removeEventListener("esn:uploaded", reload);
+  }, [reload]);
 
   const run = async (f: () => Promise<unknown>) => {
     setBusy(true); setErr(null);
@@ -173,7 +166,7 @@ export default function Meetings({ me }: { me: Me }) {
         {me.calendar_lost && (
           <p className="alert">The notetaker has lost access to your calendar, so it won't join new meetings. <A to="/calendar">Connect it again</A></p>
         )}
-        {drawer === "upload" && <Upload me={me} onDone={reload} close={() => setDrawer(null)} />}
+        {drawer === "upload" && <Upload me={me} send={send} close={() => setDrawer(null)} />}
         {drawer === "bot" && <SendBot me={me} onDone={reload} />}
         {(err || error) && <p className="error" role="alert">{err || error}</p>}
         {busy && <p className="muted" role="status">Looking through your meetings…</p>}

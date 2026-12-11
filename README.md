@@ -88,7 +88,7 @@ Add `--noise 10` to mix in background noise (20 = quiet office, 5 = very loud).
 ```
 
 Measures our own throughput and reliability under concurrent load with instant fake providers. On an 8-core
-laptop (2026-12-11): 50 of 50 meetings processed in 8.5 s, 1,260 API requests with no errors, 71 ms p95.
+laptop (2026-12-11): 50 of 50 meetings processed in 9.5 s, 1,380 API requests with no errors, 61 ms p95.
 **That excludes speech-to-text, LLM and embedding time**, so it is not the end-to-end speed of a real meeting.
 
 ## Layout
