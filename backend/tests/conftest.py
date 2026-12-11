@@ -1,4 +1,5 @@
 """Tests run against a real embedded Postgres 16 + pgvector (pgserver) and offline fake AI providers."""
+import base64
 import os
 import subprocess
 import tempfile
@@ -12,10 +13,12 @@ import pgserver  # noqa: E402
 _pg = pgserver.get_server(str(_tmp / "pg"), cleanup_mode="stop")
 _uri = _pg.get_uri()  # postgresql://postgres:@/postgres?host=/tmp/...
 os.environ.update({
+    "ENV_FILE": os.devnull,  # never read the real .env: no real keys, accounts or mail
     "DATABASE_URL": _uri.replace("postgresql://", "postgresql+psycopg://"),
     "STT_PROVIDER": "fake", "EMBED_MODEL": "fake", "LLM_EXTRACT": "fake:fake", "LLM_ESCALATE": "fake:fake",
     "LLM_QA": "fake:fake", "DEV_LOGIN": "true", "STORAGE_DIR": str(_tmp / "audio"), "SMTP_HOST": "",
     "SECRET_KEY": "test-secret-key-test-secret-key-123",
+    "FERNET_KEY": base64.urlsafe_b64encode(b"t" * 32).decode(),
 })
 
 from fastapi.testclient import TestClient  # noqa: E402

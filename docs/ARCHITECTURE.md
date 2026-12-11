@@ -21,11 +21,33 @@ flowchart LR
 
 Two processes from one image. The **API** serves the React UI and JSON endpoints. **Workers** run all slow work
 from a Postgres job queue (`SELECT … FOR UPDATE SKIP LOCKED`): no Redis, no broker, and jobs commit
-atomically with the data they produce. Add workers to scale processing; each job retries 3 times with backoff,
-stale locks are reclaimed, and a meeting that keeps failing is marked failed with the reason shown to its owner.
+atomically with the data they produce. Add workers to scale processing.
+
+## What happens when something fails
+
+| Failure | Behaviour | Test |
+|---|---|---|
+| A worker crashes or is killed mid-job | Its advisory lock disappears with its connection; another worker picks the job up within about a minute. A slow job keeps its lock, so it is never run twice | `test_dead_worker_is_detected_but_a_slow_one_is_left_alone` |
+| A job raises an error | 3 attempts with backoff, then the meeting is marked failed with the reason and a **Process again** button | same test: a job on its last attempt is marked failed |
+| A webhook arrives twice, late or out of order | Ignored once the recording is in; speech-to-text is billed once | `test_repeated_and_late_webhooks_bill_once` |
+| A webhook never arrives | A check every 10 minutes asks Recall.ai directly; after 12 hours without a recording the meeting is marked failed | `test_lost_webhook_is_recovered_and_no_show_is_reported` |
+| The speech-to-text provider is down | Switches to the other provider when its key is set | `test_speech_provider_outage_switches_to_the_other` |
+| The cheap model's notes fail validation | Escalates to the stronger model | `test_escalates_when_cheap_model_output_fails_validation` |
+| Several workers run | Periodic jobs are queued once per interval, not once per worker | `test_periodic_jobs_run_once_however_many_workers` |
+
+## What Recall.ai does, and what it does not
+
+The brief rules out wrapping a commercial meeting assistant. Recall.ai is infrastructure, not an assistant: it joins
+the call and hands back the raw recording and the list of display names. Booking, consent text, speech-to-text,
+speaker naming, notes, validation, search, Q&A, access control and the interface are ours. It sits behind a few
+functions in `integrations.py`, and uploaded recordings never touch it.
 
 ## Pipeline for one meeting
 
+0. **Booking.** Calendar sync sends one bot per meeting, not per attendee. Links are reduced to a meeting key
+   (passcodes and other per-invitee parameters are ignored), and a Postgres advisory lock on that key stops
+   simultaneous syncs from booking twice. Other attendees attach to the same record. The bot moves when the
+   meeting moves and is cancelled when nobody wants the recording. Changes arrive with the 10-minute sync.
 1. **Capture.** The bot posts the consent message in the meeting chat on joining and uploads the recording
    when the call ends (webhook, verified with the Svix signature). Uploads require a consent attestation.
 2. **Deduplicate.** sha256 of the file; an identical recording reuses its transcript at zero cost.
@@ -39,7 +61,8 @@ stale locks are reclaimed, and a meeting that keeps failing is marked failed wit
    open questions and speaker names, each item carrying the ids of the lines it is based on.
 7. **Validate in code.**
    - Items citing nonexistent lines are dropped.
-   - Items with weak word overlap with their cited lines are marked "check this".
+   - Items with weak word overlap with their cited lines are marked "check this". Words are split correctly in
+     Hindi, Telugu and other Indic scripts (`text.py`); a plain `\w` cuts them apart and would disable this check.
    - Owners must resolve to a speaker or a participant.
    - Due dates must fall in a plausible window after the meeting.
    - Duplicates are removed.
@@ -79,8 +102,15 @@ against the keys actually given to the model; invented ones are stripped from th
 speaker map, consent record) · `meeting_access` (email, role: owner/editor/viewer) · `segments` ·
 `chunks` (vector + generated tsvector) · `jobs` · `ai_usage` · `llm_cache` · `calendar_events` · `audit_log`.
 
-Schema is created on start (`create_all`, guarded by an advisory lock). Add Alembic before the first schema
-change on live data.
+Alembic migrations run when the API or a worker starts, in one transaction behind an advisory lock. A test fails if
+`models.py` changes without a migration.
+
+## Features beyond the brief
+
+- **Still open from last time:** a meeting shows unfinished action items from the previous one in its series. Plain
+  SQL, so no AI cost. A title like "1:1" is matched only when the same people are involved.
+- **Uninvited guests:** the owner sees who joined without an invite and can share in one step. Names never grant access.
+- **Export:** Word with transcript and source times (`export.py`), print or PDF through the browser, and Markdown.
 
 ## Scaling
 

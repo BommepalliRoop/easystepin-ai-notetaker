@@ -16,10 +16,12 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
+from urllib.parse import unquote, urlsplit
 
 import httpx
 
 from .config import settings
+from .text import words
 
 log = logging.getLogger(__name__)
 
@@ -52,7 +54,7 @@ def render_notes_email(meeting, notes: dict, link: str, names: dict) -> tuple[st
 
     def act(a):
         who = names.get(a.get("owner"), a.get("owner")) or "Unassigned"
-        due = f" &middot; due {e(a['due'])}" if a.get("due") else (f" &middot; {e(a['due_text'])}" if a.get("due_text") else "")
+        due = f" &middot; due {e(a['due'])}" if a.get("due") else (f" &middot; deadline as said: “{e(a['due_text'])}”" if a.get("due_text") else "")
         return f"<b>{e(who)}</b>: {e(a['task'])}{due}"
 
     body = f"""<div style="font-family:Segoe UI,Arial,sans-serif;max-width:640px;margin:auto;color:#1f2937">
@@ -76,6 +78,9 @@ def render_notes_email(meeting, notes: dict, link: str, names: dict) -> tuple[st
 
 # ------------------------------------------------------------------ meeting bot (Recall.ai)
 
+BOT_NAME = "EasyStepIn Notes"
+
+
 def detect_platform(url: str | None) -> str | None:
     if not url:
         return None
@@ -98,6 +103,15 @@ def find_join_url(*texts: str | None) -> str | None:
     return None
 
 
+def meeting_key(url: str) -> str:
+    """Same meeting -> same key, whatever passcode/context parameters each invitee's link carries."""
+    u = urlsplit(unquote(url))
+    host, path = (u.hostname or "").lower(), u.path.rstrip("/")
+    if host.endswith("zoom.us") and (m := re.search(r"/[jw]/(\d+)", path)):
+        return f"zoom:{m.group(1)}"  # us02web.zoom.us and company.zoom.us share meeting numbers
+    return f"{host}{path}".lower()
+
+
 def _recall(method: str, path: str, **kw) -> dict:
     s = settings()
     r = httpx.request(method, f"https://{s.recall_region}.recall.ai/api/v1{path}", timeout=60,
@@ -107,20 +121,83 @@ def _recall(method: str, path: str, **kw) -> dict:
 
 
 def create_bot(meeting_url: str, consent_message: str, join_at: datetime | None = None) -> str:
-    body = {"meeting_url": meeting_url, "bot_name": "EasyStepIn Notes",
+    body = {"meeting_url": meeting_url, "bot_name": BOT_NAME,
             # Consent: the bot announces itself in chat as soon as it joins.
             "chat": {"on_bot_join": {"send_to": "everyone", "message": consent_message}}}
-    if join_at:
+    if join_at and join_at > datetime.now(timezone.utc):  # already started: join now
         body["join_at"] = join_at.astimezone(timezone.utc).isoformat()
     return _recall("POST", "/bot/", json=body)["id"]
+
+
+def move_bot(bot_id: str, meeting_url: str, consent_message: str, join_at: datetime) -> str:
+    """Move a bot that has not joined yet. Returns the id of the bot that will join."""
+    try:
+        _recall("PATCH", f"/bot/{bot_id}/", json={"meeting_url": meeting_url,
+                                                 "join_at": join_at.astimezone(timezone.utc).isoformat()})
+        return bot_id
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code != 400 or "update_bot_failed" not in e.response.text:
+            raise  # anything else is our mistake: keep the working bot
+    # Recall refuses moves to under 10 minutes away, or once the bot is on its way: replace it instead.
+    cancel_bot(bot_id)
+    return create_bot(meeting_url, consent_message, join_at)
+
+
+def cancel_bot(bot_id: str):
+    """Remove a bot that has not joined yet."""
+    try:
+        _recall("DELETE", f"/bot/{bot_id}/")
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code == 404:
+            return  # already gone
+        if e.response.status_code not in (400, 405):
+            raise
+        stop_bot(bot_id)  # under 10 minutes to go: already dispatched
+
+
+def delete_bot_media(bot_id: str):
+    """Permanently remove the recording and participant data held by Recall.ai."""
+    try:
+        _recall("POST", f"/bot/{bot_id}/delete_media/")
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code not in (404, 409):  # gone, or already being deleted
+            raise
 
 
 def stop_bot(bot_id: str):
     _recall("POST", f"/bot/{bot_id}/leave_call/")
 
 
-def bot_recording_url(bot_id: str) -> str | None:
-    bot = _recall("GET", f"/bot/{bot_id}/")
+def bot_details(bot_id: str) -> dict:
+    return _recall("GET", f"/bot/{bot_id}/")
+
+
+def joined_names(bot: dict) -> list[str]:
+    """Display names of everyone who was in the call. Platforms do not reveal their email addresses."""
+    names = []
+    for rec in bot.get("recordings", []):
+        data = ((rec.get("media_shortcuts") or {}).get("participant_events") or {}).get("data") or {}
+        if url := data.get("participants_download_url"):
+            r = httpx.get(url, timeout=60)  # presigned: no auth header
+            r.raise_for_status()
+            names += [" ".join((p.get("name") or "").split())[:100] for p in r.json()]
+    return list(dict.fromkeys(n for n in names if n))
+
+
+def name_tokens(s: str) -> set[str]:
+    return {w for w in words(s.replace("_", " ")) if not w.isdigit()}
+
+
+def same_person(name: str, person: dict) -> bool:
+    """Whether a display name plausibly belongs to an invitee. Used only to decide who to point out to the owner."""
+    n = name_tokens(name)
+    for known in (name_tokens(person.get("name") or ""), name_tokens((person.get("email") or "").split("@")[0])):
+        if n and known and (n <= known or known <= n):
+            return True
+    return False
+
+
+def bot_recording_url(bot: dict) -> str | None:
     for rec in bot.get("recordings", []):
         media = rec.get("media_shortcuts") or {}
         for kind in ("audio_mixed", "video_mixed"):
@@ -201,21 +278,25 @@ def list_events(provider: str, access: str, days: int = 7) -> list[dict]:
                         "start": _parse(ev["start"]["dateTime"]), "end": _parse(ev["end"]["dateTime"]),
                         "join_url": url or find_join_url(ev.get("location"), ev.get("description")),
                         "attendees": [{"name": a.get("displayName", ""), "email": a.get("email", "")}
-                                      for a in ev.get("attendees", [])]})
+                                      for a in [*ev.get("attendees", []), ev.get("organizer") or {}]]})
     else:
         r = httpx.get("https://graph.microsoft.com/v1.0/me/calendarView", timeout=30,
                       headers={"Authorization": f"Bearer {access}", "Prefer": 'outlook.timezone="UTC"'},
                       params={"startDateTime": _iso(t0), "endDateTime": _iso(t1), "$top": 250,
-                              "$select": "id,subject,start,end,onlineMeeting,attendees,bodyPreview,location"})
+                              "$select": "id,subject,start,end,onlineMeeting,attendees,organizer,isCancelled,bodyPreview,location"})
         r.raise_for_status()
         for ev in r.json().get("value", []):
+            if ev.get("isCancelled"):
+                continue
             url = (ev.get("onlineMeeting") or {}).get("joinUrl") or find_join_url(
                 ev.get("bodyPreview"), (ev.get("location") or {}).get("displayName"))
             out.append({"external_id": ev["id"], "title": ev.get("subject", ""),
                         "start": _parse(ev["start"]["dateTime"] + "Z"), "end": _parse(ev["end"]["dateTime"] + "Z"),
                         "join_url": url,
                         "attendees": [{"name": a["emailAddress"].get("name", ""),
-                                       "email": a["emailAddress"].get("address", "")} for a in ev.get("attendees", [])]})
+                                       "email": a["emailAddress"].get("address", "")}
+                                      for a in [*ev.get("attendees", []), ev.get("organizer") or {}]
+                                      if a.get("emailAddress")]})
     return out
 
 

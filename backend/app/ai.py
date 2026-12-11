@@ -160,7 +160,7 @@ def complete(db, task: str, model_key: str, system: str, user: str, *, schema: d
     record(db, task, provider, model, org_id=org_id, meeting_id=meeting_id, cost=cost, latency_ms=latency,
            **usage)
     if use_cache:
-        db.merge(LLMCache(key=key, response={"text": text}))
+        db.merge(LLMCache(key=key, meeting_id=meeting_id, response={"text": text}))
     log.info("llm task=%s model=%s in=%s cr=%s cw=%s out=%s cost=%.5f ms=%s", task, model_key,
              usage["input_tokens"], usage["cache_read"], usage["cache_write"], usage["output_tokens"], cost, latency)
     return LLMResult(text=text, data=data, model=model_key, latency_ms=latency, cost=cost, **usage)

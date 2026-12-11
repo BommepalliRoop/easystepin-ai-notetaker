@@ -1,0 +1,78 @@
+{
+  "date": "2026-12-10T11:00:00+05:30",
+  "title": "New office move",
+  "notes_language": "en",
+  "participants": [
+    {
+      "name": "Lekha",
+      "email": "lekha@example.com"
+    },
+    {
+      "name": "Rishi",
+      "email": "rishi@example.com"
+    }
+  ],
+  "action_items": [
+    {
+      "task": "Call the internet company",
+      "owner": "Rishi",
+      "due": "2026-12-11"
+    },
+    {
+      "task": "Send everyone the new address",
+      "owner": "Lekha",
+      "due": "2026-12-14"
+    }
+  ],
+  "decisions": [
+    "Move to the new office on the 1st of January"
+  ],
+  "speaker_names": {
+    "S1": "Lekha",
+    "S2": "Rishi"
+  },
+  "segments": [
+    {
+      "speaker": "S1",
+      "start": 0.0,
+      "end": 4.964,
+      "text": "नमस्ते, मैं लेखा बोल रही हूँ। आज हम नए ऑफिस के बारे में बात करेंगे।"
+    },
+    {
+      "speaker": "S2",
+      "start": 5.564,
+      "end": 10.913,
+      "text": "Hi Lekha, Rishi here. The new office internet connection is still not working."
+    },
+    {
+      "speaker": "S1",
+      "start": 11.513,
+      "end": 15.273,
+      "text": "ठीक है। क्या आप इंटरनेट कंपनी से बात कर सकते हैं?"
+    },
+    {
+      "speaker": "S2",
+      "start": 15.873,
+      "end": 19.089,
+      "text": "Yes, I will call the internet company tomorrow."
+    },
+    {
+      "speaker": "S1",
+      "start": 19.789,
+      "end": 23.672,
+      "text": "बहुत अच्छा। मैं सोमवार तक सबको नया पता भेज दूँगी।"
+    },
+    {
+      "speaker": "S2",
+      "start": 24.372,
+      "end": 27.166,
+      "text": "So are we moving on the first of January?"
+    },
+    {
+      "speaker": "S1",
+      "start": 27.766,
+      "end": 31.712,
+      "text": "हाँ, यह तय है। हम एक जनवरी को नए ऑफिस में जाएँगे।"
+    }
+  ]
+}

@@ -2,26 +2,31 @@
 
 Run one or more:  python -m app.worker
 Jobs are claimed with SELECT ... FOR UPDATE SKIP LOCKED, retried with exponential backoff (3 attempts),
-and requeued if a worker dies mid-job (stale lock > 30 min). Every step is idempotent.
+and requeued within a minute if a worker dies mid-job: a running job holds a Postgres advisory lock that vanishes
+with its connection, so a slow job is never mistaken for a dead one. Every step is idempotent.
 """
 import logging
 import shutil
+import signal
+import sys
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, or_, select, update
 
 from . import ai, integrations, notes, stt
 from .config import settings
-from .models import (CalendarEvent, Chunk, Job, LLMCache, Meeting, MeetingAccess, Org, Segment, User, audit,
-                     init_db, now, SessionLocal)
+from .models import (AuditLog, CalendarEvent, Chunk, Job, LLMCache, Meeting, MeetingAccess, Org, Segment, User, audit,
+                     engine, init_db, now, SessionLocal)
 from .search import index_meeting
 from .security import decrypt, encrypt, grant
 
 log = logging.getLogger("worker")
 MAX_ATTEMPTS = 3
+WITH_BOT = ("scheduled", "recording")  # the bot still has the meeting
 
 
 # ------------------------------------------------------------------ queue
@@ -41,13 +46,62 @@ def claim(db) -> Job | None:
     return j
 
 
-def run_once(db) -> bool:
-    db.execute(update(Job).where(Job.status == "running", Job.locked_at < now() - timedelta(minutes=30))
-               .values(status="queued"))
+@contextmanager
+def held(name: str):
+    """Yields True if this process now holds the named lock, False if another one does. Uses its own connection, so
+    the lock survives commits and disappears by itself if the process dies."""
+    key = func.hashtextextended(name, 0)
+    with engine().connect().execution_options(isolation_level="AUTOCOMMIT") as c:
+        got = c.scalar(select(func.pg_try_advisory_lock(key)))
+        try:
+            yield got
+        finally:
+            if got:
+                c.execute(select(func.pg_advisory_unlock(key)))
+
+
+def reclaim(db, grace_s: int = 30):
+    """Requeue jobs whose worker died. The grace covers the moment between claiming a job and locking it."""
+    for jid in db.scalars(select(Job.id).where(Job.status == "running",
+                                               Job.locked_at < now() - timedelta(seconds=grace_s))).all():
+        with held(f"job:{jid}") as dead:
+            if dead and (j := db.get(Job, jid, populate_existing=True)).status == "running":
+                log.warning("job %s %s: worker died, recovering", j.id, j.kind)
+                _failed(db, j, "worker stopped unexpectedly")
     db.commit()
+
+
+def _failed(db, j: Job, error: str):
+    j.last_error = error[:2000]
+    if j.attempts < MAX_ATTEMPTS:
+        j.status, j.run_after = "queued", now() + timedelta(seconds=30 * 2 ** j.attempts)
+        return
+    j.status = "failed"
+    if mid := j.payload.get("meeting_id"):
+        # a failed email must not turn finished notes into a failed meeting
+        db.execute(update(Meeting).where(Meeting.id == mid, Meeting.status != "ready").values(status="failed", error=j.last_error))
+
+
+def enqueue_periodic(db, kind: str, every_s: float):
+    """One run per interval however many workers there are."""
+    db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"periodic:{kind}", 0))))
+    recent = select(Job.id).where(Job.kind == kind, or_(Job.status.in_(["queued", "running"]),
+                                                        Job.created_at > now() - timedelta(seconds=every_s * 0.9)))
+    if not db.scalar(recent.limit(1)):
+        enqueue(db, kind)
+    db.commit()
+
+
+def run_once(db) -> bool:
+    reclaim(db)
     j = claim(db)
     if not j:
         return False
+    with held(f"job:{j.id}"):
+        return _run(db, j)
+
+
+def _run(db, j: Job) -> bool:
     try:
         HANDLERS[j.kind](db, **j.payload)
         j.status = "done"
@@ -56,13 +110,7 @@ def run_once(db) -> bool:
         db.rollback()
         log.exception("job %s %s failed", j.id, j.kind)
         j = db.get(Job, j.id)
-        j.last_error = f"{type(e).__name__}: {e}"[:2000]
-        if j.attempts < MAX_ATTEMPTS:
-            j.status, j.run_after = "queued", now() + timedelta(seconds=30 * 2 ** j.attempts)
-        else:
-            j.status = "failed"
-            if mid := j.payload.get("meeting_id"):
-                db.execute(update(Meeting).where(Meeting.id == mid).values(status="failed", error=j.last_error))
+        _failed(db, j, f"{type(e).__name__}: {e}")
         db.commit()
     return True
 
@@ -119,7 +167,15 @@ def _out_lang(org: Org) -> str:
 
 
 def process_meeting(db, meeting_id: int):
-    m = db.get(Meeting, meeting_id)
+    with held(f"meeting:{meeting_id}") as mine:
+        if mine:
+            _process(db, meeting_id)
+        else:  # another worker has it: never pay for the same transcript twice, but look again in case it did not finish
+            enqueue(db, "process_meeting", delay_s=60, meeting_id=meeting_id)
+
+
+def _process(db, meeting_id: int):
+    m = db.get(Meeting, meeting_id, populate_existing=True)
     if not m or m.status == "ready":
         return
     org = db.get(Org, m.org_id)
@@ -179,16 +235,20 @@ def finalize(db, m: Meeting, result: dict, meta: dict):
     if int(org.pol("audio_retention_days")) == 0 and m.audio_path:  # policy: keep no audio after processing
         Path(m.audio_path).unlink(missing_ok=True)
         m.audio_path = None
+    if m.bot_id:  # notes are done, so the vendor's copy has no further use
+        enqueue(db, "delete_bot_media", bot_id=m.bot_id)
     if org.pol("auto_share") != "off" and not m.shared_at:
         enqueue(db, "share_notes", meeting_id=m.id)
     db.commit()
 
 
-def share_notes(db, meeting_id: int, by_user_id: int | None = None):
+def share_notes(db, meeting_id: int, by_user_id: int | None = None, emails: list[str] | None = None):
     m = db.get(Meeting, meeting_id)
     org = db.get(Org, m.org_id)
     owner = db.get(User, m.owner_id)
-    if org.pol("auto_share") == "owner" and by_user_id is None:
+    if emails:
+        to = emails  # shared by hand: do not mail everyone else again
+    elif org.pol("auto_share") == "owner" and by_user_id is None:
         to = [owner.email]
     else:
         to = list(db.scalars(select(MeetingAccess.email).where(MeetingAccess.meeting_id == m.id)))
@@ -221,7 +281,7 @@ def retention(db):
             db.execute(delete(Segment).where(Segment.meeting_id.in_(ids)))
             db.execute(delete(Chunk).where(Chunk.meeting_id.in_(ids), Chunk.seg_from >= 0))  # keep summary chunk
             db.execute(update(Meeting).where(Meeting.id.in_(ids)).values(transcript_purged=True))
-            audit(db, None, "retention_purge", f"org:{org.id}", meetings=len(ids))
+            db.add(AuditLog(org_id=org.id, action="retention_purge", target=f"org:{org.id}", detail={"meetings": len(ids)}))
     # Cached LLM outputs contain meeting content: never keep them longer than 30 days.
     db.execute(delete(LLMCache).where(LLMCache.created_at < t - timedelta(days=30)))
     db.execute(delete(Job).where(Job.status == "done", Job.created_at < t - timedelta(days=14)))
@@ -249,21 +309,140 @@ def sync_user_calendar(db, u: User):
     access, rotated = integrations._token(u.idp, decrypt(u.refresh_token_enc))
     if rotated:
         u.refresh_token_enc = encrypt(rotated)
-    for ev in integrations.list_events(u.idp, access):
-        row = db.scalar(select(CalendarEvent).where(CalendarEvent.user_id == u.id,
-                                                    CalendarEvent.external_id == ev["external_id"]))
-        if row is None:
-            row = CalendarEvent(org_id=u.org_id, user_id=u.id, external_id=ev["external_id"],
-                                record=org.pol("auto_join") == "all")
-            db.add(row)
-        row.title, row.start, row.end, row.attendees = ev["title"], ev["start"], ev["end"], ev["attendees"]
-        row.join_url, row.platform = ev["join_url"], integrations.detect_platform(ev["join_url"])
-        if org.pol("auto_join") == "off":
-            row.record = False
-        db.flush()
-        if row.record and row.platform and not row.meeting_id:
-            schedule_bot(db, u, org, row)
-    db.commit()
+        db.commit()
+    events = integrations.list_events(u.idp, access)
+    for ev in events:
+        try:
+            _sync_event(db, u, org, ev)
+            db.commit()  # per event: keeps every booked bot on record and releases the per-meeting lock
+        except Exception:  # noqa: BLE001 - one bad event must not block the rest; retried next sync
+            log.exception("calendar event sync failed for user %s", u.id)
+            db.rollback()
+    if len(events) < 250:  # complete list: anything missing was cancelled, or moved out of the window
+        seen = {ev["external_id"] for ev in events}
+        for row in db.scalars(select(CalendarEvent).where(CalendarEvent.user_id == u.id, CalendarEvent.start > now(),
+                                                          CalendarEvent.start < now() + timedelta(days=7))).all():
+            if row.external_id not in seen:
+                try:
+                    row.record = False
+                    release_bot(db, row)
+                    db.delete(row)
+                    db.commit()
+                except Exception:  # noqa: BLE001
+                    log.exception("could not cancel bot for event %s", row.id)
+                    db.rollback()
+
+
+def _sync_event(db, u: User, org: Org, ev: dict):
+    row = db.scalar(select(CalendarEvent).where(CalendarEvent.user_id == u.id,
+                                                CalendarEvent.external_id == ev["external_id"]))
+    if row is None:
+        row = CalendarEvent(org_id=u.org_id, user_id=u.id, external_id=ev["external_id"],
+                            record=org.pol("auto_join") == "all")
+        db.add(row)
+    row.title, row.start, row.end, row.attendees = ev["title"], ev["start"], ev["end"], ev["attendees"]
+    row.join_url, row.platform = ev["join_url"], integrations.detect_platform(ev["join_url"])
+    if org.pol("auto_join") == "off":
+        row.record = False
+    db.flush()
+    if row.meeting_id:
+        _follow_event(db, u, row)
+    if row.platform and not row.meeting_id:
+        book_notetaker(db, u, org, row)
+    if not row.record:
+        release_bot(db, row)
+
+
+# One meeting = one notetaker = one record, however many attendees turn recording on.
+
+def _lock_meeting(db, org_id: int, url: str):
+    """Serialises booking per meeting until commit, so simultaneous syncs cannot both send a bot."""
+    db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"{org_id}|{integrations.meeting_key(url)}", 0))))
+
+
+def find_bot_meeting(db, org_id: int, url: str, start, end, statuses=None, exclude: int | None = None) -> Meeting | None:
+    """The record already covering this call. Recurring meetings reuse one link, so time must match as well."""
+    q = select(Meeting).where(Meeting.org_id == org_id, Meeting.source == "bot", Meeting.meeting_url.is_not(None),
+                              Meeting.started_at >= start - timedelta(minutes=15), Meeting.started_at < end,
+                              Meeting.status != "failed").order_by(Meeting.id)
+    if statuses:
+        q = q.where(Meeting.status.in_(statuses))
+    key = integrations.meeting_key(url)
+    return next((m for m in db.scalars(q) if m.id != exclude and integrations.meeting_key(m.meeting_url) == key), None)
+
+
+def add_attendees(db, m: Meeting, attendees: list[dict]):
+    known = {(p.get("email") or "").lower() for p in m.participants or []}
+    new = [a for a in attendees or [] if a.get("email") and a["email"].lower() not in known]
+    for a in new:
+        grant(db, m, a["email"], "viewer")
+    if new:
+        m.participants = [*(m.participants or []), *new]
+        audit(db, db.get(User, m.owner_id), "attendees_added", f"meeting:{m.id}", emails=[a["email"] for a in new])
+    db.flush()
+
+
+def book_notetaker(db, u: User, org: Org, ev: CalendarEvent) -> bool:
+    """Join the existing record, or send the one bot. False = a bot is booked but this user is not on its invite."""
+    _lock_meeting(db, org.id, ev.join_url)
+    m = find_bot_meeting(db, org.id, ev.join_url, ev.start, ev.end)
+    if m:
+        # Knowing a link is not proof of an invitation: only people on the owner's invite get in.
+        if db.get(MeetingAccess, (m.id, u.email)) is None:
+            return False
+        ev.meeting_id = m.id
+    elif ev.record:
+        schedule_bot(db, u, org, ev)
+    db.flush()
+    return True
+
+
+def _follow_event(db, u: User, row: CalendarEvent):
+    """Carry calendar changes (late invitees, new time or link) over to the booked notetaker."""
+    m = db.get(Meeting, row.meeting_id)
+    if not m:
+        return  # the owner deleted the record: do not book again
+    if m.owner_id == u.id:  # only the owner's invite can widen access
+        add_attendees(db, m, row.attendees)
+    if not row.platform or not m.meeting_url:
+        return
+    if m.status != "scheduled":
+        if m.status != "recording" and row.start > now() and row.start > m.started_at + timedelta(minutes=15):
+            row.meeting_id = None  # already recorded, then moved to a later date: that is a new call
+            db.flush()
+        return
+    if m.started_at == row.start and integrations.meeting_key(m.meeting_url) == integrations.meeting_key(row.join_url):
+        return
+    _lock_meeting(db, m.org_id, row.join_url)
+    other = find_bot_meeting(db, m.org_id, row.join_url, row.start, row.end, exclude=m.id)
+    if other:  # an attendee who synced first already booked the new time: keep that one bot
+        for a in db.scalars(select(MeetingAccess).where(MeetingAccess.meeting_id == m.id)).all():
+            grant(db, other, a.email, a.role)
+        db.execute(update(CalendarEvent).where(CalendarEvent.meeting_id == m.id).values(meeting_id=other.id))
+        integrations.cancel_bot(m.bot_id)
+        db.delete(m)
+    else:
+        consent = db.get(Org, m.org_id).pol("consent_message")
+        m.bot_id = integrations.move_bot(m.bot_id, row.join_url, consent, row.start)
+        m.started_at, m.meeting_url, m.platform = row.start, row.join_url, row.platform
+    db.flush()
+
+
+def release_bot(db, row: CalendarEvent):
+    """Called when someone stops wanting a recording. The bot is cancelled only when nobody else wants it."""
+    m = db.get(Meeting, row.meeting_id) if row.meeting_id else None
+    if not m or m.status != "scheduled":
+        return
+    _lock_meeting(db, m.org_id, m.meeting_url)
+    db.flush()
+    if db.scalar(select(CalendarEvent.id).where(CalendarEvent.meeting_id == m.id, CalendarEvent.record.is_(True),
+                                                CalendarEvent.id != row.id).limit(1)):
+        return
+    integrations.cancel_bot(m.bot_id)
+    db.execute(update(CalendarEvent).where(CalendarEvent.meeting_id == m.id).values(meeting_id=None))
+    audit(db, db.get(User, row.user_id), "bot_cancelled", f"meeting:{m.id}")
+    db.delete(m)
+    db.flush()
 
 
 def schedule_bot(db, u: User, org: Org, ev: CalendarEvent):
@@ -283,25 +462,71 @@ def schedule_bot(db, u: User, org: Org, ev: CalendarEvent):
     audit(db, u, "bot_scheduled", f"meeting:{m.id}", platform=ev.platform)
 
 
+def note_uninvited(db, m: Meeting, joined: list[str]):
+    """Remember who joined without an invite so the owner can share with them.
+
+    Access is never granted from this: anyone can type any display name when joining a call."""
+    people, owner = list(m.participants or []), db.get(User, m.owner_id)
+    known = [*people, {"name": owner.name, "email": owner.email}]
+    new = [{"name": n, "email": "", "uninvited": True} for n in joined
+           if n != integrations.BOT_NAME and not any(integrations.same_person(n, p) for p in known)]
+    if new:
+        m.participants = people + new
+
+
 def fetch_bot_recording(db, meeting_id: int):
-    m = db.get(Meeting, meeting_id)
-    url = integrations.bot_recording_url(m.bot_id)
+    with held(f"meeting:{meeting_id}") as mine:
+        m = db.get(Meeting, meeting_id, populate_existing=True)
+        # Webhooks are delivered at least once, and several events mean "done".
+        if mine and m and not m.audio_path and m.status in WITH_BOT:
+            _fetch(db, m)
+
+
+def check_bots(db):
+    """Safety net for lost webhooks: without it a meeting would say "Recording in progress" for ever."""
+    for m in db.scalars(select(Meeting).where(Meeting.source == "bot", Meeting.status.in_(WITH_BOT), Meeting.bot_id.is_not(None),
+                                              Meeting.started_at < now() - timedelta(minutes=15))).all():
+        try:
+            url = integrations.bot_recording_url(integrations.bot_details(m.bot_id))
+        except Exception:  # noqa: BLE001 - one bad bot must not hide the others
+            log.exception("bot check failed for meeting %s", m.id)
+            url = None
+        if url:
+            enqueue(db, "fetch_bot_recording", meeting_id=m.id)
+        elif m.started_at < now() - timedelta(hours=12):  # "Process again" still works if the recording turns up
+            m.status, m.error = "failed", "The notetaker never sent a recording. It may not have been let into the meeting."
+        db.commit()
+
+
+def _fetch(db, m: Meeting):
+    bot = integrations.bot_details(m.bot_id)
+    url = integrations.bot_recording_url(bot)
     if not url:
         raise RuntimeError("recording not available yet")  # retried with backoff
     dest = storage() / f"{m.id}_{uuid.uuid4().hex}.mp4"
     integrations.download(url, dest)
+    try:
+        note_uninvited(db, m, integrations.joined_names(bot))
+    except Exception:  # noqa: BLE001 - nice to have; never lose a recording over it
+        log.exception("participant list unavailable for meeting %s", m.id)
     m.audio_path, m.audio_sha256, m.status = str(dest), stt.sha256_file(dest), "queued"
     enqueue(db, "process_meeting", meeting_id=m.id)
     db.commit()
 
 
+def delete_bot_media(db, bot_id: str):
+    integrations.delete_bot_media(bot_id)
+
+
 HANDLERS = {
+    "delete_bot_media": delete_bot_media,
     "process_meeting": process_meeting,
     "poll_batch": poll_batch,
     "share_notes": share_notes,
     "retention": retention,
     "sync_calendars": sync_calendars,
     "fetch_bot_recording": fetch_bot_recording,
+    "check_bots": check_bots,
 }
 
 
@@ -311,20 +536,18 @@ def main():
         raise SystemExit("ffmpeg is required")
     init_db()
     db = SessionLocal()()
-    periodic = {"retention": (6 * 3600, 0.0), "sync_calendars": (600, 0.0)}
+    periodic = {"retention": (6 * 3600, 0.0), "sync_calendars": (600, 0.0), "check_bots": (600, 0.0)}
     log.info("worker started")
     while True:
         t = time.time()
         for kind, (every, last) in periodic.items():
-            # ponytail: each worker schedules its own periodic jobs; both are idempotent, so duplicates
-            # across workers are harmless. Move to a single scheduler if you run many workers.
             if t - last >= every:
-                enqueue(db, kind)
-                db.commit()
+                enqueue_periodic(db, kind, every)
                 periodic[kind] = (every, t)
         if not run_once(db):
             time.sleep(2)
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # as PID 1 in Docker, Python would otherwise ignore it
     main()

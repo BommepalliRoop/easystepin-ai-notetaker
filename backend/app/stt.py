@@ -130,7 +130,8 @@ def redact(text: str) -> str:
 def _deepgram(path: Path, language: str | None) -> Transcript:
     s = settings()
     params = {"model": s.deepgram_model, "diarize": "true", "smart_format": "true", "punctuate": "true",
-              "utterances": "true", "language": language or "multi"}  # multi = code-switching (Hinglish etc.)
+              "utterances": "true", "language": language or "multi",  # multi = code-switching (Hinglish etc.)
+              "mip_opt_out": "true"}  # otherwise Deepgram keeps the audio to train its models
     r = httpx.post("https://api.deepgram.com/v1/listen", params=params, content=path.read_bytes(),
                    headers={"Authorization": f"Token {s.deepgram_api_key}", "Content-Type": "audio/ogg"},
                    timeout=900)
@@ -154,12 +155,24 @@ def _assemblyai(path: Path, language: str | None) -> Transcript:
             raise STTError(f"assemblyai upload {up.status_code}: {up.text[:300]}")
         body = {"audio_url": up.json()["upload_url"], "speaker_labels": True}
         body.update({"language_code": language} if language else {"language_detection": True})
-        t = c.post(f"{base}/transcript", headers=h, json=body).json()
+        r = c.post(f"{base}/transcript", headers=h, json=body)
+        if r.status_code != 200:
+            raise STTError(f"assemblyai {r.status_code}: {r.text[:300]}")
+        t = r.json()
+        url, j = f"{base}/transcript/{t['id']}", {"status": "timeout", "error": "no result within an hour"}
         for _ in range(1200):  # up to ~1 h
-            j = c.get(f"{base}/transcript/{t['id']}", headers=h).json()
-            if j["status"] in ("completed", "error"):
+            try:
+                r = c.get(url, headers=h)
+            except httpx.TransportError:
+                r = None  # a network blip must not throw away a transcription we already pay for
+            if r is not None and r.status_code == 200 and r.json()["status"] in ("completed", "error"):
+                j = r.json()
                 break
             time.sleep(3)
+        try:  # we have our copy: remove theirs (transcript and uploaded audio) instead of leaving it for 30 days
+            c.delete(url, headers=h).raise_for_status()
+        except httpx.HTTPError as e:
+            log.warning("could not delete transcript %s at AssemblyAI: %s", t["id"], e)
     if j["status"] != "completed":
         raise STTError(f"assemblyai: {j.get('error')}")
     letters = {}
@@ -198,11 +211,18 @@ PROVIDERS = {"deepgram": _deepgram, "assemblyai": _assemblyai, "openai_compat": 
 
 
 def transcribe(path: Path, language: str | None = None, provider: str | None = None) -> Transcript:
-    name = provider or settings().stt_provider
+    s = settings()
+    name = provider or s.stt_provider
     try:
         return PROVIDERS[name](Path(path), language)
-    except httpx.HTTPError as e:
-        raise STTError(f"{name}: {e}") from e
+    except (httpx.HTTPError, STTError) as e:
+        err = STTError(f"{name}: {e}")
+        spare = next((p for p, key in (("assemblyai", s.assemblyai_api_key), ("deepgram", s.deepgram_api_key))
+                      if key and p != name), None)
+        if provider or not s.stt_fallback or not spare or name not in ("assemblyai", "deepgram"):
+            raise err from e
+        log.warning("%s; using %s instead", err, spare)
+        return transcribe(path, language, spare)
 
 
 def to_dicts(segs: list[Seg]) -> list[dict]:

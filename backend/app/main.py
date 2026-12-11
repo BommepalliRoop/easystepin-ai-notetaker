@@ -11,15 +11,15 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from sqlalchemy import case, func, select, text
+from sqlalchemy import case, delete, func, select, text
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import integrations, notes as notes_mod, search, worker
+from . import export, integrations, notes as notes_mod, search, worker
 from .config import settings
-from .models import (DEFAULT_POLICY, AIUsage, AuditLog, CalendarEvent, Meeting, MeetingAccess, Org, Segment,
+from .models import (DEFAULT_POLICY, AIUsage, AuditLog, CalendarEvent, LLMCache, Meeting, MeetingAccess, Org, Segment,
                      User, audit, get_db, init_db, now)
 from .security import current_user, decrypt, encrypt, grant, meeting_for, readable_ids, require_admin
 from .security import router as auth_router
@@ -194,6 +194,13 @@ def join_with_bot(body: BotJoin, request: Request, user: User = Depends(current_
     platform = integrations.detect_platform(body.meeting_url)
     if not platform or not body.meeting_url.startswith("https://"):
         raise HTTPException(422, "Paste a Zoom, Microsoft Teams or Google Meet link")
+    worker._lock_meeting(db, org.id, body.meeting_url)
+    live = worker.find_bot_meeting(db, org.id, body.meeting_url, now() - timedelta(hours=12),
+                                   now() + timedelta(minutes=15), statuses=("scheduled", "recording"))
+    if live:  # one notetaker per meeting
+        if db.get(MeetingAccess, (live.id, user.email)) is None:
+            raise HTTPException(409, "A notetaker is already covering this meeting. Ask the organiser to share the notes with you.")
+        return {"id": live.id, "status": live.status}
     m = Meeting(org_id=org.id, owner_id=user.id, title=body.title or f"{platform.title()} meeting", source="bot",
                 platform=platform, meeting_url=body.meeting_url, status="recording",
                 participants=[{"email": e, "name": ""} for e in _emails(body.participants)],
@@ -210,6 +217,28 @@ def join_with_bot(body: BotJoin, request: Request, user: User = Depends(current_
     return {"id": m.id, "status": m.status}
 
 
+def _previous(db, user: User, m: Meeting) -> dict | None:
+    """The last meeting in this series and what is still open from it. Plain SQL, no AI tokens."""
+    earlier = db.scalars(select(Meeting).where(Meeting.id.in_(readable_ids(user)), Meeting.id != m.id,
+                                               Meeting.status == "ready", Meeting.started_at < m.started_at)
+                         .order_by(Meeting.started_at.desc()).limit(100)).all()
+
+    def others(x):
+        return {a.email for a in db.scalars(select(MeetingAccess).where(MeetingAccess.meeting_id == x.id))} - {user.email}
+    key, title = m.meeting_url and integrations.meeting_key(m.meeting_url), m.title.strip().lower()
+    for p in earlier:
+        same_link = key and p.meeting_url and integrations.meeting_key(p.meeting_url) == key
+        if same_link or (title and title == p.title.strip().lower()):
+            a, b = others(m), others(p)
+            if not (a & b or not (a or b)):
+                continue  # a personal room, or a title like "1:1", reused with different people
+            names = p.speaker_map or {}
+            return {"id": p.id, "title": p.title, "started_at": p.started_at.isoformat(),
+                    "open": [{"task": i["task"], "owner": names.get(i.get("owner"), i.get("owner")) or "", "due": i.get("due")}
+                             for i in (p.notes or {}).get("action_items", []) if not i.get("done")]}
+    return None
+
+
 @app.get("/api/meetings/{mid}")
 def get_meeting(mid: int, user: User = Depends(current_user), db=Depends(get_db)):
     m = meeting_for(db, user, mid)
@@ -222,7 +251,15 @@ def get_meeting(mid: int, user: User = Depends(current_user), db=Depends(get_db)
         "quality": (m.notes_meta or {}).get("validation"), "escalated": (m.notes_meta or {}).get("escalated"),
         "segments": [{"id": s.idx, "speaker": s.speaker, "start": s.start, "end": s.end, "text": s.text} for s in segs],
     }
+    out["previous"] = _previous(db, user, m)
     if role == "owner":
+        have = {a.email for a in db.scalars(select(MeetingAccess).where(MeetingAccess.meeting_id == m.id))}
+        out["uninvited"] = []
+        for p in (p for p in m.participants or [] if p.get("uninvited")):
+            hits = [u.email for u in db.scalars(select(User).where(User.org_id == m.org_id, User.active.is_(True)))
+                    if integrations.name_tokens(u.name) == integrations.name_tokens(p["name"])]
+            if not set(hits) & have:
+                out["uninvited"].append({"name": p["name"], "suggest": hits[0] if len(hits) == 1 else None})
         out["access"] = [{"email": a.email, "role": a.role} for a in
                          db.scalars(select(MeetingAccess).where(MeetingAccess.meeting_id == m.id))]
     return out
@@ -256,8 +293,15 @@ def reprocess(mid: int, user: User = Depends(current_user), db=Depends(get_db)):
     m = meeting_for(db, user, mid, need="owner")
     if m.transcript_purged:
         raise HTTPException(409, "Transcript was deleted by the retention policy")
-    m.status, m.notes = "queued", None
-    worker.enqueue(db, "process_meeting", meeting_id=m.id)
+    has_text = db.scalar(select(Segment.id).where(Segment.meeting_id == m.id).limit(1))
+    if m.audio_path or has_text:
+        m.status, m.notes = "queued", None
+        worker.enqueue(db, "process_meeting", meeting_id=m.id)
+    elif m.bot_id:  # the download failed: try again
+        m.status = "recording"
+        worker.enqueue(db, "fetch_bot_recording", meeting_id=m.id)
+    else:
+        raise HTTPException(409, "The recording is no longer available")
     db.commit()
     return {"ok": True}
 
@@ -278,7 +322,7 @@ def share(mid: int, body: ShareBody, request: Request, user: User = Depends(curr
     for e in emails:
         grant(db, m, e, body.role)
     if body.send_email and m.status == "ready":
-        worker.enqueue(db, "share_notes", meeting_id=m.id, by_user_id=user.id)
+        worker.enqueue(db, "share_notes", meeting_id=m.id, by_user_id=user.id, emails=emails)
     audit(db, user, "share", f"meeting:{m.id}", ip=ip(request), emails=emails, role=body.role)
     db.commit()
     return {"ok": True}
@@ -308,8 +352,15 @@ def stop_bot(mid: int, user: User = Depends(current_user), db=Depends(get_db)):
 @app.delete("/api/meetings/{mid}")
 def delete_meeting(mid: int, request: Request, user: User = Depends(current_user), db=Depends(get_db)):
     m = meeting_for(db, user, mid, need="owner")
+    if m.bot_id and m.status == "scheduled":
+        integrations.cancel_bot(m.bot_id)
+    elif m.bot_id:
+        if m.status == "recording":
+            integrations.stop_bot(m.bot_id)
+        worker.enqueue(db, "delete_bot_media", delay_s=60, bot_id=m.bot_id)  # give the bot time to leave
     worker.delete_meeting_files(m)
     audit(db, user, "delete_meeting", f"meeting:{m.id}", ip=ip(request), title=m.title)
+    db.execute(delete(LLMCache).where(LLMCache.meeting_id == m.id))
     db.delete(m)
     db.commit()
     return {"ok": True}
@@ -345,10 +396,19 @@ def export_md(mid: int, user: User = Depends(current_user), db=Depends(get_db)):
     lines = [f"# {m.title}", f"_{m.started_at:%d %b %Y} · {round(m.duration_s / 60)} min_", "", "## Summary",
              n.get("summary", ""), "", "## Action items"]
     lines += [f"- [ ] **{names.get(a.get('owner'), a.get('owner')) or 'Unassigned'}**: {a['task']}"
-              + (f" (due {a['due']})" if a.get("due") else "") for a in n.get("action_items", [])]
+              + (f" (due {a['due']})" if a.get("due") else f" (deadline as said: “{a['due_text']}”)" if a.get("due_text") else "")
+              for a in n.get("action_items", [])]
     for key, label in (("decisions", "Decisions"), ("key_points", "Key points"), ("open_questions", "Open questions")):
         lines += ["", f"## {label}"] + [f"- {i['text']}" for i in n.get(key, [])]
     return "\n".join(lines)
+
+
+@app.get("/api/meetings/{mid}/export.docx")
+def export_docx(mid: int, user: User = Depends(current_user), db=Depends(get_db)):
+    m = meeting_for(db, user, mid)
+    segs = db.scalars(select(Segment).where(Segment.meeting_id == m.id).order_by(Segment.idx)).all()
+    return Response(export.docx(m, segs), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    headers={"content-disposition": f'attachment; filename="meeting-{m.id}-notes.docx"'})
 
 
 class AskBody(BaseModel):
@@ -409,10 +469,16 @@ def toggle_record(eid: int, body: RecordToggle, user: User = Depends(current_use
     if body.record and org.pol("auto_join") == "off":
         raise HTTPException(403, "Meeting bots are disabled by policy")
     ev.record = body.record
-    if body.record and ev.platform and not ev.meeting_id:
-        worker.schedule_bot(db, user, org, ev)
+    note = None
+    if not body.record:
+        worker.release_bot(db, ev)
+    elif ev.platform:
+        if ev.meeting_id and not db.get(Meeting, ev.meeting_id):
+            ev.meeting_id = None  # the earlier record was deleted
+        if not ev.meeting_id and not worker.book_notetaker(db, user, org, ev):
+            note = "A notetaker is already booked for this meeting. Ask the organiser to share the notes with you."
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "note": note}
 
 
 @app.post("/api/calendar/sync")
@@ -447,7 +513,7 @@ def schedule_meeting(body: NewEvent, user: User = Depends(current_user), db=Depe
     db.add(row)
     db.flush()
     if row.record and row.platform:
-        worker.schedule_bot(db, user, db.get(Org, user.org_id), row)
+        worker.book_notetaker(db, user, db.get(Org, user.org_id), row)
     db.commit()
     return {"id": row.id, "join_url": row.join_url}
 
@@ -561,6 +627,8 @@ async def recall_webhook(request: Request, db=Depends(get_db)):
     m = db.scalar(select(Meeting).where(Meeting.bot_id == bot_id)) if bot_id else None
     if not m:
         return {"ok": True}
+    if m.status not in worker.WITH_BOT:
+        return {"ok": True}  # late or repeated event: never move a finished meeting backwards
     if code in ("in_call_recording", "recording"):
         m.status = "recording"
     elif code == "done":

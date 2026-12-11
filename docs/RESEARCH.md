@@ -61,8 +61,8 @@ What this implies:
 
 | Provider / model | Price found | Diarization | Notes |
 |---|---|---|---|
-| Deepgram Nova-3, pre-recorded, monolingual | $0.0043-0.0048 / min | disputed | Third-party sources disagree |
-| **Deepgram Nova-3, multilingual** | **$0.0052 / min** (used) | included per one source, +$0.002/min per another | Code-switching via `language=multi` |
+| Deepgram Nova-3, pre-recorded, monolingual | $0.0043 / min | included | Read on the pricing page, 2026-12-11 |
+| **Deepgram Nova-3, multilingual** | **$0.0052 / min** (used) | included (pricing page, 2026-12-11); +$0.002/min applies to live streaming only | Code-switching via `language=multi` |
 | AssemblyAI Universal-3.5 Pro | $0.21 / h | +$0.02 / h standard, +$0.065 / h experimental | Price page captured 2026-11-02 |
 | AssemblyAI Universal-2 | $0.15 / h | +$0.02 / h | |
 | AssemblyAI (old blog) | $0.27 / h flat | | Outdated; ignored |
@@ -96,7 +96,7 @@ Sources: [Recall.ai pricing](https://recall.ai/pricing), [Recall.ai 2026 pricing
 [Recall.ai usage docs](https://docs.recall.ai/docs/bot-usage), [Unipile comparison](https://www.unipile.com/meeting-bot-api-pricing/),
 [Recall vs Meeting BaaS vs Vexa calculator](https://apicostcalc.com/recall-ai-vs-meetingbaas-vs-vexa-cost-calculator.html).
 
-**Conclusion:** at 1,000 employees the bot is about 48% of the monthly bill. That is more than all AI combined.
+**Conclusion:** at 1,000 employees the bot is about 52% of the monthly bill. That is more than all AI combined.
 
 ## 4. LLM pricing
 
@@ -130,7 +130,7 @@ Sources: [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing), [V
 | Grounding validation in code + escalate on failure | Bigger model for everything; LLM self-check | Deterministic and cheap, and it targets the hallucination score directly |
 | Compact `id\|speaker\|mm:ss\|text` transcript | JSON segments | About half the tokens; short ids make citations easy to check |
 | Map-reduce only above about 90K tokens | Always chunk | Single pass is more accurate; 90K stays under Haiku's 100K price step |
-| Silence trimming before STT | Send raw audio | STT is 97% of AI cost; trimming cuts billed minutes with no accuracy loss (timestamps remapped) |
+| Silence trimming before STT | Send raw audio | STT is 97% of AI cost; trimming cuts billed minutes when there are long pauses; timestamps are remapped. Not counted as a saving until measured |
 | Postgres for data, queue, vectors and full-text | Redis + vector DB + search engine | One system to run and back up; `SKIP LOCKED` queue is transactional with the data |
 | Local multilingual embeddings (MiniLM, 384-dim) | Paid embedding API | $0, data stays in-house, handles Hindi |
 | Access filter inside SQL before ranking | Filter after retrieval | Stops other people's meetings from leaking into Q&A answers |

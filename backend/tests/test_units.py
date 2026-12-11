@@ -91,3 +91,13 @@ def test_platform_detection():
 def test_pricing():
     assert abs(pricing.llm_cost("anthropic:claude-haiku-5-5", 10_000, 1_000, cache_read=2_000) - 0.00152) < 1e-9
     assert abs(pricing.stt_cost("deepgram:nova-3", 1800) - 0.156) < 1e-9
+
+
+def test_hindi_and_telugu_words_stay_whole():
+    assert notes.clean("कल की बात तो हो गई") == "कल की बात तो हो गई"  # was corrupted to "बातो"
+    assert notes.clean("we we should go") == "we should go"
+    assert notes.clean("రిలీజ్ రిలీజ్ వాయిదా") == "రిలీజ్ వాయిదా"
+    src = "रिलीज़ अगले हफ्ते होगी"
+    assert notes.support("मार्केटिंग बजट दोगुना करना", src) < 0.2 <= notes.support("रिलीज़ अगले हफ्ते", src)
+    assert integrations.same_person("రవి కుమార్", {"name": "రవి కుమార్ రెడ్డి"})
+    assert not integrations.same_person("రవి", {"name": "రాము"})

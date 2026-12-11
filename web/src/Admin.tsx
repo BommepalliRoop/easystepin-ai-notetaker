@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, fmtDate, fmtTime, useApi } from "./api";
+import { api, LANGS, fmtDate, fmtTime, useApi } from "./api";
 import type { Me } from "./App";
 
 type Usage = { days: number; total_cost_usd: number; meeting_hours: number; cost_per_meeting_hour: number | null;
@@ -121,7 +121,7 @@ function PolicyTab() {
           </select>
           <label htmlFor="sl">Notes language</label>
           <select id="sl" value={p.summary_language} onChange={(e) => set("summary_language", e.target.value)}>
-            <option value="auto">Same as the meeting</option><option value="en">English</option><option value="hi">Hindi</option>
+            <option value="auto">Same as the meeting</option>{LANGS.map(([c, l]) => <option key={c} value={c}>{l}</option>)}
           </select>
         </div>
         <div>

@@ -163,3 +163,15 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   main { padding: 20px 14px 48px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
+@media print {
+  .top, .noprint, .mhead button, .mhead .btn, .mhead select, .notes form, .notes button:not(.ref), .transcript audio { display: none !important; }
+  body, main { background: #fff; padding: 0; }
+  .split { display: block; }
+  .transcript { position: static; max-height: none; overflow: visible; border: 0; margin-top: 24px; }
+  .tbody { overflow: visible; }
+  .seg, li { break-inside: avoid; }
+}
+
+/* Grows with the text, so a long title wraps on a phone instead of being cut off. */
+textarea.title { font: inherit; color: inherit; border: 1px solid transparent; background: transparent; padding: 2px 4px; margin-left: -5px;
+  width: 100%; resize: none; field-sizing: content; display: block; }

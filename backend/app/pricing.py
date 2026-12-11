@@ -3,8 +3,8 @@
 Sources:
   Anthropic  - Claude API skill model table (cached 2026-11-03); cache read ~0.1x input
                (0.05x on Sonnet/Opus 5.5), 5-min cache write 1.25x, Batch API 50% off.
-  Deepgram   - deepgram.com/pricing (Nova-3 multilingual pre-recorded ~$0.0052/min; third
-               parties disagree on whether diarization is +$0.002/min - confirm on invoice).
+  Deepgram   - deepgram.com/pricing (Nova-3 multilingual pre-recorded $0.0052/min, diarization included;
+               no separate rate shown for mip_opt_out. Checked 2026-12-11).
   AssemblyAI - assemblyai.com/pricing (Universal-3.5 Pro $0.21/h, Universal-2 $0.15/h, diarization +$0.02/h).
   Groq       - groq.com/pricing (whisper-large-v3-turbo $0.04/h, 10 s minimum per request).
   OpenAI     - developers.openai.com/api/docs/pricing (gpt-4o-mini-transcribe $0.003/min).

@@ -73,3 +73,6 @@ export const fmtClock = (s: number) => {
   return t >= 3600 ? `${Math.floor(t / 3600)}:${mm}:${ss}` : `${mm}:${ss}`;
 };
 export const fmtMinutes = (s: number) => (s ? `${Math.max(1, Math.round(s / 60))} min` : "");
+
+export const LANGS: [string, string][] = [["en", "English"], ["hi", "Hindi"], ["ta", "Tamil"], ["te", "Telugu"],
+  ["kn", "Kannada"], ["mr", "Marathi"], ["bn", "Bengali"], ["de", "German"], ["fr", "French"], ["ja", "Japanese"]];

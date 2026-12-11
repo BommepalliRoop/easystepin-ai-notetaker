@@ -3,15 +3,15 @@
 > **Status: PROJECTION.** These figures are published unit prices multiplied by estimated token and audio
 > volumes. They are not yet measured on live providers. Running the benchmark with real keys (below) replaces
 > every estimate with measured values, and every number on this page should be refreshed from it before the
-> finale. Prices were checked on 2026-12-08.
+> finale. Prices were checked on 2026-12-08, Deepgram again on 2026-12-11.
 
 ## Headline
 
 | | Per 60-min meeting | Per 30-min meeting |
 |---|---|---|
-| Speech-to-text (Deepgram Nova-3, after silence trimming) | $0.2808 | $0.1404 |
+| Speech-to-text (AssemblyAI Universal-3.5 Pro with speaker labels, the default) | $0.2300 | $0.1150 |
 | LLM notes (Haiku 5.5, including 10% escalations to Sonnet 5.5) | $0.0068 | $0.0034 |
-| **Total AI cost** | **$0.2876** | **$0.1438** |
+| **Total AI cost** | **$0.2368** | **$0.1184** |
 | Meeting bot (Recall.ai), only for bot-recorded meetings | $0.50 | $0.25 |
 | LLM tokens, input (of which 950 cached system prompt) | ~13,300 | ~7,100 |
 | LLM tokens, output | ~1,800 | ~900 |
@@ -32,8 +32,11 @@ calls (summary, decisions, actions, key points), with no caching and no audio pr
 | LLM input tokens | 96,160 | 13,279 | 86% |
 | LLM output tokens | 3,200 | 1,800 | 44% |
 | LLM cost | $0.2243 | $0.0068 | 97% |
-| STT cost | $0.3120 | $0.2808 | 10% |
-| **Total AI cost** | **$0.5363** | **$0.2876** | **46%** |
+| STT cost | $0.2300 | $0.2300 | 0% |
+| **Total AI cost** | **$0.4543** | **$0.2368** | **48%** |
+
+Both columns use the same speech-to-text provider, so the saving comes only from the LLM design. With Deepgram Nova-3
+in both columns it is $0.5363 against $0.3188, a 41% saving.
 
 Where the saving comes from:
 
@@ -43,9 +46,15 @@ Where the saving comes from:
 | One structured call instead of four | transcript sent once instead of four times |
 | Haiku 5.5 by default, Sonnet only when grounding validation fails | about 20× cheaper per token on 90% of meetings |
 | Cached system prompt; cached transcript for follow-up Q&A | cache reads at about 10% of the input price |
-| Silence trimming before STT | 10% of audio assumed (the benchmark measures it) |
+| Silence trimming before STT | **Counted as 0.** Measured on our three synthetic samples it removes 1.4% (0%, 0% and 6.4%). Real meetings with long pauses may save more; the benchmark measures it |
 | Dedupe identical uploads by sha256; local cache for re-runs and translations | repeat work costs $0 |
 | Economy mode (Batch API) | another 50% off the LLM line, for meetings that can wait a few hours |
+
+### One notetaker per meeting
+
+With 4 attendees who all use the app, one bot per attendee would cost 4 × $0.50 for the bot and 4 × $0.2368 for AI: **$2.95 per
+meeting-hour. One shared notetaker costs $0.74, which is 75% less.** This is arithmetic on the unit prices below; that only
+one bot is booked is covered by a test with 10 people booking at once.
 
 ## Monthly cost by company size
 
@@ -57,9 +66,11 @@ Assumptions, all in `bench/cost_model.py`:
 
 | Employees | Meeting-hours / month | AI (STT + LLM + Q&A) | Meeting bot | Infrastructure | **Total / month** | Per employee |
 |---|---|---|---|---|---|---|
-| 100 | 650 | $188 | $227 | $135 | **$550** | $5.50 |
-| 500 | 3,248 | $938 | $1,137 | $300 | **$2,375** | $4.75 |
-| 1,000 | 6,495 | $1,877 | $2,273 | $580 | **$4,730** | $4.73 |
+| 100 | 650 | $155 | $227 | $135 | **$517** | $5.17 |
+| 500 | 3,248 | $773 | $1,137 | $300 | **$2,210** | $4.42 |
+| 1,000 | 6,495 | $1,547 | $2,273 | $580 | **$4,400** | $4.40 |
+
+With Deepgram Nova-3 instead, the totals are $570, $2,476 and $4,933.
 
 Infrastructure covers app VMs, managed Postgres, storage, backups and monitoring at typical cloud list prices.
 The breakdown is in the script. For comparison, commercial AI notetakers list business plans at roughly $10-30 per user per
@@ -93,11 +104,11 @@ choice, not a cost one**. The gateway supports it with one setting (`LLM_EXTRACT
 
 ## Where to cut next (ranked by money)
 
-1. **The meeting bot, about 48% of the total at 1,000 employees.** Teams, Zoom and Meet can record natively
+1. **The meeting bot, about 52% of the total at 1,000 employees.** Teams, Zoom and Meet can record natively
    when the licences include it. Pulling those recordings through Microsoft Graph, the Zoom recording API or
    Google Drive would remove the $0.50/hour bot fee for those meetings. A self-hosted bot is another option,
    at the cost of maintenance.
-2. **STT choice, about 39%.** AssemblyAI Universal-3.5 Pro is 26% cheaper than Deepgram Nova-3 at list price.
+2. **STT choice, about 34%.** AssemblyAI Universal-3.5 Pro is 26% cheaper than Deepgram Nova-3 at list price, so it is the default.
    Pick on measured WER and speaker accuracy for Indian-English and Hindi-English audio, not on price alone.
    Run the benchmark with both.
 3. **Economy (batch) mode** halves the LLM line. That is small in dollars but free to turn on.
@@ -117,7 +128,8 @@ choice, not a cost one**. The gateway supports it with one setting (`LLM_EXTRACT
 | Recall.ai | $0.50 / recording hour | recall.ai/pricing |
 
 All prices are in `backend/app/pricing.py`. **Re-check them on the providers' pages before presenting**:
-prices change, and some third-party sources disagree on whether Deepgram charges extra for diarization.
+prices change. Deepgram's pricing page lists diarization as included for recorded audio and shows no different rate for
+requests that opt out of model training, which ours do; confirm both on the first invoice.
 
 ## Producing measured numbers
 

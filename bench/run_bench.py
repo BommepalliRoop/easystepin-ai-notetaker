@@ -30,7 +30,8 @@ AUDIO_EXT = {".wav", ".mp3", ".m4a", ".mp4", ".ogg", ".webm", ".flac"}
 # ------------------------------------------------------------------ metrics
 
 def norm_words(t: str) -> list[str]:
-    return re.sub(r"[^\w\s']", " ", t.lower().replace("-", " ")).split()
+    from app.text import words
+    return words(re.sub(r"(?<=\w)['\u2019](?=\w)", "", t))  # "don't" stays one word
 
 
 def wer(ref: str, hyp: str) -> float:
@@ -191,7 +192,7 @@ def main():
         srv = pgserver.get_server(str(tmp / "pg"), cleanup_mode="stop")
         os.environ["DATABASE_URL"] = srv.get_uri().replace("postgresql://", "postgresql+psycopg://")
     os.environ.setdefault("STORAGE_DIR", str(tmp / "audio"))
-    os.environ["DEV_LOGIN"] = "false"
+    os.environ.update({"DEV_LOGIN": "false", "ENV": "development", "STT_FALLBACK": "false"})  # only provider settings matter here
 
     from sqlalchemy import func, select
     from app import ai, worker
@@ -202,6 +203,9 @@ def main():
     s = settings()
     if s.llm_extract.startswith("fake:") and not args.dry_run:
         sys.exit("LLM_EXTRACT is fake: configure a real provider in .env to benchmark the notes stage")
+    need = {"assemblyai": s.assemblyai_api_key, "deepgram": s.deepgram_api_key}.get(s.stt_provider, "ok")
+    if not need and not args.dry_run:
+        sys.exit(f"No key for {s.stt_provider}: set {s.stt_provider.upper()}_API_KEY in .env")
     init_db()
     db = SessionLocal()()
     org = db.scalar(select(Org).where(Org.domain == "bench.local")) or Org(name="Bench", domain="bench.local")
@@ -230,6 +234,8 @@ def main():
                     audio_sha256=uuid.uuid4().hex * 2,  # unique on purpose: the bench must not hit the dedupe path
                     started_at=datetime.fromisoformat(ref["date"]), participants=ref.get("participants", []),
                     consent={"method": "benchmark"})
+        # a fixed notes language lets a multilingual meeting be scored against its reference
+        org.policy = {**org.policy, "summary_language": ref.get("notes_language", "auto")}
         db.add(m)
         db.flush()
         db.add(MeetingAccess(meeting_id=m.id, email=user.email, role="owner"))
@@ -260,8 +266,8 @@ def main():
             base_notes = run_baseline(db, ai, m, segs, args.baseline_model)
             db.commit()
             b_llm = usage_for(db, AIUsage, select, func, m.id, "baseline_%")
-            stt_key = f"{s.stt_provider}:{s.deepgram_model}" if s.stt_provider == "deepgram" else None
-            b_stt = stt_cost(stt_key, m.duration_s) if stt_key else row["stt"]["cost_usd"]
+            u = db.scalar(select(AIUsage).where(AIUsage.meeting_id == m.id, AIUsage.task == "stt"))
+            b_stt = stt_cost(f"{u.provider}:{u.model}", m.duration_s)
             row["baseline"] = {"model": args.baseline_model, "scores": score_notes(base_notes, ref, {}),
                                "llm": b_llm, "stt_cost_usd_computed_untrimmed": round(b_stt, 6),
                                "cost_usd": round(b_llm["cost_usd"] + b_stt, 6)}

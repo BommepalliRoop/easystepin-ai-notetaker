@@ -1,11 +1,12 @@
 """All runtime configuration, read from environment variables (see .env.example)."""
+import os
 from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=os.environ.get("ENV_FILE", ".env"), extra="ignore")
 
     env: str = "development"  # development | production
     base_url: str = "http://localhost:8000"
@@ -33,6 +34,7 @@ class Settings(BaseSettings):
     openai_stt_base_url: str = "https://api.groq.com/openai/v1"
     openai_stt_api_key: str = ""
     openai_stt_model: str = "whisper-large-v3-turbo"
+    stt_fallback: bool = True  # if one provider fails and the other has a key, use that
     trim_silence: bool = True
 
     # --- LLM routing (provider:model) ---

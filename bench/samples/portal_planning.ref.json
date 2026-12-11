@@ -1,0 +1,261 @@
+{
+  "date": "2026-12-10T14:00:00+05:30",
+  "title": "Customer portal planning",
+  "participants": [
+    {
+      "name": "Samantha",
+      "email": "samantha@example.com"
+    },
+    {
+      "name": "Rishi",
+      "email": "rishi@example.com"
+    },
+    {
+      "name": "Karen",
+      "email": "karen@example.com"
+    },
+    {
+      "name": "Daniel",
+      "email": "daniel@example.com"
+    }
+  ],
+  "action_items": [
+    {
+      "task": "Verify the mail domain",
+      "owner": "Rishi",
+      "due": "2026-12-16"
+    },
+    {
+      "task": "Publish a password reset help article",
+      "owner": "Karen",
+      "due": "2026-12-18"
+    },
+    {
+      "task": "Send the security questionnaire to the single sign on vendor",
+      "owner": "Rishi",
+      "due": "2026-12-14"
+    }
+  ],
+  "decisions": [
+    "Buy a single sign on product instead of building one",
+    "Launch the customer portal on the 22nd of January instead of the 15th"
+  ],
+  "speaker_names": {
+    "S1": "Samantha",
+    "S2": "Rishi",
+    "S3": "Karen",
+    "S4": "Daniel"
+  },
+  "segments": [
+    {
+      "speaker": "S1",
+      "start": 0.0,
+      "end": 5.159,
+      "text": "Good afternoon. I'm Samantha, and I'll run today's planning call for the customer portal."
+    },
+    {
+      "speaker": "S2",
+      "start": 5.759,
+      "end": 8.469,
+      "text": "Hello all, Rishi here from engineering."
+    },
+    {
+      "speaker": "S3",
+      "start": 8.969,
+      "end": 11.921,
+      "text": "Hi, this is Karen from customer support."
+    },
+    {
+      "speaker": "S4",
+      "start": 12.421,
+      "end": 15.106,
+      "text": "And Daniel, looking after finance."
+    },
+    {
+      "speaker": "S1",
+      "start": 15.906,
+      "end": 19.612,
+      "text": "First topic is support load. Karen, what are you seeing?"
+    },
+    {
+      "speaker": "S3",
+      "start": 20.212,
+      "end": 27.569,
+      "text": "Tickets went up from three hundred and ten in October to four hundred and sixty five in November. Most of them are password resets."
+    },
+    {
+      "speaker": "S2",
+      "start": 28.269,
+      "end": 36.835,
+      "text": "That fits what we see. The reset email goes to spam for a lot of customers, because our mail domain isn't verified properly."
+    },
+    {
+      "speaker": "S4",
+      "start": 37.435,
+      "end": 39.782,
+      "text": "Could we hire two more support agents?"
+    },
+    {
+      "speaker": "S1",
+      "start": 40.382,
+      "end": 45.394,
+      "text": "I don't think so. The budget is frozen until March, so hiring is off the table."
+    },
+    {
+      "speaker": "S4",
+      "start": 45.994,
+      "end": 48.522,
+      "text": "Fair enough. Let's drop that idea."
+    },
+    {
+      "speaker": "S1",
+      "start": 49.222,
+      "end": 52.178,
+      "text": "Rishi, can you get the mail domain verified?"
+    },
+    {
+      "speaker": "S2",
+      "start": 52.678,
+      "end": 55.917,
+      "text": "Yes, I'll verify the mail domain by Tuesday."
+    },
+    {
+      "speaker": "S3",
+      "start": 59.417,
+      "end": 62.862,
+      "text": "I could also write a help article about password resets."
+    },
+    {
+      "speaker": "S1",
+      "start": 63.362,
+      "end": 65.381,
+      "text": "Please do. When can you have it?"
+    },
+    {
+      "speaker": "S3",
+      "start": 65.781,
+      "end": 69.979,
+      "text": "I'll publish the password reset help article by Friday the eighteenth."
+    },
+    {
+      "speaker": "S2",
+      "start": 70.579,
+      "end": 76.96,
+      "text": "Sorry, about my date. Tuesday is a holiday for us. Make it Wednesday for the mail domain."
+    },
+    {
+      "speaker": "S1",
+      "start": 77.56,
+      "end": 84.203,
+      "text": "Wednesday is fine. Next topic is login. We've been discussing whether to build our own single sign on or buy one."
+    },
+    {
+      "speaker": "S2",
+      "start": 84.903,
+      "end": 90.705,
+      "text": "Building it would take about ten weeks. Buying costs around four thousand dollars a year."
+    },
+    {
+      "speaker": "S4",
+      "start": 91.305,
+      "end": 95.674,
+      "text": "At that price, buying is clearly cheaper than ten weeks of engineering."
+    },
+    {
+      "speaker": "S1",
+      "start": 96.274,
+      "end": 101.799,
+      "text": "Then let's build it ourselves only if the vendor fails our security review. The decision is to buy."
+    },
+    {
+      "speaker": "S3",
+      "start": 102.499,
+      "end": 103.192,
+      "text": "Agreed."
+    },
+    {
+      "speaker": "S2",
+      "start": 103.592,
+      "end": 105.32,
+      "text": "Agreed from engineering too."
+    },
+    {
+      "speaker": "S1",
+      "start": 105.92,
+      "end": 110.962,
+      "text": "Someone has to send the vendor our security questionnaire. Daniel, could you take that?"
+    },
+    {
+      "speaker": "S4",
+      "start": 111.462,
+      "end": 116.458,
+      "text": "I'm out next week, so I can't. Rishi knows the questions better anyway."
+    },
+    {
+      "speaker": "S2",
+      "start": 117.058,
+      "end": 121.383,
+      "text": "Fine, I'll send the security questionnaire to the vendor by Monday."
+    },
+    {
+      "speaker": "S4",
+      "start": 122.083,
+      "end": 128.774,
+      "text": "If the contract goes above five thousand dollars, I'd need to go to the board, but at four thousand we don't need that."
+    },
+    {
+      "speaker": "S1",
+      "start": 129.474,
+      "end": 133.798,
+      "text": "Good. Now the launch date. Last week we said the fifteenth of January."
+    },
+    {
+      "speaker": "S3",
+      "start": 134.398,
+      "end": 139.262,
+      "text": "That clashes with our annual customer conference. Support will be empty that week."
+    },
+    {
+      "speaker": "S2",
+      "start": 139.862,
+      "end": 142.96,
+      "text": "A week later works better for engineering as well."
+    },
+    {
+      "speaker": "S1",
+      "start": 143.46,
+      "end": 149.618,
+      "text": "Okay, so we change it. The portal launches on the twenty second of January, not the fifteenth."
+    },
+    {
+      "speaker": "S4",
+      "start": 150.218,
+      "end": 154.308,
+      "text": "Great. And I'll fly everyone to Hawaii if it ships without bugs."
+    },
+    {
+      "speaker": "S3",
+      "start": 154.808,
+      "end": 157.079,
+      "text": "We'll hold you to that joke, Daniel."
+    },
+    {
+      "speaker": "S1",
+      "start": 161.079,
+      "end": 167.083,
+      "text": "One open point. Do we know whether existing customers have to set a new password when we switch the login?"
+    },
+    {
+      "speaker": "S2",
+      "start": 167.683,
+      "end": 171.562,
+      "text": "Honestly, I don't know yet. It depends on the vendor."
+    },
+    {
+      "speaker": "S1",
+      "start": 172.162,
+      "end": 176.828,
+      "text": "Then we leave it open and come back to it next time. Thanks everyone, bye."
+    }
+  ]
+}

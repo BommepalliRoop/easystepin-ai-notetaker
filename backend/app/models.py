@@ -1,11 +1,12 @@
 """Database schema (Postgres + pgvector) and session helpers."""
 from datetime import datetime, timezone
 from functools import lru_cache
+from pathlib import Path
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     JSON, BigInteger, Boolean, Computed, DateTime, Float, ForeignKey, Index, Integer, Numeric,
-    String, Text, create_engine, text,
+    String, Text, create_engine, inspect, text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
@@ -169,6 +170,7 @@ class LLMCache(Base):
     """Exact-match response cache: identical (model, prompt) is never paid for twice."""
     __tablename__ = "llm_cache"
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    meeting_id: Mapped[int | None] = mapped_column(Integer, index=True)  # deleted together with the meeting
     response: Mapped[dict] = mapped_column(JSONType)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
@@ -221,12 +223,20 @@ def get_db():
 
 
 def init_db():
-    # ponytail: create_all on start; add Alembic migrations once the schema must change under live data.
+    """Bring the database to the current schema. One transaction: an upgrade that fails leaves nothing half done."""
+    from alembic import command
+    from alembic.config import Config
+    cfg = Config()
+    cfg.set_main_option("script_location", str(Path(__file__).parent / "migrations").replace("%", "%%"))
     with engine().begin() as c:
-        # API and worker start together; the lock stops them racing on CREATE TABLE.
+        # API and workers start together; the lock lets one migrate while the others wait.
         c.execute(text("SELECT pg_advisory_xact_lock(7342001)"))
         c.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-        Base.metadata.create_all(c)
+        cfg.attributes["connection"] = c
+        tables = inspect(c).get_table_names()
+        if "meetings" in tables and "alembic_version" not in tables:
+            command.stamp(cfg, "0001")  # created before migrations existed
+        command.upgrade(cfg, "head")
 
 
 def audit(db, user, action: str, target: str = "", ip: str | None = None, **detail):

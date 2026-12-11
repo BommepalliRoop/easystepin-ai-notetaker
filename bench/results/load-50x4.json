@@ -1,0 +1,16 @@
+{
+  "date": "2026-12-11",
+  "machine": "arm64 8 cores",
+  "providers": "fake (no STT, LLM or embedding time included)",
+  "meetings": 50,
+  "workers": 4,
+  "concurrent_users": 20,
+  "processed_ok": 50,
+  "failed": 0,
+  "seconds": 8.5,
+  "meetings_per_minute": 351,
+  "api_requests": 1260,
+  "api_errors": 0,
+  "api_p50_ms": 41,
+  "api_p95_ms": 71
+}

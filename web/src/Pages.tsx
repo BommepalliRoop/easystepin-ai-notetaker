@@ -153,10 +153,11 @@ export function CalendarPage({ me }: { me: Me }) {
               {e.platform && (
                 <label className="check" style={{ margin: 0 }}>
                   <input type="checkbox" checked={e.record} disabled={me.auto_join === "off"}
-                    onChange={() => run(api(`/api/calendar/${e.id}/record`, { body: { record: !e.record } }))} />
+                    onChange={() => { setErr(null); run(api(`/api/calendar/${e.id}/record`, { body: { record: !e.record } }).then((r) => setErr(r.note))); }} />
                   Record
                 </label>
               )}
+              {e.meeting_id && <span>One notetaker for everyone</span>}
             </div>
           </div>
         ))}

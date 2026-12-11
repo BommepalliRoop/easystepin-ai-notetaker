@@ -24,7 +24,8 @@ WEEKS_PER_MONTH = 4.33
 # ---- token assumptions for a 60-minute meeting (projection only; the bench measures real values) ----
 WORDS_PER_HOUR = 9000  # ~150 wpm
 TOKENS_PER_WORD = 1.33
-SILENCE_TRIMMED = 0.10  # share of audio removed before STT (bench measures it)
+SILENCE_TRIMMED = 0.0  # not counted until real recordings show a saving (synthetic samples: 1.4%)
+DEFAULT_STT = "assemblyai:universal-3.5-pro"  # what .env.example selects
 SYSTEM_TOKENS = 950
 OUTPUT_TOKENS = 1800  # JSON notes + low-effort thinking
 ESCALATION_RATE = 0.10  # share of meetings re-run on the stronger model
@@ -41,7 +42,7 @@ INFRA = {  # sized by employees; typical cloud list prices, adjust to your provi
 }
 
 
-def projected_per_hour(stt_key="deepgram:nova-3", llm="anthropic:claude-haiku-5-5", esc="anthropic:claude-sonnet-5-5"):
+def projected_per_hour(stt_key=DEFAULT_STT, llm="anthropic:claude-haiku-5-5", esc="anthropic:claude-sonnet-5-5"):
     transcript = int(WORDS_PER_HOUR * TOKENS_PER_WORD * 1.03)  # +3% compact line prefixes, -fillers ~ net
     stt = STT[stt_key] * 60 * (1 - SILENCE_TRIMMED)
     base_llm = llm_cost(llm, transcript, OUTPUT_TOKENS, cache_write=SYSTEM_TOKENS)
@@ -50,7 +51,7 @@ def projected_per_hour(stt_key="deepgram:nova-3", llm="anthropic:claude-haiku-5-
             "tokens_out": OUTPUT_TOKENS}
 
 
-def naive_per_hour(stt_key="deepgram:nova-3", model="anthropic:claude-sonnet-5-5"):
+def naive_per_hour(stt_key=DEFAULT_STT, model="anthropic:claude-sonnet-5-5"):
     """4 separate calls, raw JSON transcript with float timestamps (~2x tokens), no caching, no trimming."""
     transcript = int(WORDS_PER_HOUR * TOKENS_PER_WORD * 2.0)
     return {"stt": STT[stt_key] * 60, "llm": 4 * llm_cost(model, transcript + 100, 800),

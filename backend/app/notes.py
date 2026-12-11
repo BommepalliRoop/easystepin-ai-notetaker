@@ -16,6 +16,7 @@ from difflib import SequenceMatcher
 from . import ai
 from .config import settings
 from .stt import Seg
+from .text import CHAR, words
 
 PROMPT_VERSION = "notes-v3"
 
@@ -99,7 +100,7 @@ def merge_turns(segs: list[Seg], max_gap=1.5, max_chars=700) -> list[Seg]:
 
 
 _FILLER = re.compile(r"\b(?:u+m+|u+h+|e+r+m+|h+m+|a+h+)\b[,.]?\s*", re.I)
-_STUTTER = re.compile(r"\b(\w+)(?:[\s,]+\1\b)+", re.I)
+_STUTTER = re.compile(rf"(?<!{CHAR})({CHAR}+)(?:[\s,]+\1(?!{CHAR}))+", re.I)
 
 
 def clean(text: str) -> str:
@@ -129,7 +130,7 @@ def header(title: str, when: datetime, participants: list[dict], out_lang: str) 
 
 
 def est_tokens(s: str) -> int:
-    return len(s) // 4 + 1
+    return len(s.encode()) // 4 + 1  # bytes: Indic scripts need far more tokens per character than English
 
 
 # ------------------------------------------------------------------ grounding validation
@@ -140,7 +141,7 @@ need make sure okay yeah think know right well good let's lets can't dont don't 
 
 
 def _words(t: str) -> set[str]:
-    return {w for w in re.findall(r"\w+", t.lower()) if len(w) > 3 and w not in _STOP}
+    return {w for w in words(t) if len(w) > 3 and w not in _STOP}
 
 
 def support(item_text: str, src: str) -> float:

@@ -23,6 +23,7 @@ import pgserver  # noqa: E402
 DATA.mkdir(exist_ok=True)
 pg = pgserver.get_server(str(DATA / "pg"), cleanup_mode="stop")
 os.environ.update({
+    "ENV_FILE": os.devnull,  # never read the real .env: no real keys, accounts or mail
     "DATABASE_URL": pg.get_uri().replace("postgresql://", "postgresql+psycopg://"),
     "STT_PROVIDER": "fake", "EMBED_MODEL": "fake", "LLM_EXTRACT": "fake:fake", "LLM_ESCALATE": "fake:fake",
     "LLM_QA": "fake:fake", "DEV_LOGIN": "true", "STORAGE_DIR": str(DATA / "audio"), "SMTP_HOST": "",

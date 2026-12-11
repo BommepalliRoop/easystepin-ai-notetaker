@@ -10,8 +10,10 @@ FROM python:3.12-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 10001 app
 WORKDIR /app
-COPY pyproject.toml ./
-RUN pip install --no-cache-dir uv && uv pip install --system --no-cache -r pyproject.toml --extra local-embeddings
+# Exact, hash-checked versions. Refresh: uv pip compile pyproject.toml --extra local-embeddings --universal \
+#   --python-version 3.12 --generate-hashes -o requirements.lock
+COPY requirements.lock ./
+RUN pip install --no-cache-dir uv && uv pip install --system --no-cache --require-hashes -r requirements.lock
 COPY backend/ backend/
 COPY --from=web /web/dist web/dist
 ENV FASTEMBED_CACHE_PATH=/app/models PYTHONUNBUFFERED=1

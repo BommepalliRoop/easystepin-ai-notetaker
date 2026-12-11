@@ -1,0 +1,462 @@
+"""One meeting = one notetaker, however many attendees turn recording on."""
+import io
+import itertools
+import shutil
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+
+import docx
+import httpx
+import pytest
+from sqlalchemy import delete, func, select, update
+
+from app import ai, integrations, stt, worker
+from app.models import AIUsage, CalendarEvent, Job, Meeting, MeetingAccess, Org, Segment, SessionLocal, User, now
+from app.security import encrypt
+from conftest import login
+
+ids = itertools.count(1)
+
+
+@pytest.fixture
+def cal(monkeypatch):
+    """Fake calendars and Recall.ai. cal.events[email] is that person's calendar."""
+    class Cal:
+        events, created, moved, cancelled = {}, [], [], []
+
+        def sync(self, email):
+            with SessionLocal()() as db:
+                worker.sync_user_calendar(db, db.scalar(select(User).where(User.email == email)))
+    c = Cal()
+    c.events, c.created, c.moved, c.cancelled = {}, [], [], []
+
+    def create(url, msg, join_at=None):
+        time.sleep(0.05)  # widen the race window
+        c.created.append(url)
+        return f"bot{next(ids)}"
+    monkeypatch.setattr(integrations, "_token", lambda idp, token: (token, None))
+    monkeypatch.setattr(integrations, "list_events", lambda idp, access, days=7: c.events.get(access, []))
+    monkeypatch.setattr(integrations, "create_bot", create)
+    monkeypatch.setattr(integrations, "move_bot", lambda b, url, msg, at: c.moved.append((b, at)) or b)
+    monkeypatch.setattr(integrations, "cancel_bot", c.cancelled.append)
+    return c
+
+
+def team(domain, n, policy="all"):
+    emails = [f"p{i}@{domain}" for i in range(n)]
+    clients = {e: login(e) for e in emails}
+    with SessionLocal()() as db:
+        org = db.scalar(select(Org).where(Org.domain == domain))
+        org.policy = {**org.policy, "auto_join": policy}
+        for u in db.scalars(select(User).where(User.org_id == org.id)):
+            u.refresh_token_enc = encrypt(u.email)
+        db.commit()
+    return emails, clients
+
+
+def event(who, start, attendees, n):
+    # every invitee's Zoom link carries a different passcode parameter
+    return {"external_id": f"ev-{who}", "title": "Sprint planning", "start": start, "end": start + timedelta(hours=1),
+            "join_url": f"https://us02web.zoom.us/j/{n}?pwd={who}", "attendees": [{"name": "", "email": a} for a in attendees]}
+
+
+def meetings(db, domain):
+    return db.scalars(select(Meeting).join(Org, Org.id == Meeting.org_id).where(Org.domain == domain)).all()
+
+
+def test_ten_attendees_late_joiner_reschedule_and_cancel(cal, db):
+    emails, clients = team("ten.com", 11)
+    ten, late = emails[:10], emails[10]
+    start = (now() + timedelta(days=1)).replace(microsecond=0)
+    cal.events = {e: [event(e, start, ten, 111)] for e in ten}
+    with ThreadPoolExecutor(10) as pool:
+        list(pool.map(cal.sync, ten))
+    assert len(cal.created) == 1
+    [m] = meetings(db, "ten.com")
+    assert all(clients[e].get(f"/api/meetings/{m.id}").status_code == 200 for e in ten)
+    assert clients[late].get(f"/api/meetings/{m.id}").status_code == 404
+
+    # invited later: same record, no second bot
+    cal.events = {e: [event(e, start, emails, 111)] for e in emails}
+    for e in emails:
+        cal.sync(e)
+    cal.sync(late)
+    assert len(cal.created) == 1 and clients[late].get(f"/api/meetings/{m.id}").status_code == 200
+
+    # moved by two hours: the same bot moves once
+    later = start + timedelta(hours=2)
+    cal.events = {e: [event(e, later, emails, 111)] for e in emails}
+    for e in emails:
+        cal.sync(e)
+    db.expire_all()
+    [m] = meetings(db, "ten.com")
+    assert len(cal.created) == 1 and [at for _, at in cal.moved] == [later] and m.started_at == later
+
+    # the bot stays while anyone still wants it, and goes when the last person drops out
+    for e in emails[:-1]:
+        cal.events[e] = []
+        cal.sync(e)
+    assert cal.cancelled == []
+    cal.events[late] = []
+    cal.sync(late)
+    assert len(cal.cancelled) == 1
+    db.expire_all()
+    assert meetings(db, "ten.com") == []
+
+
+def test_reschedule_seen_first_by_a_new_attendee_leaves_one_bot(cal, db):
+    (a, b), _ = team("race.com", 2)
+    start = (now() + timedelta(days=1)).replace(microsecond=0)
+    cal.events = {a: [event(a, start, [a, b], 222)]}
+    cal.sync(a)
+    cal.events = {e: [event(e, start + timedelta(hours=3), [a, b], 222)] for e in (a, b)}
+    cal.sync(b)  # has not seen the old time, so books the new one
+    cal.sync(a)
+    assert len(cal.created) - len(cal.cancelled) == 1 and len(meetings(db, "race.com")) == 1
+
+
+def test_recurring_calls_on_one_link_get_one_record_each(cal, db):
+    (a,), _ = team("weekly.com", 1)
+    start = (now() + timedelta(days=1)).replace(microsecond=0)
+    second = event(a, start + timedelta(days=1), [a], 333) | {"external_id": "second"}
+    cal.events = {a: [event(a, start, [a], 333), second]}
+    cal.sync(a)
+    cal.sync(a)
+    assert len(cal.created) == 2
+
+
+def test_manual_toggle_and_paste_link_reuse_the_bot_without_leaking_access(cal, db):
+    (a, b, outsider), clients = team("manual.com", 3, policy="organizer_opt_in")
+    start = now() + timedelta(minutes=10)
+    cal.events = {a: [event(a, start, [a, b], 444)], b: [event(b, start, [a, b], 444)],
+                  outsider: [event(outsider, start, [], 444)]}
+    for e in (a, b, outsider):
+        cal.sync(e)
+    assert cal.created == []
+    def eid(e):
+        return db.scalar(select(CalendarEvent.id).join(User, User.id == CalendarEvent.user_id).where(User.email == e))
+    for e in (a, b):
+        assert clients[e].post(f"/api/calendar/{eid(e)}/record", json={"record": True}).json()["note"] is None
+    assert "already booked" in clients[outsider].post(f"/api/calendar/{eid(outsider)}/record", json={"record": True}).json()["note"]
+    link = "https://manual.zoom.us/j/444"
+    [m] = meetings(db, "manual.com")
+    assert clients[b].post("/api/meetings/bot", json={"meeting_url": link}).json()["id"] == m.id
+    assert clients[outsider].post("/api/meetings/bot", json={"meeting_url": link}).status_code == 409
+    assert len(cal.created) == 1
+    assert db.scalar(select(func.count()).select_from(MeetingAccess).where(MeetingAccess.meeting_id == m.id)) == 2
+    # one person switching off does not take the notetaker away from the other
+    clients[a].post(f"/api/calendar/{eid(a)}/record", json={"record": False})
+    assert cal.cancelled == []
+    clients[b].post(f"/api/calendar/{eid(b)}/record", json={"record": False})
+    assert len(cal.cancelled) == 1
+
+
+def test_same_meeting_has_same_key():
+    k = integrations.meeting_key
+    assert k("https://us02web.zoom.us/j/123?pwd=a") == k("https://acme.zoom.us/j/123") == k("https://zoom.us/w/123")
+    assert k("https://teams.microsoft.com/l/meetup-join/19%3ameeting_Ab%40thread.v2/0?context=%7b%22Tid%22%7d") == \
+        k("https://teams.microsoft.com/l/meetup-join/19:meeting_Ab@thread.v2/0")
+    assert k("https://meet.google.com/abc-defg-hij?authuser=1") == k("https://meet.google.com/abc-defg-hij/")
+    assert k("https://zoom.us/j/123") != k("https://zoom.us/j/124")
+
+
+def test_move_too_close_to_the_start_replaces_the_bot(monkeypatch):
+    calls = []
+
+    def recall(method, path, **kw):
+        calls.append((method, path))
+        status = {"PATCH": 400, "DELETE": 405}.get(method)
+        if status:
+            req = httpx.Request(method, "https://recall.test")
+            raise httpx.HTTPStatusError("refused", request=req, response=httpx.Response(status, request=req, text="update_bot_failed"))
+        return {"id": "new"}
+    monkeypatch.setattr(integrations, "_recall", recall)
+    assert integrations.move_bot("old", "https://zoom.us/j/1", "hi", now() + timedelta(minutes=5)) == "new"
+    assert calls == [("PATCH", "/bot/old/"), ("DELETE", "/bot/old/"), ("POST", "/bot/old/leave_call/"), ("POST", "/bot/")]
+
+
+def ready_meeting(db, owner, people, title="Weekly sync", days_ago=1, **kw):
+    u = db.scalar(select(User).where(User.email == owner))
+    m = Meeting(org_id=u.org_id, owner_id=u.id, title=title, started_at=now() - timedelta(days=days_ago), status="ready",
+                participants=[{"name": "", "email": e} for e in people], **kw)
+    db.add(m)
+    db.flush()
+    for e in people:
+        worker.grant(db, m, e, "owner" if e == owner else "viewer")
+    db.commit()
+    return m
+
+
+def test_uninvited_guest_is_pointed_out_but_gets_no_access(db, monkeypatch):
+    (owner, guest), clients = team("guest.com", 2)
+    with SessionLocal()() as s:
+        s.scalar(select(User).where(User.email == guest)).name = "Ravi Kumar"
+        s.commit()
+    m = ready_meeting(db, owner, [owner], notes={"summary": "x"})
+    worker.note_uninvited(db, m, ["P0", "Ravi Kumar", "Stranger", integrations.BOT_NAME])
+    db.commit()
+    assert clients[owner].get(f"/api/meetings/{m.id}").json()["uninvited"] == [
+        {"name": "Ravi Kumar", "suggest": guest}, {"name": "Stranger", "suggest": None}]
+    assert clients[guest].get(f"/api/meetings/{m.id}").status_code == 404  # a display name proves nothing
+
+    while worker.run_once(db):
+        pass
+    sent = []
+    monkeypatch.setattr(integrations, "send_email", lambda to, *a: sent.append(to) or True)
+    assert clients[owner].post(f"/api/meetings/{m.id}/share", json={"emails": [guest]}).status_code == 200
+    while worker.run_once(db):
+        pass
+    assert sent == [[guest]]  # the owner is not mailed the same notes again
+    assert clients[guest].get(f"/api/meetings/{m.id}").status_code == 200
+    assert [u["name"] for u in clients[owner].get(f"/api/meetings/{m.id}").json()["uninvited"]] == ["Stranger"]
+
+
+def test_open_tasks_carry_over_only_within_the_same_group(db):
+    (a, b, c), clients = team("series.com", 3)
+    notes = {"action_items": [{"task": "Send budget", "owner": "S1"}, {"task": "Book room", "done": True}]}
+    ready_meeting(db, a, [a, b], title="1:1", days_ago=7, notes=notes, speaker_map={"S1": "Bea"})
+    again, other = ready_meeting(db, a, [a, b], title="1:1"), ready_meeting(db, a, [a, c], title="1:1")
+    prev = clients[a].get(f"/api/meetings/{again.id}").json()["previous"]
+    assert prev["open"] == [{"task": "Send budget", "owner": "Bea", "due": None}]
+    assert clients[a].get(f"/api/meetings/{other.id}").json()["previous"] is None
+    assert clients[c].get(f"/api/meetings/{other.id}").json()["previous"] is None  # c never saw the a/b meeting
+
+
+def test_word_export(db):
+    (a, b), clients = team("word.com", 2)
+    m = ready_meeting(db, a, [a], notes={"summary": "\u0c38\u0c2e\u0c3e\u0c35\u0c47\u0c36\u0c02 done\x0b", "action_items": [
+        {"task": "Ship it", "owner": "S1", "due": "2026-12-20", "refs": [0]}], "decisions": [{"text": "Go", "refs": [0]}]},
+        speaker_map={"S1": "Asha"})
+    db.add(Segment(meeting_id=m.id, idx=0, speaker="S1", start=65, end=70, text="I will ship it"))
+    db.commit()
+    r = clients[a].get(f"/api/meetings/{m.id}/export.docx")
+    d = docx.Document(io.BytesIO(r.content))
+    text = "\n".join(p.text for p in d.paragraphs)
+    assert "\u0c38\u0c2e\u0c3e\u0c35\u0c47\u0c36\u0c02 done" in text and "Go  [1:05]" in text and "Asha 1:05" in text
+    assert [c.text for c in d.tables[0].rows[1].cells] == ["Asha", "Ship it", "2026-12-20", "Open"]
+    assert clients[b].get(f"/api/meetings/{m.id}/export.docx").status_code == 404
+
+
+# ------------------------------------------------------------------ failure recovery
+
+def drain(db):
+    while worker.run_once(db):
+        pass
+
+
+def webhook(client, monkeypatch, bot_id, event, code=None):
+    monkeypatch.setattr(integrations, "verify_svix", lambda *a: True)
+    return client.post("/webhooks/recall", json={"event": event, "data": {"bot": {"id": bot_id}, "data": {"code": code}}})
+
+
+DELETED = []  # bots whose recording was removed at Recall.ai
+
+
+def bot_meeting(db, owner, wav, monkeypatch, bot_id, **kw):
+    u = db.scalar(select(User).where(User.email == owner))
+    m = Meeting(**({"org_id": u.org_id, "owner_id": u.id, "title": "Bot call", "source": "bot", "status": "recording",
+                    "bot_id": bot_id} | kw))
+    db.add(m)
+    db.flush()
+    worker.grant(db, m, owner, "owner")
+    db.commit()
+    media = {"audio_mixed": {"data": {"download_url": "https://recall.test/a"}}}
+    monkeypatch.setattr(integrations, "bot_details", lambda b: {"recordings": [{"media_shortcuts": media}]})
+    monkeypatch.setattr(integrations, "download", lambda url, dest: shutil.copy(wav, dest))
+    monkeypatch.setattr(integrations, "delete_bot_media", DELETED.append)
+    stt.fake_segments = [{"speaker": "S1", "start": 0, "end": 3, "text": "Hello from the bot."}]
+    ai.fake_responder = lambda s, u, sc: {"title": "T", "language": "en", "summary": "S", "key_points": [], "decisions": [],
+                                          "action_items": [], "open_questions": [], "speaker_names": []}
+    return m
+
+
+def stt_rows(db, m):
+    return db.scalar(select(func.count()).select_from(AIUsage).where(AIUsage.meeting_id == m.id, AIUsage.task == "stt"))
+
+
+def test_repeated_and_late_webhooks_bill_once(db, wav, monkeypatch):
+    (a,), clients = team("dup.com", 1)
+    m = bot_meeting(db, a, wav, monkeypatch, "dup-bot")
+    for ev, code in (("recording.done", None), ("bot.status_change", "done"), ("bot.done", None)):
+        assert webhook(clients[a], monkeypatch, "dup-bot", ev, code).status_code == 200
+    drain(db)
+    webhook(clients[a], monkeypatch, "dup-bot", "bot.in_call_recording")  # arrives out of order
+    webhook(clients[a], monkeypatch, "dup-bot", "bot.fatal")
+    drain(db)
+    db.refresh(m)
+    assert m.status == "ready" and stt_rows(db, m) == 1
+    assert DELETED.count("dup-bot") == 1  # the vendor's copy goes once the notes are ready
+
+
+def test_two_workers_never_transcribe_the_same_meeting(db, wav, monkeypatch):
+    (a,), _ = team("twice.com", 1)
+    m = bot_meeting(db, a, wav, monkeypatch, "twice-bot", status="queued", audio_path=str(wav), audio_sha256="t" * 64)
+    real = stt.transcribe
+    monkeypatch.setattr(stt, "transcribe", lambda *x: time.sleep(0.3) or real(*x))
+
+    def work(_):
+        with SessionLocal()() as s:
+            worker.process_meeting(s, m.id)
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(work, range(2)))
+    assert stt_rows(db, m) == 1
+
+
+def test_lost_webhook_is_recovered_and_no_show_is_reported(db, wav, monkeypatch):
+    (a,), _ = team("lost.com", 1)
+    m = bot_meeting(db, a, wav, monkeypatch, "lost-bot", started_at=now() - timedelta(hours=1))
+    worker.check_bots(db)
+    drain(db)
+    db.refresh(m)
+    assert m.status == "ready"
+    ghost = bot_meeting(db, a, wav, monkeypatch, "ghost-bot", started_at=now() - timedelta(hours=13))
+    monkeypatch.setattr(integrations, "bot_details", lambda b: {})
+    worker.check_bots(db)
+    db.refresh(ghost)
+    assert ghost.status == "failed" and "never sent" in ghost.error
+
+
+def test_dead_worker_is_detected_but_a_slow_one_is_left_alone(db):
+    drain(db)
+    old = now() - timedelta(hours=2)
+    slow, dead, hopeless = (Job(kind="check_bots", status="running", locked_at=old, attempts=n) for n in (1, 1, 3))
+    db.add_all([slow, dead, hopeless])
+    db.commit()
+    with worker.held(f"job:{slow.id}"):
+        worker.reclaim(db)
+        assert (slow.status, dead.status, hopeless.status) == ("running", "queued", "failed")
+    worker.reclaim(db)
+    assert slow.status == "queued"
+    for j in (slow, dead):
+        db.delete(j)
+    db.commit()
+
+
+def test_periodic_jobs_run_once_however_many_workers(db):
+    db.execute(delete(Job))
+    db.commit()
+
+    def tick(_):
+        with SessionLocal()() as s:
+            worker.enqueue_periodic(s, "sync_calendars", 600)
+    with ThreadPoolExecutor(6) as pool:
+        list(pool.map(tick, range(6)))
+    assert db.scalar(select(func.count()).select_from(Job)) == 1
+    drain(db)
+
+
+def test_speech_provider_outage_switches_to_the_other(monkeypatch, wav):
+    s = stt.settings()
+    monkeypatch.setattr(s, "assemblyai_api_key", "x")
+    monkeypatch.setattr(s, "deepgram_api_key", "y")
+    monkeypatch.setattr(s, "stt_provider", "assemblyai")
+
+    def down(*a):
+        raise httpx.ConnectError("down")
+    monkeypatch.setitem(stt.PROVIDERS, "assemblyai", down)
+    monkeypatch.setitem(stt.PROVIDERS, "deepgram", lambda *a: stt.Transcript([], "en", "deepgram:nova-3"))
+    assert stt.transcribe(wav).provider_model == "deepgram:nova-3"
+    monkeypatch.setattr(s, "deepgram_api_key", "")
+    with pytest.raises(stt.STTError):
+        stt.transcribe(wav)
+
+
+def test_assemblyai_survives_a_blip_and_leaves_nothing_behind(monkeypatch, wav):
+    calls, polls = [], iter([httpx.ConnectError("blip"), httpx.Response(502), httpx.Response(200, json={
+        "status": "completed", "language_code": "en",
+        "utterances": [{"speaker": "B", "start": 500, "end": 1500, "text": " Hi "}]})])
+
+    def handler(req):
+        calls.append(f"{req.method} {req.url.path}")
+        if req.url.path.endswith("/upload"):
+            return httpx.Response(200, json={"upload_url": "https://cdn.test/a"})
+        if req.method == "POST":
+            return httpx.Response(200, json={"id": "t1"})
+        if req.method == "DELETE":
+            return httpx.Response(200, json={})
+        r = next(polls)
+        if isinstance(r, Exception):
+            raise r
+        return r
+    real = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(stt.time, "sleep", lambda s: None)
+    out = stt._assemblyai(wav, None)
+    assert [(x.speaker, x.start, x.end, x.text) for x in out.segments] == [("S1", 0.5, 1.5, "Hi")]
+    assert calls.count("POST /v2/transcript") == 1 and calls[-1] == "DELETE /v2/transcript/t1"
+
+
+def test_deepgram_is_told_not_to_keep_the_audio(monkeypatch, wav):
+    seen = {}
+
+    def post(url, params, **kw):
+        seen.update(params)
+        return httpx.Response(200, json={"results": {"utterances": [{"speaker": 0, "start": 0, "end": 1, "transcript": "Hi"}]}})
+    monkeypatch.setattr(httpx, "post", post)
+    assert stt._deepgram(wav, None).segments[0].text == "Hi" and seen["mip_opt_out"] == "true"
+
+
+def test_meeting_scheduled_in_the_app_shares_the_bot_an_attendee_already_booked(cal, db, monkeypatch):
+    """The invite reaches an attendee's calendar, and syncs there, before our own request has finished."""
+    (a, b), clients = team("inapp.com", 2)
+    start = now() + timedelta(hours=3)
+    ev = event(a, start, [a, b], 777)
+
+    def create_event(*_):
+        cal.events = {b: [ev]}
+        cal.sync(b)
+        return {"external_id": "made-in-app", "join_url": ev["join_url"]}
+    monkeypatch.setattr(integrations, "create_event", create_event)
+    r = clients[a].post("/api/calendar/events", json={"title": "Plan", "start": start.isoformat(), "attendees": [b]})
+    assert r.status_code == 200, r.text
+    assert len(cal.created) == 1 and len(meetings(db, "inapp.com")) == 1
+
+
+def test_admin_sees_retention_purges(db):
+    (a,), clients = team("purge.com", 1)  # the first user of an organisation may not be an admin
+    u = db.scalar(select(User).where(User.email == a))
+    u.role = "admin"
+    m = ready_meeting(db, a, [a])
+    m.created_at = now() - timedelta(days=4000)
+    db.commit()
+    worker.retention(db)
+    rows = [x for x in clients[a].get("/api/admin/audit").json() if x["action"] == "retention_purge"]
+    assert len(rows) == 1 and rows[0]["detail"] == {"meetings": 1}
+
+
+def test_meeting_is_not_lost_when_its_job_is_claimed_before_the_lock_is_free(db, wav, monkeypatch):
+    drain(db)
+    (a,), _ = team("race.com", 1)
+    m = bot_meeting(db, a, wav, monkeypatch, "race-bot", status="queued", audio_path=str(wav), audio_sha256="r" * 64)
+    with worker.held(f"meeting:{m.id}"):  # the worker that downloaded the recording has not let go yet
+        worker.process_meeting(db, m.id)
+        db.commit()
+    db.execute(update(Job).values(run_after=now()))  # skip the wait
+    db.commit()
+    drain(db)
+    db.refresh(m)
+    assert m.status == "ready" and stt_rows(db, m) == 1
+
+
+def test_bot_that_no_longer_exists_is_reported_instead_of_checked_for_ever(db, wav, monkeypatch):
+    (a,), _ = team("gone.com", 1)
+    m = bot_meeting(db, a, wav, monkeypatch, "gone-bot", status="scheduled", started_at=now() - timedelta(hours=13))
+
+    def missing(bot_id):
+        req = httpx.Request("GET", "https://recall.test")
+        raise httpx.HTTPStatusError("404", request=req, response=httpx.Response(404, request=req))
+    monkeypatch.setattr(integrations, "bot_details", missing)
+    worker.check_bots(db)
+    db.refresh(m)
+    assert m.status == "failed"
+
+
+def test_deleting_a_bot_meeting_deletes_the_vendors_copy(db, wav, monkeypatch):
+    (a,), clients = team("delbot.com", 1)
+    m = bot_meeting(db, a, wav, monkeypatch, "delbot", status="ready")
+    assert clients[a].delete(f"/api/meetings/{m.id}").status_code == 200
+    db.execute(update(Job).values(run_after=now()))  # skip the wait
+    db.commit()
+    drain(db)
+    assert DELETED.count("delbot") == 1

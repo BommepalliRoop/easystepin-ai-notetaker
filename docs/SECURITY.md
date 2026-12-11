@@ -25,9 +25,16 @@ results, AI answers and administrators.
 
 - Every read path (meeting page, search, Q&A, action items, audio, export) goes through one SQL filter,
   `readable_ids`, joined in **before** ranking. A meeting the user can't open cannot leak into an AI answer.
+- Having a meeting link does not give access to its record. Only people on the invite of whoever booked the
+  notetaker are added, and people invited later are added on the next calendar sync.
+- People who joined a call uninvited are listed for the owner but get no access. Meeting platforms report only a
+  display name, which anyone can type, so the owner confirms the email address.
 - Missing and forbidden meetings both return 404, so ids can't be probed.
 - Admins manage policy and people but **cannot read meetings** they weren't invited to. Usage figures are
   aggregates.
+
+- Deleting a meeting removes its recording, transcript, notes, search index and cached AI answers. Cached answers to
+  questions asked across several meetings expire within 30 days.
 
 ## Consent
 
@@ -49,6 +56,16 @@ results, AI answers and administrators.
 | Sharing | External email addresses are blocked unless policy allows them. |
 | In transit | HTTPS via your proxy; HSTS in production. All provider calls are HTTPS. |
 | At rest | Use an encrypted volume or managed Postgres with encryption, and object storage with server-side encryption (see DEPLOYMENT). |
+
+**Copies held by vendors** are removed too, as far as their APIs allow:
+
+| Vendor | Default | What we do |
+|---|---|---|
+| Recall.ai | Keeps the recording for its default retention period | Deleted as soon as the notes are ready, and when a meeting is deleted |
+| AssemblyAI | Keeps transcripts for 30 days and uploaded audio for 24-48 hours | Both deleted as soon as we have the transcript |
+| Deepgram | Keeps audio to improve its models | Opted out on every request (`mip_opt_out`). Its pricing page shows no different rate for this; confirm on the first invoice |
+
+Checked against the vendors' documentation on 2026-12-11, not yet against live accounts.
 
 **Sub-processors** receive audio (STT provider) and transcript text (LLM provider). Use providers with
 zero-retention / no-training terms, or point `LLM_*` at a self-hosted model and self-host Whisper to keep all
@@ -87,4 +104,4 @@ content in your network.
   access except provider APIs.
 - There is no SCIM deprovisioning yet. Disabling a user in your IdP blocks new sign-ins, but existing sessions
   last up to 12 hours unless an admin turns the user off in the app.
-- Schema migrations (Alembic) and a penetration test are still to do.
+- A penetration test is still to do.

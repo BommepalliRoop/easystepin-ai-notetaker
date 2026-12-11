@@ -96,7 +96,8 @@ Changes are recorded in the audit log.
 | Logs | `docker compose logs -f api worker`. Every AI call logs model, tokens, cost and latency. |
 | Cost and health | Admin → Usage and cost: cost per meeting-hour, cache share and success rate. |
 | Backups | Nightly `docker compose exec db pg_dump -U esn easystepin_notes \| gzip > backup.sql.gz`, kept off-host. Audio is short-lived (retention), so backing up the database is enough. |
-| Upgrade | `git pull && docker compose up -d --build`. Jobs survive restarts: an interrupted job is reclaimed and retried. |
+| Upgrade | Back up first, then `git pull && docker compose up -d --build`. Database migrations run on start. Jobs survive restarts: an interrupted one is retried within about a minute. |
+| Change the schema | Edit `models.py`, then `cd backend && alembic revision --autogenerate -m "what changed"` against a development database. Review and commit the file. |
 | More throughput | `docker compose up -d --scale worker=4` |
 | Failed meeting | The meeting page shows the reason. The owner can press **Process again**, which reuses the stored transcript, so it costs only the LLM call. |
 
@@ -116,4 +117,6 @@ Changes are recorded in the audit log.
 - [ ] `python bench/run_bench.py --baseline` on real recordings, with results copied into COST_ANALYSIS.md
 - [ ] Hindi-English code-switched recording tested with both STT providers
 - [ ] Prices in `backend/app/pricing.py` re-checked against provider pages
+- [ ] `docker compose up -d --build` run on the target host (not yet tried: the build machine had no Docker)
+- [ ] Team members filled in in `docs/CONTRIBUTIONS.md`
 - [ ] Brand colours and logo swapped in `web/src/styles.css` and `web/public/favicon.svg`

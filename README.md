@@ -8,11 +8,15 @@ anything the transcript doesn't support is removed before anyone sees it.
 | Brief requirement | Where |
 |---|---|
 | Teams / Meet / Zoom, automated joining and recording with consent | Recall.ai bot posts a consent message on joining; uploads require an explicit consent attestation (`integrations.py`, `worker.py`) |
+| One notetaker per meeting | However many attendees turn recording on, one bot joins and everyone invited shares one record; late invitees, reschedules and cancellations follow the calendar (`worker.py`) |
 | Transcription with speaker identification | Deepgram Nova-3 or AssemblyAI Universal, with diarization; names inferred only with evidence (`stt.py`, `notes.py`) |
 | Summaries, key points, action items (owner + deadline), decisions | One structured LLM call, then grounding validation in code (`notes.py`) |
 | Multilingual | STT auto-detects language and code-switching (Hindi-English); multilingual embeddings; notes in the meeting language or a fixed one; on-demand translation |
 | History, search, AI Q&A | Hybrid search (pgvector + Postgres full-text, fused with RRF) filtered by access rights; Q&A with validated citations (`search.py`) |
 | Automated sharing | Notes emailed to owner or participants by policy; per-meeting sharing with viewer/editor roles |
+| **Beyond the brief:** still open from last time | Each meeting shows unfinished action items from the previous one in its series, for the same group of people, at no AI cost |
+| **Beyond the brief:** uninvited guests | The owner sees who joined without an invite and can share in one step. A display name never grants access |
+| **Beyond the brief:** export | Word (with transcript and source times), print or PDF, and Markdown |
 | Calendar integration and scheduling | Microsoft Graph and Google Calendar sync; pick meetings to record; schedule Teams/Meet meetings |
 | SSO, RBAC, admin | Microsoft Entra ID and Google OIDC; org admin/member; meeting owner/editor/viewer; admin console |
 | Retention and privacy | Per-org audio and transcript retention, PII masking, external-sharing switch, audit log |
@@ -59,9 +63,19 @@ admin guards.
 ```
 
 Runs every recording in `bench/samples` that has a `.ref.json` reference through the real providers in `.env`.
+The three bundled meetings are synthetic voices: a short review, a planning call full of traps (a rejected idea, a joke
+promise, corrected dates) and a Hindi-English call. They catch regressions; accuracy claims need real recordings.
 It reports WER, speaker accuracy, action-item and decision precision/recall, owner and due-date accuracy,
 items removed as unsupported, tokens, cost and time, plus the naive baseline for before/after.
 `python bench/cost_model.py --from bench/results/<file>.json` turns those measurements into monthly costs.
+
+```bash
+.venv/bin/python bench/load_test.py --meetings 50 --workers 4 --users 20
+```
+
+Measures our own throughput and reliability under concurrent load with instant fake providers. On an 8-core
+laptop (2026-12-11): 50 of 50 meetings processed in 8.5 s, 1,260 API requests with no errors, 71 ms p95.
+**That excludes speech-to-text, LLM and embedding time**, so it is not the end-to-end speed of a real meeting.
 
 ## Layout
 
@@ -71,7 +85,8 @@ backend/tests/ end-to-end and unit tests
 bench/         benchmark harness, sample meeting, cost model
 web/src/       React UI (brand tokens at the top of styles.css)
 scripts/demo.py
-docs/          architecture, security, cost analysis, deployment, research notes (docs/RESEARCH.md)
+docs/          architecture, security, cost analysis, deployment, research notes (docs/RESEARCH.md),
+               third-party licences and services (docs/THIRD_PARTY.md), team contributions (docs/CONTRIBUTIONS.md)
 ```
 
 ## Status

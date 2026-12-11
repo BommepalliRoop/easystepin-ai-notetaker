@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { api, fmtClock, fmtDate, fmtMinutes, fmtTime, navigate, useApi } from "./api";
-import type { Me } from "./App";
+import { api, LANGS, fmtClock, fmtDate, fmtMinutes, fmtTime, navigate, useApi } from "./api";
+import { A, type Me } from "./App";
 import { Status } from "./Meetings";
 import { Answer, type QA } from "./Pages";
 
@@ -14,12 +14,12 @@ type Meeting = { id: number; title: string; started_at: string; duration_s: numb
   role: "owner" | "editor" | "viewer"; notes: Notes | null; speaker_map: Record<string, string>; segments: Seg[];
   participants: { email: string; name: string }[]; access?: { email: string; role: string }[]; error: string | null;
   quality: { dropped: number; low_support: number } | null; escalated: boolean; has_audio: boolean;
+  previous: { id: number; title: string; started_at: string; open: { task: string; owner: string; due: string | null }[] } | null;
+  uninvited?: { name: string; suggest: string | null }[];
   transcript_purged: boolean; consent: { method: string; by?: string } | null };
 
 const COLORS = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)", "var(--s6)"];
 const color = (tag: string) => COLORS[(parseInt(tag.replace(/\D/g, "") || "1") - 1) % COLORS.length];
-const LANGS: [string, string][] = [["en", "English"], ["hi", "Hindi"], ["ta", "Tamil"], ["te", "Telugu"],
-  ["kn", "Kannada"], ["mr", "Marathi"], ["bn", "Bengali"], ["de", "German"], ["fr", "French"], ["ja", "Japanese"]];
 
 export default function MeetingView({ id, me }: { id: number; me: Me }) {
   const { data: m, error, reload, setData } = useApi<Meeting>(`/api/meetings/${id}`);
@@ -97,14 +97,15 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
         <div className="spread">
           <div style={{ flex: 1, minWidth: 260 }}>
             {canEdit ? (
-              <h1><input aria-label="Meeting title" defaultValue={m.title} onBlur={(e) => e.target.value !== m.title && save({ title: e.target.value })}
-                style={{ font: "inherit", border: "1px solid transparent", padding: "2px 4px", marginLeft: -5, background: "transparent" }} /></h1>
+              <h1><textarea className="title" rows={1} aria-label="Meeting title" defaultValue={m.title} maxLength={300}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
+                onBlur={(e) => e.target.value !== m.title && save({ title: e.target.value })} /></h1>
             ) : <h1>{m.title}</h1>}
             <div className="row muted small">
               <Status s={m.status} />
               <span>{fmtDate(m.started_at)}, {fmtTime(m.started_at)}</span>
               {m.duration_s > 0 && <span>{fmtMinutes(m.duration_s)}</span>}
-              {m.participants.length > 0 && <span>{m.participants.length} participants</span>}
+              {m.participants.length > 0 && <span>{m.participants.length} participant{m.participants.length > 1 && "s"}</span>}
             </div>
           </div>
           <div className="row">
@@ -114,7 +115,9 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
                 {LANGS.map(([c, l]) => <option key={c} value={l}>{l}</option>)}
               </select>
             )}
-            {m.notes && <a className="btn" href={`/api/meetings/${m.id}/export.md`} download={`${m.title}.md`}>Export</a>}
+            {m.notes && <a className="btn" href={`/api/meetings/${m.id}/export.docx`} download>Word</a>}
+            {m.notes && <button onClick={() => window.print()}>Print or PDF</button>}
+            {m.notes && <a className="btn" href={`/api/meetings/${m.id}/export.md`} download={`${m.title}.md`}>Text</a>}
             {m.role === "owner" && <button onClick={() => setPanel(panel ? null : "share")} aria-expanded={panel === "share"}>Share</button>}
             {m.role === "owner" && m.status === "recording" && (
               <button onClick={() => api(`/api/meetings/${m.id}/stop-bot`, { method: "POST" }).then(reload)}>Stop recording</button>
@@ -134,6 +137,22 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
               : m.status === "scheduled" ? "The notetaker will join when the meeting starts."
               : "Transcribing and summarising. This page updates by itself when the notes are ready."}
           </p>
+        </div>
+      )}
+
+      {m.uninvited && m.uninvited.length > 0 && panel !== "share" && (
+        <div className="note row noprint" style={{ marginBottom: 16 }}>
+          <span>{m.uninvited.map((u) => u.name).join(", ")} joined but {m.uninvited.length > 1 ? "don't match anyone" : "doesn't match anyone"} on the invite, so can't see these notes.</span>
+          <button onClick={() => setPanel("share")}>Choose who to share with</button>
+        </div>
+      )}
+      {m.previous && m.previous.open.length > 0 && (
+        <div className="panel noprint" style={{ marginBottom: 20 }}>
+          <h2>Still open from last time</h2>
+          <ul>{m.previous.open.map((t, i) => (
+            <li key={i}><b>{t.owner || "Unassigned"}</b> {t.task}{t.due && <span className="muted small">, due {fmtDate(t.due)}</span>}</li>
+          ))}</ul>
+          <A to={`/meetings/${m.previous.id}`}>Open the {fmtDate(m.previous.started_at)} meeting to tick these off</A>
         </div>
       )}
 
@@ -157,7 +176,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
                     <div>
                       <span className="towner">{name(a.owner)}</span>{" "}
                       <span className={`ttext ${a.confidence === "low" ? "low" : ""}`}>{a.task}</span>
-                      {(a.due || a.due_text) && <span className="muted small">, due {a.due ? fmtDate(a.due) : a.due_text}</span>}
+                      {(a.due || a.due_text) && <span className="muted small">, {a.due ? `due ${fmtDate(a.due)}` : `deadline as said: “${a.due_text}”`}</span>}
                       <Refs refs={a.refs} /><Low c={a.confidence} />
                     </div>
                   </li>
@@ -256,7 +275,7 @@ function AskMeeting({ id, onCite }: { id: number; onCite: (seg: number) => void 
 }
 
 function Share({ m, me, onDone }: { m: Meeting; me: Me; onDone: () => void }) {
-  const [emails, setEmails] = useState("");
+  const [emails, setEmails] = useState((m.uninvited ?? []).map((u) => u.suggest).filter(Boolean).join(", "));
   const [role, setRole] = useState("viewer");
   const [err, setErr] = useState<string | null>(null);
   const go = async (e: React.FormEvent) => {
@@ -269,9 +288,12 @@ function Share({ m, me, onDone }: { m: Meeting; me: Me; onDone: () => void }) {
   return (
     <form className="panel drawer" onSubmit={go}>
       <h2>Share notes</h2>
-      <div className="row" style={{ flexWrap: "nowrap", alignItems: "stretch" }}>
+      {m.uninvited && m.uninvited.length > 0 && (
+        <p className="small muted">Joined without an invite: {m.uninvited.map((u) => u.name).join(", ")}. Names in a call aren't verified, so check each email before sharing.</p>
+      )}
+      <div className="row" style={{ alignItems: "stretch" }}>
         <label htmlFor="se" className="sr-only">Emails</label>
-        <input id="se" value={emails} onChange={(e) => setEmails(e.target.value)} placeholder={`colleague@${me.org.domain}`} required />
+        <input id="se" value={emails} onChange={(e) => setEmails(e.target.value)} placeholder={`colleague@${me.org.domain}`} required style={{ flex: "1 1 220px", width: "auto" }} />
         <select aria-label="Access" value={role} onChange={(e) => setRole(e.target.value)} style={{ width: 130 }}>
           <option value="viewer">Can view</option><option value="editor">Can edit</option>
         </select>
