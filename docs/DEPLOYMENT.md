@@ -9,8 +9,15 @@ That setup handles a few hundred employees. Scaling notes are at the end.
 |---|---|---|
 | Anthropic API | console.anthropic.com → API keys | `ANTHROPIC_API_KEY` |
 | Speech-to-text | AssemblyAI, Deepgram or Sarvam dashboard. For Sarvam, **first** set Settings → Workspace → Data policy → Model APIs to **No retention**: it keeps data indefinitely until you do, and the change does not reach older data | `STT_PROVIDER`, and `ASSEMBLYAI_API_KEY`, `DEEPGRAM_API_KEY` or `SARVAM_API_KEY` |
-| Meeting bot | Recall.ai dashboard: API key; add a webhook endpoint `https://<domain>/webhooks/recall` and copy its signing secret | `RECALL_API_KEY`, `RECALL_REGION`, `RECALL_WEBHOOK_SECRET` |
+| Meeting bot | Recall.ai dashboard, API keys page: create an API key **and** a verification secret (`whsec_...`; it can be shown only once). Then add a webhook endpoint `https://<domain>/webhooks/recall` and subscribe it to the bot status events. Accounts from before 2025-12-15 use the endpoint's own signing secret | `RECALL_API_KEY`, `RECALL_REGION`, `RECALL_WEBHOOK_SECRET` |
 | Email | Any SMTP relay (Microsoft 365, Google Workspace, SES, SendGrid) | `SMTP_*` |
+
+**Which speech service for which language?** AssemblyAI (the default) is the cheapest for English, Hindi and the Hindi-English mix.
+**Don't use it for Telugu, Kannada or Bengali**: it falls back to an older model, and its documentation expects more than half the
+words to be wrong (25-50% for Tamil). Set `STT_PROVIDER` to `sarvam` or `deepgram` if those languages are common, and
+measure with `bench/run_bench.py` first.
+
+For Zoom, the consent message in the chat needs **Continuous Meeting Chat** to be on in the host's Zoom settings.
 
 ### Microsoft Entra ID (sign-in + Outlook calendar + Teams meetings)
 
@@ -48,8 +55,14 @@ python3 -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().d
 ```
 
 Set at least: `ENV=production`, `BASE_URL`, `POSTGRES_PASSWORD`, `SECRET_KEY`, `FERNET_KEY`,
-`ALLOWED_EMAIL_DOMAINS`, `BOOTSTRAP_ADMINS`. The app refuses to start in production if any security setting
+`ALLOWED_EMAIL_DOMAINS`, `BOOTSTRAP_ADMINS`, and `TIMEZONE` (your office: it decides which day "by tomorrow" means). The app refuses to start in production if any security setting
 is missing or weak.
+
+Then check every key with one free call each. Nothing is bought or sent, and no key is shown:
+
+```bash
+.venv/bin/python scripts/check_keys.py
+```
 
 ## 3. Start
 
@@ -85,6 +98,7 @@ Sign in as a `BOOTSTRAP_ADMINS` user, open **Admin → Policy** and set:
 - retention periods
 - automatic sharing and external sharing
 - PII masking
+- company terms: names that get misheard (a small extra charge per hour, only if you list any)
 - standard or economy processing
 
 Changes are recorded in the audit log.
@@ -99,7 +113,7 @@ Changes are recorded in the audit log.
 | Upgrade | Back up first, then `git pull && docker compose up -d --build`. Database migrations run on start. Jobs survive restarts: an interrupted one is retried within about a minute. |
 | Change the schema | Edit `models.py`, then `cd backend && alembic revision --autogenerate -m "what changed"` against a development database. Review and commit the file. |
 | More throughput | `docker compose up -d --scale worker=4` |
-| Failed meeting | The meeting page shows the reason. The owner can press **Process again**, which reuses the stored transcript, so it costs only the LLM call. |
+| Failed meeting | The meeting page shows the reason in plain words; the technical error is in `docker compose logs worker` and in `last_error` of the `jobs` table. The owner can press **Process again**, which reuses the stored transcript, so it costs only the LLM call. **Transcribe again** pays for speech-to-text once more. |
 
 ## Scaling beyond one host
 
@@ -115,8 +129,8 @@ Changes are recorded in the audit log.
 
 - [ ] One real Teams, one Meet and one Zoom call recorded by the bot end to end
 - [ ] `python bench/run_bench.py --baseline` on real recordings, with results copied into COST_ANALYSIS.md
-- [ ] Hindi-English code-switched recording tested with both STT providers
+- [ ] The same with `--noise 10`, and `UNCLEAR` in `backend/app/main.py` set from the measured `stt_confidence`
+- [ ] Hindi-English code-switched recording tested with each STT provider you hold a key for
 - [ ] Prices in `backend/app/pricing.py` re-checked against provider pages
-- [ ] `docker compose up -d --build` run on the target host (not yet tried: the build machine had no Docker)
+- [ ] `docker compose up -d --build` run on the target host (GitHub's checks build the image; a real host is not yet tried)
 - [ ] Team members filled in in `docs/CONTRIBUTIONS.md`
-- [ ] Brand colours and logo swapped in `web/src/styles.css` and `web/public/favicon.svg`

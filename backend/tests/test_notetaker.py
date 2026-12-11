@@ -2,9 +2,11 @@
 import io
 import itertools
 import json
+import os
 import re
 import shutil
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
@@ -14,7 +16,7 @@ import httpx
 import pytest
 from sqlalchemy import delete, func, select, update
 
-from app import ai, integrations, search, stt, worker
+from app import ai, integrations, notes, search, stt, worker
 from app.models import AIUsage, CalendarEvent, Job, Meeting, MeetingAccess, Org, Segment, SessionLocal, User, now
 from app.pricing import stt_cost
 from app.security import encrypt
@@ -329,7 +331,7 @@ def test_two_workers_never_transcribe_the_same_meeting(db, wav, monkeypatch):
     (a,), _ = team("twice.com", 1)
     m = bot_meeting(db, a, wav, monkeypatch, "twice-bot", status="queued", audio_path=str(wav), audio_sha256="t" * 64)
     real = stt.transcribe
-    monkeypatch.setattr(stt, "transcribe", lambda *x: time.sleep(0.3) or real(*x))
+    monkeypatch.setattr(stt, "transcribe", lambda *x, **k: time.sleep(0.3) or real(*x, **k))
 
     def work(_):
         with SessionLocal()() as s:
@@ -351,6 +353,73 @@ def test_lost_webhook_is_recovered_and_no_show_is_reported(db, wav, monkeypatch)
     worker.check_bots(db)
     db.refresh(ghost)
     assert ghost.status == "failed" and "never sent" in ghost.error
+
+
+def test_bot_records_audio_only_and_leaves_an_empty_call(monkeypatch):
+    sent = {}
+    monkeypatch.setattr(integrations, "_recall", lambda method, path, json: sent.update(json) or {"id": "b1"})
+    assert integrations.create_bot("https://zoom.us/j/1", "Recording notice") == "b1"
+    assert sent == {"meeting_url": "https://zoom.us/j/1", "bot_name": "EasyStepIn Notes",
+                    "chat": {"on_bot_join": {"send_to": "everyone", "message": "Recording notice"}},
+                    "recording_config": {"audio_mixed_mp3": {}, "video_mixed_mp4": None, "retention": {"type": "timed", "hours": 168}},
+                    "automatic_leave": {"everyone_left_timeout": {"timeout": 60},
+                                        "silence_detection": {"timeout": 900, "activate_after": 1200}}}
+
+
+def history(*codes, recordings=()):
+    """What Recall.ai reports about a bot. Each code is "code" or "code:sub_code"."""
+    return {"status_changes": [{"code": c.split(":")[0], "sub_code": (c.split(":") + [None])[1]} for c in codes], "recordings": list(recordings)}
+
+
+@pytest.mark.parametrize("bot, says", [
+    (history("joining_call", "in_waiting_room", "call_ended:timeout_exceeded_waiting_room", "done"), "waiting room"),
+    (history("joining_call", "fatal:meeting_requires_sign_in"), "signed-in"),
+    (history("joining_call", "recording_permission_denied:zoom_local_recording_request_denied_by_host", "done"), "allow"),
+    (history("joining_call", "fatal:a_code_added_next_year"), "a_code_added_next_year"),
+])
+def test_bot_that_never_recorded_says_why(db, wav, monkeypatch, bot, says):
+    (a,), clients = team("why.com", 1)
+    m = bot_meeting(db, a, wav, monkeypatch, f"why-{next(ids)}")
+    monkeypatch.setattr(integrations, "bot_details", lambda b: bot)
+    assert webhook(clients[a], monkeypatch, m.bot_id, "bot.done").status_code == 200
+    drain(db)
+    db.refresh(m)
+    assert m.status == "failed" and says in m.error and "Error" not in m.error
+
+
+def test_call_that_crashed_halfway_keeps_what_was_recorded(db, wav, monkeypatch):
+    """Recall.ai sends "fatal" first and "done", with the recording so far, a little later."""
+    (a,), clients = team("crash.com", 1)
+    m = bot_meeting(db, a, wav, monkeypatch, "crash-bot")
+    ready = integrations.bot_details("crash-bot")
+    monkeypatch.setattr(integrations, "bot_details", lambda b: history("in_call_recording", "fatal:microsoft_teams_call_dropped"))
+    webhook(clients[a], monkeypatch, "crash-bot", "bot.fatal")
+    drain(db)
+    db.refresh(m)
+    assert m.status == "recording"  # not given up on
+    monkeypatch.setattr(integrations, "bot_details", lambda b: history("in_call_recording", "fatal", "done") | ready)
+    webhook(clients[a], monkeypatch, "crash-bot", "bot.done")
+    drain(db)
+    db.refresh(m)
+    assert m.status == "ready" and stt_rows(db, m) == 1
+
+
+def test_speakers_get_the_names_the_meeting_showed(db, wav, monkeypatch):
+    (a,), clients = team("names.com", 1)
+    m = bot_meeting(db, a, wav, monkeypatch, "names-bot", speaker_map={"S3": "Set by hand"})
+    stt.fake_segments = [{"speaker": "S1", "start": 0, "end": 10, "text": "Good morning."}, {"speaker": "S2", "start": 10, "end": 20, "text": "Morning."},
+                         {"speaker": "S3", "start": 20, "end": 30, "text": "Hello."}, {"speaker": "S4", "start": 30, "end": 31, "text": "Hi."}]
+    bot = integrations.bot_details("names-bot")
+    bot["recordings"][0]["media_shortcuts"]["participant_events"] = {"data": {"speaker_timeline_download_url": "https://recall.test/t"}}
+    monkeypatch.setattr(integrations, "bot_details", lambda b: bot)
+    turns = [("Priya  Sharma", 0, 9), ("Rahul", 9, 19), ("EasyStepIn Notes", 19, 20), ("Guest", 20, 30), ("Too Short", 30, 31), (None, 31, 32)]
+    monkeypatch.setattr(integrations.httpx, "get", lambda url, **kw: httpx.Response(200, request=httpx.Request("GET", url), json=[
+        {"participant": {"id": 1, "name": n}, "start_timestamp": {"relative": s}, "end_timestamp": {"relative": e}} for n, s, e in turns]))
+    webhook(clients[a], monkeypatch, "names-bot", "bot.done")
+    drain(db)
+    db.refresh(m)
+    assert m.status == "ready" and m.speaker_map == {"S1": "Priya Sharma", "S2": "Rahul", "S3": "Set by hand"}
+    assert m.audio_path.endswith(".mp3")  # browsers go by the file type
 
 
 def test_dead_worker_is_detected_but_a_slow_one_is_left_alone(db):
@@ -394,13 +463,18 @@ def test_speech_provider_outage_switches_to_the_other(monkeypatch, wav):
     monkeypatch.setitem(stt.PROVIDERS, "deepgram", lambda *a: stt.Transcript([], "en", "deepgram:nova-3"))
     assert stt.transcribe(wav).provider_model == "deepgram:nova-3"
     monkeypatch.setattr(s, "deepgram_api_key", "")
+    monkeypatch.setattr(s, "sarvam_api_key", "z")  # keeps what it is sent unless told otherwise, so never without being chosen
+    monkeypatch.setitem(stt.PROVIDERS, "sarvam", lambda *a: pytest.fail("sent to Sarvam"))
     with pytest.raises(stt.STTError):
         stt.transcribe(wav)
 
 
-def test_assemblyai_survives_a_blip_and_leaves_nothing_behind(monkeypatch, wav):
-    calls, polls = [], iter([httpx.ConnectError("blip"), httpx.Response(502), httpx.Response(200, json={
-        "status": "completed", "language_code": "en",
+@pytest.mark.parametrize("used, key", [("assemblyai-stt-3-7", "assemblyai:assemblyai-stt-3-7"), ("universal-2", "assemblyai:universal-2"),
+                                       ("their-next-model", "assemblyai:assemblyai-stt-3-7"), (None, "assemblyai:assemblyai-stt-3-7")])
+@pytest.mark.parametrize("terms", [[], ["EasyStepIn", "Priya Byrne-Donoghue"]])
+def test_assemblyai_survives_a_blip_and_leaves_nothing_behind(monkeypatch, wav, used, key, terms):
+    calls, sent, polls = [], {}, iter([httpx.ConnectError("blip"), httpx.Response(502), httpx.Response(200, json={
+        "status": "completed", "language_code": "en", "speech_model_used": used, "confidence": 0.61,
         "utterances": [{"speaker": "B", "start": 500, "end": 1500, "text": " Hi "}]})])
 
     def handler(req):
@@ -408,6 +482,7 @@ def test_assemblyai_survives_a_blip_and_leaves_nothing_behind(monkeypatch, wav):
         if req.url.path.endswith("/upload"):
             return httpx.Response(200, json={"upload_url": "https://cdn.test/a"})
         if req.method == "POST":
+            sent.update(json.loads(req.content))
             return httpx.Response(200, json={"id": "t1"})
         if req.method == "DELETE":
             return httpx.Response(200, json={})
@@ -418,9 +493,39 @@ def test_assemblyai_survives_a_blip_and_leaves_nothing_behind(monkeypatch, wav):
     real = httpx.Client
     monkeypatch.setattr(httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
     monkeypatch.setattr(stt.time, "sleep", lambda s: None)
-    out = stt._assemblyai(wav, None)
+    out = stt._assemblyai(wav, None, terms)
     assert [(x.speaker, x.start, x.end, x.text) for x in out.segments] == [("S1", 0.5, 1.5, "Hi")]
     assert calls.count("POST /v2/transcript") == 1 and calls[-1] == "DELETE /v2/transcript/t1"
+    # Named models and filler setting: both defaults changed when AssemblyAI replaced Universal-3.5 Pro.
+    assert sent == {"audio_url": "https://cdn.test/a", "speaker_labels": True, "disfluencies": False,
+                    "speech_models": ["assemblyai-stt-3-7", "universal-2"], "language_detection": True,
+                    "language_detection_options": {"on_no_speech_detected": "fallback", "fallback_language": "en"},
+                    **({"keyterms_prompt": terms} if terms else {})}
+    assert out.provider_model == key + ("+terms" if terms else "") and out.confidence == 0.61
+    assert 0.15 < stt_cost(out.provider_model, 3600) == pytest.approx(stt_cost(key, 3600) + (0.05 if terms else 0))  # never as free
+
+
+@pytest.mark.parametrize("language", ["te", None])
+def test_language_without_speaker_labels_still_gets_its_words(monkeypatch, wav, language):
+    """AssemblyAI refuses a chosen language it has no speaker labels for; with a detected one it leaves them out without a word."""
+    sent = []
+
+    def handler(req):
+        if req.url.path.endswith("/upload"):
+            return httpx.Response(200, json={"upload_url": "https://cdn.test/a"})
+        if req.method == "POST":
+            sent.append(json.loads(req.content))
+            if language and "speaker_labels" in sent[-1]:
+                return httpx.Response(400, json={"error": "The following models are not available in this language: speaker_labels"})
+            return httpx.Response(200, json={"id": "t1"})
+        return httpx.Response(200, json={"status": "completed", "language_code": "te", "speech_model_used": "universal-2", "utterances": None,
+                                         "words": [{"text": "\u0c28\u0c2e\u0c38\u0c4d\u0c24\u0c47", "start": 0, "end": 400},
+                                                   {"text": "Ravi", "start": 500, "end": 900}]})
+    real = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    out = stt._assemblyai(wav, language, ["Kafka"])
+    assert [(s.speaker, s.start, s.end, s.text) for s in notes.merge_turns(out.segments)] == [("S1", 0, 0.9, "\u0c28\u0c2e\u0c38\u0c4d\u0c24\u0c47 Ravi")]
+    assert len(sent) == (2 if language else 1) and sent[-1]["keyterms_prompt"] == ["Kafka"]  # only the refused feature is dropped
 
 
 @pytest.fixture
@@ -485,7 +590,7 @@ def test_sarvam_failures_fall_back_and_leak_nothing(sarvam, wav, monkeypatch):
     s = stt.settings()
     monkeypatch.setattr(s, "stt_provider", "sarvam")
     monkeypatch.setattr(s, "assemblyai_api_key", "x")
-    monkeypatch.setitem(stt.PROVIDERS, "assemblyai", lambda *a: stt.Transcript([], "fr", "assemblyai:universal-3.5-pro"))
+    monkeypatch.setitem(stt.PROVIDERS, "assemblyai", lambda *a: stt.Transcript([], "fr", "assemblyai:assemblyai-stt-3-7"))
     assert stt.transcribe(wav, "fr").provider_model.startswith("assemblyai:") and not sarvam.requests  # French: nothing uploaded
     sarvam.status = [httpx.Response(200, json={"job_state": "Completed", "job_details": [{"state": "API Error", "error_message": "bad audio"}]})]
     with pytest.raises(stt.STTError, match="bad audio") as e:  # "Completed" can still hold a failed file
@@ -523,6 +628,11 @@ def test_deepgram_is_told_not_to_keep_the_audio(monkeypatch, wav):
         return httpx.Response(200, json={"results": {"utterances": [{"speaker": 0, "start": 0, "end": 1, "transcript": "Hi"}]}})
     monkeypatch.setattr(httpx, "post", post)
     assert stt._deepgram(wav, None).segments[0].text == "Hi" and seen["mip_opt_out"] == "true"
+    assert seen["diarize_model"] == "latest" and "diarize" not in seen  # the old switch stays on the old model; both together are refused
+    assert "keyterm" not in seen
+    out = stt._deepgram(wav, None, [f"Project Number {i} Codename" for i in range(50)] + ["\u0930\u093f\u0932\u0940\u091c\u093c" * 8])
+    assert 20 < len(seen["keyterm"]) <= 50 and seen["redact_usage"] == "true"  # over 500 tokens in all, Deepgram refuses the recording
+    assert stt_cost(out.provider_model, 60) == pytest.approx(0.0065)
 
 
 def test_meeting_scheduled_in_the_app_shares_the_bot_an_attendee_already_booked(cal, db, monkeypatch):
@@ -661,3 +771,37 @@ def test_who_may_change_a_task_and_what_is_kept(db):
     for bad in ({"due": "Friday"}, {"task": " "}, {"task": None}, {"done": None}):
         assert clients[a].patch(f"{url}/2", json={"was": "Task 2", **bad}).status_code == 422
     assert login("x@elsewhere.com").patch(f"{url}/2", json={"was": "Task 2", "done": True}).status_code == 404
+
+
+def test_files_nobody_owns_are_swept_but_nothing_else_is_touched(db, wav):
+    """A crash between saving a file and saving its record leaves a recording that no retention rule would ever find."""
+    (a,), _ = team("sweep.com", 1)
+    d, old = worker.storage(), time.time() - 2 * 86400
+
+    def put(name, when=old):
+        (d / name).write_bytes(b"x")
+        os.utime(d / name, (when, when))
+        return d / name
+    mine = put(f"{uuid.uuid4().hex}.wav")
+    ready_meeting(db, a, [a], audio_path=str(mine))
+    gone = [put(f"{uuid.uuid4().hex}.mp3"), put(f"12_{uuid.uuid4().hex}.mp3"), put(f"{uuid.uuid4().hex}.stt.ogg")]
+    kept = [mine, put(f"{uuid.uuid4().hex}.wav", time.time()), put("holiday.mp3"), put("2026.wav"), put("a" * 40)]  # the last looks like a Git object
+    worker.retention(db)
+    assert not any(f.exists() for f in gone) and all(f.exists() for f in kept)
+
+
+def test_no_free_notetaker_is_explained_and_tried_again(cal, db, monkeypatch):
+    (a,), clients = team("busy.com", 1)
+
+    def full(*_, **__):
+        req = httpx.Request("POST", "https://recall.test")
+        raise httpx.HTTPStatusError("507", request=req, response=httpx.Response(507, request=req))
+    monkeypatch.setattr(integrations, "create_bot", full)
+    r = clients[a].post("/api/meetings/bot", json={"meeting_url": "https://zoom.us/j/5551234"})
+    assert r.status_code == 503 and "30 seconds" in r.json()["detail"]
+    db.execute(delete(Job))
+    cal.events = {a: [event(a, now() + timedelta(minutes=2), [a], 4242)]}
+    cal.sync(a)
+    job = db.scalar(select(Job).where(Job.kind == "sync_calendars", Job.status == "queued"))
+    assert job and job.run_after < now() + timedelta(seconds=40)  # the meeting is about to start: don't wait 10 minutes
+    assert not meetings(db, "busy.com")  # no record without a notetaker

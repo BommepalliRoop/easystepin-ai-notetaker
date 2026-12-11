@@ -3,16 +3,17 @@
 > **Status: PROJECTION.** These figures are published unit prices multiplied by estimated token and audio
 > volumes. They are not yet measured on live providers. Running the benchmark with real keys (below) replaces
 > every estimate with measured values, and every number on this page should be refreshed from it before the
-> finale. Prices were checked on 2026-12-08, Deepgram again on 2026-12-11.
+> finale. Prices were checked on 2026-12-08, speech-to-text again on 2026-12-11.
 
 ## Headline
 
 | | Per 60-min meeting | Per 30-min meeting |
 |---|---|---|
-| Speech-to-text (AssemblyAI Universal-3.5 Pro with speaker labels, the default) | $0.2300 | $0.1150 |
+| Speech-to-text (AssemblyAI STT 3.7 with speaker labels, the default) | $0.2300 | $0.1150 |
 | LLM notes (Haiku 5.5, including 10% escalations to Sonnet 5.5) | $0.0068 | $0.0034 |
 | **Total AI cost** | **$0.2368** | **$0.1184** |
 | Meeting bot (Recall.ai), only for bot-recorded meetings | $0.50 | $0.25 |
+| Company terms, only if an admin lists any (AssemblyAI; Deepgram is $0.078 an hour) | $0.05 | $0.025 |
 | LLM tokens, input (of which 950 cached system prompt) | ~13,300 | ~7,100 |
 | LLM tokens, output | ~1,800 | ~900 |
 
@@ -46,7 +47,7 @@ Where the saving comes from:
 | One structured call instead of four | transcript sent once instead of four times |
 | Haiku 5.5 by default, Sonnet only when grounding validation fails | about 20× cheaper per token on 90% of meetings |
 | Cached system prompt; cached transcript for follow-up Q&A | cache reads at about 10% of the input price |
-| Silence trimming before STT | **Counted as 0.** Measured on our three synthetic samples it removes 1.4% (0%, 0% and 6.4%). Real meetings with long pauses may save more; the benchmark measures it |
+| Silence trimming before STT | **Counted as 0.** Measured on our three synthetic samples it removes 1.4% (0%, 0% and 6.3%), and nothing once background noise is added, because it only cuts what is silent beyond doubt. Real meetings with long pauses may save more; the benchmark measures it |
 | Dedupe identical uploads by sha256; local cache for re-runs and translations | repeat work costs $0 |
 | Economy mode (Batch API) | another 50% off the LLM line, for meetings that can wait a few hours |
 
@@ -83,8 +84,8 @@ Speech-to-text, per meeting-hour at published prices:
 | Provider / model | Speaker labels | $ / hour |
 |---|---|---|
 | Deepgram Nova-3 (multilingual) | yes | $0.312 |
-| AssemblyAI Universal-3.5 Pro (+ diarization) | yes | $0.230 |
-| AssemblyAI Universal-2 (+ diarization) | yes | $0.170 |
+| AssemblyAI STT 3.7 (+ diarization) | yes | $0.230 |
+| AssemblyAI Universal-2 (+ diarization), used for languages 3.7 lacks | yes | $0.170 |
 | Sarvam Saaras v4, language set / detected | yes | $0.382 / $0.413, plus GST |
 | OpenAI gpt-4o-mini-transcribe | no | $0.180 |
 | Groq whisper-large-v3-turbo | no | $0.040 |
@@ -109,7 +110,7 @@ choice, not a cost one**. The gateway supports it with one setting (`LLM_EXTRACT
    when the licences include it. Pulling those recordings through Microsoft Graph, the Zoom recording API or
    Google Drive would remove the $0.50/hour bot fee for those meetings. A self-hosted bot is another option,
    at the cost of maintenance.
-2. **STT choice, about 34%.** AssemblyAI Universal-3.5 Pro is 26% cheaper than Deepgram Nova-3 at list price, so it is the default.
+2. **STT choice, about 34%.** AssemblyAI STT 3.7 is 26% cheaper than Deepgram Nova-3 at list price, so it is the default.
    Pick on measured WER and speaker accuracy for Indian-English and Hindi-English audio, not on price alone.
    Run the benchmark with both. Sarvam is built for Indian languages but costs 66-80% more than AssemblyAI, so it has to
    be clearly more accurate on real recordings to become the default.
@@ -123,8 +124,8 @@ choice, not a cost one**. The gateway supports it with one setting (`LLM_EXTRACT
 | Claude Sonnet 5.5 | $2 / $10 | same |
 | Claude Opus 5.5 | $4 / $20 | same |
 | Batch API | 50% off | Anthropic docs |
-| Deepgram Nova-3 multilingual | $0.0052 / min | deepgram.com/pricing |
-| AssemblyAI Universal-3.5 Pro / Universal-2 | $0.21 / $0.15 per hour + $0.02 diarization | assemblyai.com/pricing |
+| Deepgram Nova-3 multilingual | $0.0052 / min, + $0.0013 with company terms | deepgram.com/pricing |
+| AssemblyAI STT 3.7 / Universal-2 | $0.21 / $0.15 per hour + $0.02 diarization, + $0.05 with company terms | assemblyai.com/pricing (2026-12-11) |
 | Sarvam Saaras v4, batch with speakers | ₹0.59 / min, +₹0.049 / min to detect the language; GST excluded; ₹92.78 to the dollar | docs.sarvam.ai pricing and speech FAQ (2026-12-11); frankfurter.dev (2026-12-10) |
 | Groq whisper-large-v3-turbo | $0.04 / hour, 10 s minimum | groq.com/pricing |
 | OpenAI gpt-4o-mini-transcribe | $0.003 / min | OpenAI pricing page |

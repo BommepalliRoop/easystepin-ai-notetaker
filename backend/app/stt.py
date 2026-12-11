@@ -13,11 +13,13 @@ import re
 import subprocess
 import time
 from dataclasses import asdict, dataclass
+from itertools import accumulate
 from pathlib import Path
 
 import httpx
 
 from .config import settings
+from .pricing import STT
 
 log = logging.getLogger(__name__)
 
@@ -35,10 +37,18 @@ class Transcript:
     segments: list[Seg]
     language: str | None
     provider_model: str  # pricing key, e.g. "deepgram:nova-3"
+    confidence: float | None = None  # 0-1, how sure the provider is of the words overall
 
 
 class STTError(Exception):
     pass
+
+
+class BadAudio(Exception):
+    """The file itself is the problem, so trying again can't help. The message is shown to the person."""
+
+    def __init__(self):
+        super().__init__("This file has no sound we can read. It may be empty, damaged or cut off, or not be a recording at all.")
 
 
 # ------------------------------------------------------------------ audio prep
@@ -51,20 +61,45 @@ def sha256_file(path: str | Path) -> str:
     return h.hexdigest()
 
 
-def duration(path: str | Path) -> float:
-    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
-                          str(path)], capture_output=True, text=True, check=True).stdout.strip()
-    return float(out or 0)
+# Uploads come from people: without this list ffmpeg also opens playlists, which can point at other files on the server.
+ONLY = ["-format_whitelist", "mov,mp3,wav,w64,ogg,flac,matroska,aac,amr,asf,avi,aiff,caf,au,mpeg,mpegts,flv,ac3,eac3"]
+
+
+def has_sound(path: str | Path) -> bool:
+    """Quick look at the file's header, to refuse a wrong upload while the person is still there."""
+    try:
+        return bool(subprocess.run(["ffprobe", "-v", "error", *ONLY, "-select_streams", "a", "-show_entries", "stream=index",
+                                    "-of", "csv=p=0", str(path)], capture_output=True, timeout=60).stdout.strip())
+    except subprocess.TimeoutExpired:
+        return False
 
 
 # Fills timestamp gaps (muted screen recordings have them) with silence, so that sample position equals time.
 STEADY = "aresample=async=1:first_pts=0"
 
 
-def speech_intervals(path: str | Path, total: float, min_silence=2.0, keep_margin=0.4) -> list[tuple[float, float]]:
-    """Intervals to keep. Silences shorter than `min_silence` are left alone; longer ones shrink to 2*margin."""
-    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af",
-                          f"{STEADY},silencedetect=noise=-35dB:d={min_silence}", "-f", "null", "-"],
+def measure(path: str | Path) -> tuple[float, float]:
+    """(seconds, average loudness in dB). Plays the file through: a header can be missing (browser recordings) or wrong
+    (a recording that was cut off)."""
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", *ONLY, "-i", str(path), "-vn", "-af", f"{STEADY},volumedetect",
+                        "-progress", "-", "-f", "null", "/dev/null"], capture_output=True, text=True, errors="replace")
+    us, db = re.findall(r"out_time_us=(\d+)", r.stdout), re.search(r"mean_volume: (-?[\d.]+)", r.stderr)
+    if not us or not int(us[-1]) or not db:
+        raise BadAudio
+    return int(us[-1]) / 1e6, float(db[1])
+
+
+def duration(path: str | Path) -> float:
+    return measure(path)[0]
+
+
+def speech_intervals(path: str | Path, total: float, mean_db=-20.0, min_silence=2.0, keep_margin=0.4) -> list[tuple[float, float]]:
+    """Intervals to keep. Silences shorter than `min_silence` are left alone; longer ones shrink to 2*margin.
+
+    Only near-total silence counts: at -35 dB, a person far from the microphone was cut out along with it. (Below -85 dB
+    ffmpeg's 16-bit arithmetic rounds to zero, and then finds no silence at all.)"""
+    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", *ONLY, "-i", str(path), "-af",
+                          f"{STEADY},silencedetect=noise={max(-85.0, min(-50.0, mean_db - 30))}dB:d={min_silence}", "-f", "null", "-"],
                          capture_output=True, text=True).stderr
     starts = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", err)]  # can be just below zero
     ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", err)]
@@ -121,17 +156,17 @@ def _cut(decode: list[str], keep: list[tuple[float, float]], encode: list[str]):
 def prepare(src: str | Path, out_dir: str | Path) -> tuple[Path, float, float, OffsetMap]:
     """Transcode (and maybe trim). Returns (audio_path, original_seconds, billed_seconds, offset_map)."""
     src, out = Path(src), Path(out_dir) / (Path(src).name.split(".")[0] + ".stt.ogg")
-    total = duration(src)
-    keep = speech_intervals(src, total) if settings().trim_silence and total > 0 else [(0.0, total)]
+    total, mean_db = measure(src)
+    keep = speech_intervals(src, total, mean_db) if settings().trim_silence else [(0.0, total)]
     kept = sum(b - a for a, b in keep)
     if kept > total * 0.95:  # <5% silence: not worth touching the audio
         keep, kept = [(0.0, total)], total
     ff, opus = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"], ["-c:a", "libopus", "-b:a", "24k", str(out)]
     mono = ["-vn", "-ac", "1", "-ar", str(RATE), "-af", STEADY]
     if keep == [(0.0, total)]:
-        subprocess.run([*ff, "-i", str(src), *mono, *opus], check=True)
+        subprocess.run([*ff, *ONLY, "-i", str(src), *mono, *opus], check=True)
     else:
-        _cut([*ff, "-i", str(src), *mono, "-f", "s16le", "-"], keep,
+        _cut([*ff, *ONLY, "-i", str(src), *mono, "-f", "s16le", "-"], keep,
              [*ff, "-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", "-", *opus])
     return out, total, kept, OffsetMap(keep)
 
@@ -155,11 +190,16 @@ def redact(text: str) -> str:
 
 # ------------------------------------------------------------------ providers
 
-def _deepgram(path: Path, language: str | None) -> Transcript:
+def _deepgram(path: Path, language: str | None, terms: list[str] = ()) -> Transcript:
     s = settings()
-    params = {"model": s.deepgram_model, "diarize": "true", "smart_format": "true", "punctuate": "true",
+    # Over 500 tokens of terms, Deepgram refuses the whole recording. len // 3 overestimates English and fits Hindi.
+    budget = accumulate(len(t.encode()) // 3 + 1 for t in terms)
+    terms = [t for t, used in zip(terms, budget) if used <= 450]
+    params = {"model": s.deepgram_model, "diarize_model": "latest", "smart_format": "true", "punctuate": "true",
               "utterances": "true", "language": language or "multi",  # multi = code-switching (Hinglish etc.)
               "mip_opt_out": "true"}  # otherwise Deepgram keeps the audio to train its models
+    if terms:
+        params |= {"keyterm": terms, "redact_usage": "true"}  # otherwise the terms, often names, stay in its usage records
     r = httpx.post("https://api.deepgram.com/v1/listen", params=params, content=path.read_bytes(),
                    headers={"Authorization": f"Token {s.deepgram_api_key}", "Content-Type": "audio/ogg"},
                    timeout=900)
@@ -170,10 +210,14 @@ def _deepgram(path: Path, language: str | None) -> Transcript:
             for u in j["results"].get("utterances", []) if u["transcript"].strip()]
     ch = j["results"]["channels"][0] if j["results"].get("channels") else {}
     lang = ch.get("detected_language") or (ch.get("languages") or [None])[0]
-    return Transcript(segs, lang, f"deepgram:{s.deepgram_model}")
+    return Transcript(segs, lang, f"deepgram:{s.deepgram_model}" + ("+terms" if terms else ""),
+                      (ch.get("alternatives") or [{}])[0].get("confidence"))
 
 
-def _assemblyai(path: Path, language: str | None) -> Transcript:
+AAI_MODELS = ["assemblyai-stt-3-7", "universal-2"]  # the second only covers languages the first does not (Tamil, Telugu...)
+
+
+def _assemblyai(path: Path, language: str | None, terms: list[str] = ()) -> Transcript:
     s = settings()
     h = {"authorization": s.assemblyai_api_key}
     base = "https://api.assemblyai.com/v2"
@@ -181,9 +225,16 @@ def _assemblyai(path: Path, language: str | None) -> Transcript:
         up = c.post(f"{base}/upload", headers=h, content=path.read_bytes())
         if up.status_code != 200:
             raise STTError(f"assemblyai upload {up.status_code}: {up.text[:300]}")
-        body = {"audio_url": up.json()["upload_url"], "speaker_labels": True}
-        body.update({"language_code": language} if language else {"language_detection": True})
+        body = {"audio_url": up.json()["upload_url"], "speaker_labels": True, "speech_models": AAI_MODELS, "disfluencies": False}
+        body.update({"language_code": language} if language else {  # a silent recording is an empty transcript, not an error
+            "language_detection": True,
+            "language_detection_options": {"on_no_speech_detected": "fallback", "fallback_language": "en"}})
+        if terms:
+            body["keyterms_prompt"] = list(terms)
         r = c.post(f"{base}/transcript", headers=h, json=body)
+        if r.status_code == 400 and "not available in this language" in r.text:  # it names what: do without that
+            body = {k: v for k, v in body.items() if k not in r.text}
+            r = c.post(f"{base}/transcript", headers=h, json=body)
         if r.status_code != 200:
             raise STTError(f"assemblyai {r.status_code}: {r.text[:300]}")
         t = r.json()
@@ -205,11 +256,14 @@ def _assemblyai(path: Path, language: str | None) -> Transcript:
         raise STTError(f"assemblyai: {j.get('error')}")
     letters = {}
     segs = []
-    for u in j.get("utterances") or []:
+    # No turns: this language has no speaker labels. One unnamed speaker is better than losing what was said.
+    for u in j.get("utterances") or [{"speaker": "A", **w} for w in j.get("words") or []]:
         tag = letters.setdefault(u["speaker"], f"S{len(letters) + 1}")
         segs.append(Seg(tag, u["start"] / 1000, u["end"] / 1000, u["text"].strip()))
-    # Priced at the higher Universal tier so we never understate cost; check your account's default model.
-    return Transcript(segs, j.get("language_code"), "assemblyai:universal-3.5-pro")
+    key = f"assemblyai:{j.get('speech_model_used')}"
+    if key not in STT:  # a model we have no price for: count it as the dearer one, never as free
+        key = f"assemblyai:{AAI_MODELS[0]}"
+    return Transcript(segs, j.get("language_code"), key + ("+terms" if "keyterms_prompt" in body else ""), j.get("confidence"))
 
 
 SARVAM_LANGS = set("en hi bn kn ml mr or pa ta te gu as ur ne kok ks sd sa sat mni brx mai doi".split())
@@ -219,8 +273,8 @@ def _sarvam_key(language: str | None) -> str:
     return "sarvam:saaras:v4" + ("" if language else "+detect")  # detecting the language costs extra
 
 
-def _sarvam(path: Path, language: str | None) -> Transcript:
-    """Indian languages and English. Called directly: Sarvam's SDK has no published licence and uploads every file as WAV.
+def _sarvam(path: Path, language: str | None, terms: list[str] = ()) -> Transcript:
+    """Indian languages and English. It has no setting for company terms, so those only reach the notes. Called directly: Sarvam's SDK has no published licence and uploads every file as WAV.
     Sarvam has no way to delete a job; how long it keeps audio is set in its dashboard (docs/SECURITY.md)."""
     s = settings()
     if language and language not in SARVAM_LANGS:
@@ -278,7 +332,7 @@ def _sarvam(path: Path, language: str | None) -> Transcript:
     return Transcript(segs, {"od": "or"}.get(found, found) or None, _sarvam_key(language))
 
 
-def _openai_compat(path: Path, language: str | None) -> Transcript:
+def _openai_compat(path: Path, language: str | None, terms: list[str] = ()) -> Transcript:
     """Groq / OpenAI / self-hosted Whisper servers. No diarization: every segment is S1."""
     import openai
     s = settings()
@@ -291,24 +345,25 @@ def _openai_compat(path: Path, language: str | None) -> Transcript:
 
 
 fake_segments: list[dict] = []  # tests may set this instead of writing a sidecar file
+fake_confidence: float | None = None
 
 
-def _fake(path: Path, language: str | None) -> Transcript:
+def _fake(path: Path, language: str | None, terms: list[str] = ()) -> Transcript:
     """Offline provider: reads `<recording-stem>.transcript.json` ([{speaker,start,end,text}]) next to the file.
     Timestamps are in original-recording time (the pipeline does not re-map them)."""
     side = path.parent / (path.name.split(".")[0] + ".transcript.json")
     data = json.loads(side.read_text()) if side.exists() else fake_segments
-    return Transcript([Seg(**d) for d in data], language or "en", "fake:fake")
+    return Transcript([Seg(**d) for d in data], language or "en", "fake:fake", fake_confidence)
 
 
 PROVIDERS = {"deepgram": _deepgram, "assemblyai": _assemblyai, "sarvam": _sarvam, "openai_compat": _openai_compat, "fake": _fake}
 
 
-def transcribe(path: Path, language: str | None = None, provider: str | None = None) -> Transcript:
+def transcribe(path: Path, language: str | None = None, provider: str | None = None, terms: list[str] = ()) -> Transcript:
     s = settings()
     name = provider or s.stt_provider
     try:
-        return PROVIDERS[name](Path(path), language)
+        return PROVIDERS[name](Path(path), language, terms)
     except (httpx.HTTPError, STTError) as e:
         err = STTError(f"{name}: {e}")
         # Sarvam is never the spare: it covers fewer languages and can keep audio for good (docs/SECURITY.md).
@@ -317,7 +372,7 @@ def transcribe(path: Path, language: str | None = None, provider: str | None = N
         if provider or not s.stt_fallback or not spare or name not in ("assemblyai", "deepgram", "sarvam"):
             raise err from e
         log.warning("%s; using %s instead", err, spare)
-        return transcribe(path, language, spare)
+        return transcribe(path, language, spare, terms)
 
 
 def to_dicts(segs: list[Seg]) -> list[dict]:

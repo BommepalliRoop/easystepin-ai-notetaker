@@ -13,7 +13,7 @@ type Notes = { title: string; summary: string; key_points: Item[]; decisions: It
 type Meeting = { id: number; title: string; started_at: string; duration_s: number; status: string; platform: string;
   role: "owner" | "editor" | "viewer"; notes: Notes | null; speaker_map: Record<string, string>; segments: Seg[];
   participants: { email: string; name: string }[]; access?: { email: string; role: string }[]; error: string | null;
-  quality: { dropped: number; low_support: number } | null; escalated: boolean; has_audio: boolean;
+  quality: { dropped: number; low_support: number } | null; escalated: boolean; has_audio: boolean; unclear: boolean;
   previous: { id: number; title: string; started_at: string; open: { task: string; owner: string; due: string | null }[] } | null;
   uninvited?: { name: string; suggest: string | null }[];
   my_tasks: number[]; transcript_purged: boolean; consent: { method: string; by?: string } | null };
@@ -93,6 +93,57 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
     catch (x: any) { setMsg(x.message); }
   };
 
+  const again = (language?: string) => { // a language = write the transcript again too
+    const lose = [m.notes && "the notes, with any tasks you edited or ticked off", language !== undefined && m.segments.length > 0 && "the transcript and speaker names"].filter(Boolean);
+    if (lose.length && !confirm(`This replaces ${lose.join(", and ")}. Continue?`)) return;
+    api(`/api/meetings/${m.id}/reprocess`, { method: "POST", ...(language !== undefined && { body: { language } }) }).then(reload).catch(tell);
+  };
+  const manage = (
+    <section className="small muted noprint">
+      <p>Consent: {m.consent?.method === "bot_chat_announcement" ? "the notetaker announced the recording in the meeting chat" : `confirmed by ${m.consent?.by ?? "the uploader"} at upload`}.</p>
+      {m.role === "owner" && m.has_audio && !m.transcript_purged && (
+        <form className="row" style={{ marginBottom: 12 }} onSubmit={(e) => { e.preventDefault(); again(String(new FormData(e.currentTarget).get("language"))); }}>
+          <label htmlFor="al" style={{ margin: 0 }}>Wrong language or speakers?</label>
+          <select id="al" name="language" defaultValue=""><option value="">Detect language</option>{LANGS.map(([c, l]) => <option key={c} value={c}>{l}</option>)}</select>
+          <button>Transcribe again</button>
+        </form>
+      )}
+      {m.role === "owner" && (
+        <div className="row">
+          <button onClick={() => again()} disabled={m.transcript_purged}>Process again</button>
+          <button className="danger" onClick={async () => {
+            if (!confirm("Delete this meeting, its recording, transcript and notes for everyone? This cannot be undone.")) return;
+            await api(`/api/meetings/${m.id}`, { method: "DELETE" }).then(() => navigate("/")).catch(tell);
+          }}>Delete meeting</button>
+        </div>
+      )}
+    </section>
+  );
+  const transcript = (
+    <aside className="panel transcript" aria-label="Transcript">
+      <header>
+        <h2>Transcript</h2>
+        {m.has_audio && <audio ref={audio} controls preload="none" src={`/api/meetings/${m.id}/audio`} onTimeUpdate={(e) => {
+          if (playhead.current) playhead.current.style.left = `${(e.currentTarget.currentTime / Math.max(m.duration_s, 1)) * 100}%`;
+        }} />}
+      </header>
+      <div className="tbody">
+        {m.transcript_purged && <p className="muted">The transcript was deleted under your organisation's retention policy. The notes are kept.</p>}
+        {m.segments.map((s) => (
+          <div key={s.id} id={`s${s.id}`} className={`seg ${hit === s.id ? "hit" : ""}`}>
+            <span className="bar" style={{ background: color(s.speaker) }} />
+            <div>
+              <span className="who2">{name(s.speaker)}</span>
+              <button className="when" onClick={() => audio.current && ((audio.current.currentTime = s.start), audio.current.play())}
+                aria-label={`Play from ${fmtClock(s.start)}`}>{fmtClock(s.start)}</button>
+              <div className="txt">{s.text}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </aside>
+  );
+
   return (
     <>
       <img className="letterhead" src="/brand/logo.png" alt="EasyStepIn" />
@@ -135,7 +186,10 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
       {msg && <p className="note" role="status">{msg}</p>}
       {panel === "share" && <Share m={m} me={me} onDone={() => { setPanel(null); reload(); }} />}
 
-      {m.status === "failed" && <p className="error">Processing failed: {m.error}. {m.role === "owner" && "Try “Process again” below."}</p>}
+      {m.status === "failed" && (<>
+        <p className="error">{m.error}</p>
+        {!notes && <div className="split"><div className="notes">{manage}</div>{m.segments.length > 0 && transcript}</div>}
+      </>)}
       {!["ready", "failed"].includes(m.status) && (
         <div className="panel">
           <h2>{m.status === "recording" ? "Recording in progress" : m.status === "scheduled" ? "Notetaker scheduled" : "Creating your notes"}</h2>
@@ -169,6 +223,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
             <section>
               <h2>Summary</h2>
               <p className="summary">{notes.summary}</p>
+              {m.unclear && <p className="note">Parts of this recording were hard to hear. Check names, numbers and dates against the audio before relying on them.</p>}
               {m.quality && m.quality.dropped > 0 && (
                 <p className="small muted">{m.quality.dropped} AI suggestion{m.quality.dropped > 1 ? "s were" : " was"} removed because nothing in the transcript supported {m.quality.dropped > 1 ? "them" : "it"}.</p>
               )}
@@ -209,42 +264,10 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
               <h2>Ask about this meeting</h2>
               <AskMeeting id={m.id} onCite={jump} />
             </section>
-            <section className="small muted noprint">
-              <p>Consent: {m.consent?.method === "bot_chat_announcement" ? "the notetaker announced the recording in the meeting chat" : `confirmed by ${m.consent?.by ?? "the uploader"} at upload`}.</p>
-              {m.role === "owner" && (
-                <div className="row">
-                  <button onClick={() => api(`/api/meetings/${m.id}/reprocess`, { method: "POST" }).then(reload).catch(tell)} disabled={m.transcript_purged}>Process again</button>
-                  <button className="danger" onClick={async () => {
-                    if (!confirm("Delete this meeting, its recording, transcript and notes for everyone? This cannot be undone.")) return;
-                    await api(`/api/meetings/${m.id}`, { method: "DELETE" }).then(() => navigate("/")).catch(tell);
-                  }}>Delete meeting</button>
-                </div>
-              )}
-            </section>
+            {manage}
           </div>
 
-          <aside className="panel transcript" aria-label="Transcript">
-            <header>
-              <h2>Transcript</h2>
-              {m.has_audio && <audio ref={audio} controls preload="none" src={`/api/meetings/${m.id}/audio`} onTimeUpdate={(e) => {
-                if (playhead.current) playhead.current.style.left = `${(e.currentTarget.currentTime / Math.max(m.duration_s, 1)) * 100}%`;
-              }} />}
-            </header>
-            <div className="tbody">
-              {m.transcript_purged && <p className="muted">The transcript was deleted under your organisation's retention policy. The notes are kept.</p>}
-              {m.segments.map((s) => (
-                <div key={s.id} id={`s${s.id}`} className={`seg ${hit === s.id ? "hit" : ""}`}>
-                  <span className="bar" style={{ background: color(s.speaker) }} />
-                  <div>
-                    <span className="who2">{name(s.speaker)}</span>
-                    <button className="when" onClick={() => audio.current && ((audio.current.currentTime = s.start), audio.current.play())}
-                      aria-label={`Play from ${fmtClock(s.start)}`}>{fmtClock(s.start)}</button>
-                    <div className="txt">{s.text}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </aside>
+          {transcript}
         </div>
       )}
       </div>

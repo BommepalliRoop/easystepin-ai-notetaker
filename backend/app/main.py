@@ -11,14 +11,15 @@ from pathlib import Path
 from typing import Literal
 
 import httpx
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import case, delete, func, select, text
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import export, integrations, notes as notes_mod, search, worker
+from . import export, integrations, notes as notes_mod, search, stt, worker
 from .config import WEB, settings
 from .models import (DEFAULT_POLICY, AIUsage, AuditLog, CalendarEvent, LLMCache, Meeting, MeetingAccess, Org, Segment,
                      User, audit, get_db, init_db, now)
@@ -86,6 +87,8 @@ def calendar_lost(request: Request, exc):
 @app.exception_handler(httpx.HTTPError)
 def vendor_failed(request: Request, exc):
     log.error("outside service failed", exc_info=exc)
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 507:  # only Recall.ai sends this
+        return JSONResponse({"detail": "All notetakers are busy right now. Try again in 30 seconds."}, 503)
     return JSONResponse({"detail": "An outside service didn't respond. Try again in a minute."}, 502)
 
 
@@ -113,6 +116,9 @@ def me(user: User = Depends(current_user), db=Depends(get_db)):
 
 # ------------------------------------------------------------------ meetings
 
+UNCLEAR = 0.7  # below this the page warns that the recording was hard to hear. A first guess: tune it with bench --noise
+
+
 def _meeting_row(m: Meeting, role: str) -> dict:
     n = m.notes or {}
     return {"id": m.id, "title": m.title, "started_at": m.started_at.isoformat(), "duration_s": m.duration_s,
@@ -122,7 +128,7 @@ def _meeting_row(m: Meeting, role: str) -> dict:
 
 
 @app.get("/api/meetings")
-def list_meetings(limit: int = 50, offset: int = 0, user: User = Depends(current_user), db=Depends(get_db)):
+def list_meetings(limit: int = Query(50, ge=1), offset: int = Query(0, ge=0), user: User = Depends(current_user), db=Depends(get_db)):
     rows = db.execute(select(Meeting, MeetingAccess.role).join(MeetingAccess, MeetingAccess.meeting_id == Meeting.id)
                       .where(MeetingAccess.email == user.email, Meeting.org_id == user.org_id)
                       .order_by(Meeting.started_at.desc()).limit(min(limit, 200)).offset(offset)).all()
@@ -150,7 +156,7 @@ def _emails(raw: str | list | None) -> list[str]:
 @app.post("/api/meetings")
 async def upload_meeting(request: Request, file: UploadFile = File(...), title: str = Form(""),
                          participants: str = Form(""), language: str = Form(""), consent: bool = Form(False),
-                         started_at: str = Form(""), user: User = Depends(current_user), db=Depends(get_db)):
+                         started_at: datetime | None = Form(None), user: User = Depends(current_user), db=Depends(get_db)):
     if not consent:
         raise HTTPException(422, "Confirm that all participants consented to recording and transcription")
     ctype = (file.content_type or "").split(";")[0]
@@ -175,7 +181,10 @@ async def upload_meeting(request: Request, file: UploadFile = File(...), title: 
                 raise HTTPException(413, f"File larger than {settings().max_upload_mb} MB")
             h.update(chunk)
             f.write(chunk)
-    when = datetime.fromisoformat(started_at) if started_at else now()
+    if not await run_in_threadpool(stt.has_sound, dest):
+        dest.unlink(missing_ok=True)
+        raise HTTPException(422, str(stt.BadAudio()))
+    when = started_at or now()
     m = Meeting(org_id=user.org_id, owner_id=user.id, title=title.strip()[:300] or "Untitled meeting",
                 source="upload", platform="upload", started_at=when if when.tzinfo else when.replace(tzinfo=timezone.utc),
                 language=language.strip()[:10] or None, audio_path=str(dest), audio_sha256=h.hexdigest(),
@@ -261,6 +270,7 @@ def get_meeting(mid: int, user: User = Depends(current_user), db=Depends(get_db)
         "notes": m.notes, "speaker_map": m.speaker_map or {}, "participants": m.participants or [],
         "consent": m.consent, "error": m.error if m.status == "failed" else None,
         "transcript_purged": m.transcript_purged, "has_audio": bool(m.audio_path),
+        "unclear": ((m.notes_meta or {}).get("stt_confidence") or 1) < UNCLEAR,
         "quality": (m.notes_meta or {}).get("validation"), "escalated": (m.notes_meta or {}).get("escalated"),
         "segments": [{"id": s.idx, "speaker": s.speaker, "start": s.start, "end": s.end, "text": s.text} for s in segs],
     }
@@ -329,11 +339,27 @@ def patch_task(mid: int, i: int, body: TaskPatch, user: User = Depends(current_u
     return new
 
 
+class Reprocess(BaseModel):
+    language: str = Field(max_length=10)  # write the transcript again in this language; "" = detect it
+
+
 @app.post("/api/meetings/{mid}/reprocess")
-def reprocess(mid: int, user: User = Depends(current_user), db=Depends(get_db)):
+def reprocess(mid: int, body: Reprocess | None = None, user: User = Depends(current_user), db=Depends(get_db)):
     m = meeting_for(db, user, mid, need="owner")
+    db.refresh(m, with_for_update=True)
     if m.transcript_purged:
         raise HTTPException(409, "Transcript was deleted by the retention policy")
+    if m.status not in ("ready", "failed"):
+        raise HTTPException(409, "This meeting is already being processed")
+    if body:
+        if not m.audio_path:
+            raise HTTPException(409, "The recording was already deleted, so it can't be transcribed again")
+        # Speaker numbers are handed out anew, so the old names could end up on the wrong people.
+        m.language, m.speaker_map, m.status, m.notes = body.language.strip() or None, {}, "queued", None
+        db.execute(delete(Segment).where(Segment.meeting_id == m.id))
+        worker.enqueue(db, "process_meeting", meeting_id=m.id, fresh=True)
+        db.commit()
+        return {"ok": True}
     has_text = db.scalar(select(Segment.id).where(Segment.meeting_id == m.id).limit(1))
     if m.audio_path or has_text:
         m.status, m.notes = "queued", None
@@ -436,7 +462,7 @@ def export_md(mid: int, user: User = Depends(current_user), db=Depends(get_db)):
     n, names = m.notes or {}, m.speaker_map or {}
     lines = [f"# {m.title}", f"_{m.started_at:%d %b %Y} · {round(m.duration_s / 60)} min_", "", "## Summary",
              n.get("summary", ""), "", "## Action items"]
-    lines += [f"- [ ] **{names.get(a.get('owner'), a.get('owner')) or 'Unassigned'}**: {a['task']}"
+    lines += [f"- [{'x' if a.get('done') else ' '}] **{names.get(a.get('owner'), a.get('owner')) or 'Unassigned'}**: {a['task']}"
               + (f" (due {a['due']})" if a.get("due") else f" (deadline as said: “{a['due_text']}”)" if a.get("due_text") else "")
               for a in n.get("action_items", [])]
     for key, label in (("decisions", "Decisions"), ("key_points", "Key points"), ("open_questions", "Open questions")):
@@ -570,7 +596,7 @@ def schedule_meeting(body: NewEvent, user: User = Depends(current_user), db=Depe
 
 class Policy(BaseModel):
     auto_join: Literal["off", "organizer_opt_in", "all"]
-    consent_message: str = Field(min_length=20, max_length=600)
+    consent_message: str = Field(min_length=20, max_length=500)  # the most Google Meet's chat accepts
     audio_retention_days: int = Field(ge=0, le=3650)
     transcript_retention_days: int = Field(ge=1, le=3650)
     auto_share: Literal["off", "owner", "participants"]
@@ -578,6 +604,15 @@ class Policy(BaseModel):
     redact_pii: bool
     processing_mode: Literal["standard", "batch"]
     summary_language: str = Field(min_length=2, max_length=10)
+    terms: list[str] = []
+
+    @field_validator("terms")
+    @classmethod
+    def _terms(cls, v):
+        v = list({" ".join(t.split()).lower(): " ".join(t.split()) for t in reversed(v) if t.strip()}.values())[::-1]
+        if len(v) > 50 or any(len(t) > 50 or len(t.split()) > 6 for t in v):  # the speech-to-text services' own limits
+            raise ValueError("Use at most 50 company terms, each up to 6 words and 50 characters")
+        return v
 
 
 @app.get("/api/admin/policy")
@@ -625,7 +660,7 @@ def patch_user(uid: int, body: UserPatch, request: Request, admin: User = Depend
 
 
 @app.get("/api/admin/usage")
-def usage(days: int = 30, admin: User = Depends(require_admin), db=Depends(get_db)):
+def usage(days: int = Query(30, ge=1), admin: User = Depends(require_admin), db=Depends(get_db)):
     since = now() - timedelta(days=min(days, 365))
     w = (AIUsage.org_id == admin.org_id, AIUsage.created_at >= since)
     by = db.execute(select(AIUsage.task, AIUsage.provider, AIUsage.model, func.count(),
@@ -654,7 +689,7 @@ def usage(days: int = 30, admin: User = Depends(require_admin), db=Depends(get_d
 
 
 @app.get("/api/admin/audit")
-def audit_log(limit: int = 200, admin: User = Depends(require_admin), db=Depends(get_db)):
+def audit_log(limit: int = Query(200, ge=1), admin: User = Depends(require_admin), db=Depends(get_db)):
     rows = db.execute(select(AuditLog, User.email).outerjoin(User, User.id == AuditLog.user_id)
                       .where(AuditLog.org_id == admin.org_id).order_by(AuditLog.id.desc()).limit(min(limit, 1000))).all()
     return [{"at": a.created_at.isoformat(), "user": e, "action": a.action, "target": a.target, "detail": a.detail,
@@ -679,10 +714,8 @@ async def recall_webhook(request: Request, db=Depends(get_db)):
         return {"ok": True}  # late or repeated event: never move a finished meeting backwards
     if code in ("in_call_recording", "recording"):
         m.status = "recording"
-    elif code == "done":
+    elif code in ("done", "failed", "fatal"):  # the worker finds out whether there is a recording, and if not, why
         worker.enqueue(db, "fetch_bot_recording", meeting_id=m.id)
-    elif code == "fatal":
-        m.status, m.error = "failed", "The meeting bot could not join or record (check waiting room / permissions)."
     db.commit()
     return {"ok": True}
 

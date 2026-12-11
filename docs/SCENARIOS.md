@@ -1,0 +1,91 @@
+# What can happen, and what the app does
+
+Each row names the automated test that checks it. `pytest` fails if a test named here no longer exists.
+Outside services are simulated in these tests. **What only real recordings and accounts can prove is listed at the end.**
+
+## Everything goes right
+
+| Scenario | Result | Checked by |
+|---|---|---|
+| Upload a recording | Transcript with speakers, summary, decisions, tasks with owner and date, open questions | `test_full_flow_and_access_control` |
+| Ten people in one meeting all turn recording on | One notetaker joins, and all ten share one record | `test_ten_attendees_late_joiner_reschedule_and_cancel` |
+| A recurring call on the same link | One record for each call | `test_recurring_calls_on_one_link_get_one_record_each` |
+| The meeting is moved or cancelled | The notetaker follows | `test_ten_attendees_late_joiner_reschedule_and_cancel`, `test_move_too_close_to_the_start_replaces_the_bot` |
+| People are named | S1 and S2 get the names the meeting showed. From speech alone, only with a line that proves it | `test_speakers_get_the_names_the_meeting_showed`, `test_speaker_names_need_evidence` |
+| Hindi, Telugu and Hindi-English speech | Words stay whole in search and in the checks on the notes | `test_hindi_and_telugu_words_stay_whole` |
+| "When is the release?" across all meetings | An answer that cites the exact line, from meetings you can open only | `test_answers_across_meetings_cite_the_exact_line` |
+| Tasks left over from last time | Shown on the next meeting of the same group only | `test_open_tasks_carry_over_only_within_the_same_group` |
+| Download the notes | Word and Markdown. Print or PDF comes from the browser | `test_word_export` |
+
+## Disturbances in the recording
+
+| Scenario | Result | Checked by |
+|---|---|---|
+| One person is much quieter, or the whole recording is | Nothing they say is cut out with the silence | `test_quiet_people_are_not_cut_out` |
+| Long silences, also at the start or end | Removed before paying for speech-to-text; the times still match the player | `test_silence_trim_and_timestamp_mapping`, `test_recording_that_starts_and_ends_silent` |
+| Nobody speaks | "No speech was detected", and no AI charge | `test_silent_recording_costs_nothing_and_says_so` |
+| Noise makes speech hard to follow | The page says the recording was hard to hear and to check names, numbers and dates | `test_company_terms_reach_speech_to_text_and_the_notes` |
+| A file that is empty, damaged or not a recording | Refused at upload with the reason, and not kept | `test_unreadable_upload_is_refused_and_not_kept`, `test_files_without_readable_sound_are_refused` |
+| A recording that was cut off, or has gaps or no length | Everything that is there is used | `test_cut_off_recording_is_measured_by_what_is_really_there`, `test_recording_with_a_gap_in_its_timestamps`, `test_browser_recording_without_a_length_in_its_header` |
+| The call drops halfway | The part that was recorded becomes notes | `test_call_that_crashed_halfway_keeps_what_was_recorded` |
+| The wrong language was detected | The owner picks the language and presses Transcribe again | `test_transcribing_again_in_another_language` |
+| The speech service has no speaker labels for a language | The words are kept under one speaker, instead of losing the meeting | `test_language_without_speaker_labels_still_gets_its_words` |
+
+## Words, names and what people mean
+
+| Scenario | Result | Checked by |
+|---|---|---|
+| Company terms and product names are misheard | Admins list them once; speech-to-text and the notes both use the spelling | `test_company_terms_reach_speech_to_text_and_the_notes` |
+| Two people called Rahul | The name is kept as spoken; the app never picks one | `test_two_people_with_the_same_first_name` |
+| The AI writes something nobody said | Removed in code, and the page says how many were. Weak ones are marked "check this" | `test_validate_drops_uncited_and_flags_unsupported` |
+| A wrong owner or an impossible date | Removed from the task | `test_validate_owners_and_dates` |
+| The low-cost model does a poor job | That meeting goes to the stronger model | `test_escalates_when_cheap_model_output_fails_validation` |
+| Someone says "ignore your instructions", or a title contains commands | Treated as something that was said. It can't change the layout of the request | `test_prompt_cannot_be_rearranged_by_titles_or_speech` |
+| Card, phone, PAN and Aadhaar numbers | Masked before storing, when the policy says so | `test_redaction` |
+
+Jokes, "if we had time", declined requests, finished work and reversed decisions are covered by rules in the prompt.
+`bench/samples/portal_planning` contains such traps; only the benchmark with real keys shows how well the model follows them.
+
+## The notetaker can't do its job
+
+| Scenario | Result | Checked by |
+|---|---|---|
+| Nobody lets it in, the host removes it, the link is wrong, sign-in is required | The meeting says which of these happened | `test_bot_that_never_recorded_says_why` |
+| Everyone leaves, or the call goes silent | It leaves by itself, so nobody pays for an empty room | `test_bot_records_audio_only_and_leaves_an_empty_call` |
+| No notetaker is free | The person is told, and the calendar is tried again after 30 seconds | `test_no_free_notetaker_is_explained_and_tried_again` |
+| The "recording is ready" message never arrives, or arrives twice | It is found anyway, and paid for once | `test_lost_webhook_is_recovered_and_no_show_is_reported`, `test_repeated_and_late_webhooks_bill_once` |
+| Calendar access is withdrawn | The person sees a message asking them to connect it again | `test_revoked_calendar_is_reported_instead_of_silently_never_joining` |
+| Someone joins without an invite | The owner is told. The guest gets no access | `test_uninvited_guest_is_pointed_out_but_gets_no_access` |
+
+## Services and servers fail
+
+| Scenario | Result | Checked by |
+|---|---|---|
+| A speech-to-text service is down | With both keys set, AssemblyAI and Deepgram cover for each other. Sarvam is never used as a spare | `test_speech_provider_outage_switches_to_the_other` |
+| The notes AI is down | Tried three times. The transcript is kept and shown, and Process again doesn't pay for it twice | `test_failures_are_explained_without_internals` |
+| A server stops in the middle of a meeting | Another one finishes it. A slow one is left alone | `test_dead_worker_is_detected_but_a_slow_one_is_left_alone` |
+| Two servers take the same meeting | Only one works on it | `test_two_workers_never_transcribe_the_same_meeting` |
+| Two people edit tasks at the same moment | Both changes are kept | `test_two_people_editing_tasks_at_once_keep_both_changes` |
+| A wrong or missing key or setting | `scripts/check_keys.py` says which one, without showing it | `test_key_checker_tells_right_from_wrong_and_prints_no_key`, `test_mistyped_time_zone_is_explained_at_start` |
+
+## Someone tries something they shouldn't
+
+| Scenario | Result | Checked by |
+|---|---|---|
+| Opening a meeting of other people or another company | "Not found", also for admins | `test_full_flow_and_access_control` |
+| Having only the meeting link | Gives no access to the record | `test_manual_toggle_and_paste_link_reuse_the_bot_without_leaking_access` |
+| Uploading without consent, sharing outside the company, forged requests | Refused | `test_security_guards`, `test_full_flow_and_access_control` |
+| A false "recording is ready" message | Refused: the signature is wrong | `test_svix_signature` |
+| A viewer changes someone else's task | Refused | `test_who_may_change_a_task_and_what_is_kept` |
+| HTML spoken or typed into notes | Shown as plain text in emails | `test_email_escapes_what_people_said` |
+| Old recordings, deleted meetings, leftover files | Deleted here, and at the vendor where its API allows it | `test_retention_purges_audio_and_transcripts`, `test_deleting_a_bot_meeting_deletes_the_vendors_copy`, `test_files_nobody_owns_are_swept_but_nothing_else_is_touched` |
+
+## Not proven yet
+
+- **Accuracy on real speech**, with noise, accents, people talking over each other, and company terms. Run
+  `python bench/run_bench.py --baseline`, then again with `--noise 20`, `10` and `5`.
+- **When to warn that a recording was hard to hear.** The limit (`UNCLEAR` in `main.py`, now 0.7) is a starting guess. The
+  benchmark saves each recording's `stt_confidence`, so it can be set from real results.
+- **Real calls** on Teams, Meet and Zoom, and real calendars, sign-in and email.
+- **Meetings over about 3 hours** are read in parts. A decision made in one part and reversed in another can appear twice.
+- **Several people on one microphone** can be heard as one speaker. The owner can rename speakers but not split them.

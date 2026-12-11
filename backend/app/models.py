@@ -35,6 +35,7 @@ DEFAULT_POLICY = {
     "redact_pii": False,  # mask emails/phones/IDs in transcripts before storage
     "processing_mode": "standard",  # standard | batch (50% cheaper LLM, minutes-to-hours latency)
     "summary_language": "auto",  # auto = language of the meeting; or ISO code like "en", "hi"
+    "terms": [],  # names and words speech-to-text gets wrong; a small extra charge per hour, only when filled in
 }
 
 
@@ -206,7 +207,9 @@ class AuditLog(Base):
 
 @lru_cache
 def engine():
-    return create_engine(settings().database_url, pool_pre_ping=True, pool_size=10, max_overflow=20)
+    # Dates come back in this zone whatever the database server is set to.
+    return create_engine(settings().database_url, pool_pre_ping=True, pool_size=10, max_overflow=20,
+                         connect_args={"options": f"-c timezone={settings().timezone}"})
 
 
 @lru_cache

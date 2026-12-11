@@ -1,11 +1,12 @@
 """End-to-end: upload -> worker -> notes, plus access control, Q&A grounding, dedupe, escalation, retention."""
+import subprocess
 from datetime import timedelta
 from pathlib import Path
 
 from sqlalchemy import func, select, update
 
 from app import ai, stt, worker
-from app.models import AIUsage, Meeting, Segment, now
+from app.models import AIUsage, Job, Meeting, Segment, now
 from conftest import login
 
 TRANSCRIPT = [
@@ -84,6 +85,12 @@ def test_full_flow_and_access_control(wav, db):
     assert a.post(f"/api/meetings/{mid}/share", json={"emails": ["eve@acme.com"]}).status_code == 200
     assert eve.get(f"/api/meetings/{mid}").status_code == 200
     assert a.post(f"/api/meetings/{mid}/share", json={"emails": ["x@gmail.com"]}).status_code == 403  # policy
+
+    # running the organisation does not mean reading its meetings
+    private = upload(ravi, wav, title="Not for the admin").json()["id"]
+    assert a.get("/api/me").json()["role"] == "admin"
+    assert a.get(f"/api/meetings/{private}").status_code == 404 and a.delete(f"/api/meetings/{private}").status_code == 404
+    assert ravi.delete(f"/api/meetings/{private}").status_code == 200
 
     # search + grounded Q&A
     hits = a.get("/api/search", params={"q": "vendor API keys"}).json()
@@ -166,7 +173,7 @@ def test_zero_day_audio_and_no_leftover_copies(wav, db, monkeypatch):
 
         calls = []
 
-        def boom(path, language=None):
+        def boom(path, language=None, **_):
             calls.append(Path(path))
             assert Path(path).exists()  # the compressed copy exists while the provider is called
             raise stt.STTError("provider down")
@@ -195,3 +202,105 @@ def test_security_guards(wav):
     assert any(e["action"] == "policy_update" for e in a.get("/api/admin/audit").json())
     r = a.get("/api/me")
     assert r.headers["x-frame-options"] == "DENY" and "content-security-policy" in r.headers
+
+
+def test_meeting_date_is_the_office_day_and_bad_input_is_refused(wav, db):
+    seen = []
+    stt.fake_segments = TRANSCRIPT
+    ai.fake_responder = lambda s, u, sc: seen.append(u) or notes_responder(s, u, sc)
+    a = login("anita@acme.com")
+    r = upload(a, wav, title="Late call", started_at="2026-12-09T20:00:00Z")  # 01:30 the next day in India
+    assert r.status_code == 200, r.text
+    db.execute(update(Meeting).where(Meeting.id == r.json()["id"]).values(audio_sha256="d" * 64))
+    db.commit()
+    drain(db)
+    assert "DATE: 2026-12-10 (Thursday)" in seen[0]
+    assert upload(a, wav, started_at="last week").status_code == 422
+    for url in ("/api/meetings?offset=-1", "/api/meetings?limit=-1", "/api/admin/usage?days=-1", "/api/admin/audit?limit=-1"):
+        assert a.get(url).status_code == 422, url
+    pol = a.get("/api/admin/policy").json()
+    assert a.put("/api/admin/policy", json=pol | {"consent_message": "x" * 501}).status_code == 422
+
+
+def test_unreadable_upload_is_refused_and_not_kept(wav, db):
+    a = login("anita@acme.com")
+    before = set(worker.storage().iterdir())
+    r = a.post("/api/meetings", files={"file": ("notes.mp3", b"just text" * 99, "audio/mpeg")}, data={"consent": "true"})
+    assert r.status_code == 422 and "sound" in r.json()["detail"]
+    assert set(worker.storage().iterdir()) == before
+
+
+def test_silent_recording_costs_nothing_and_says_so(tmp, db, monkeypatch):
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", "20", str(tmp / "silent.wav")], check=True)
+    monkeypatch.setattr(stt, "transcribe", lambda *a, **k: 1 / 0)
+    a = login("anita@acme.com")
+    mid = upload(a, tmp / "silent.wav").json()["id"]
+    drain(db)
+    m = a.get(f"/api/meetings/{mid}").json()
+    assert m["status"] == "ready" and "No speech" in m["notes"]["summary"]
+
+
+def test_failures_are_explained_without_internals(wav, db, monkeypatch):
+    a = login("anita@acme.com")
+    stt.fake_segments = TRANSCRIPT
+
+    def broken(*_):
+        raise ai.LLMError("anthropic 401: invalid x-api-key")
+    ai.fake_responder = broken
+    mid = upload(a, wav, title="AI down").json()["id"]
+    db.execute(update(Meeting).where(Meeting.id == mid).values(audio_sha256="e" * 64))
+    db.commit()
+    for _ in range(worker.MAX_ATTEMPTS):
+        drain(db)
+        db.execute(update(Job).values(run_after=now()))  # skip the wait
+        db.commit()
+    m = a.get(f"/api/meetings/{mid}").json()
+    assert m["status"] == "failed" and "transcript" in m["error"] and "401" not in m["error"]
+    assert len(m["segments"]) == 4  # already paid for, so it is kept and shown
+
+    ai.fake_responder = notes_responder
+    assert a.post(f"/api/meetings/{mid}/reprocess").status_code == 200
+    drain(db)
+    assert a.get(f"/api/meetings/{mid}").json()["status"] == "ready"
+    paid = db.scalar(select(func.count()).select_from(AIUsage).where(AIUsage.meeting_id == mid, AIUsage.task == "stt"))
+    assert paid == 1
+
+
+def test_transcribing_again_in_another_language(wav, db):
+    """Language detection can get a noisy or mixed recording wrong."""
+    a = login("anita@acme.com")
+    stt.fake_segments = TRANSCRIPT
+    ai.fake_responder = notes_responder
+    mid = upload(a, wav, title="Wrong language").json()["id"]
+    assert a.post(f"/api/meetings/{mid}/reprocess", json={"language": "hi"}).status_code == 409  # still running
+    drain(db)
+    a.patch(f"/api/meetings/{mid}", json={"speaker_map": {"S1": "Anita"}})
+    stt.fake_segments = [{"speaker": "S1", "start": 0, "end": 3, "text": "\u0928\u092e\u0938\u094d\u0924\u0947"}]
+    assert a.post(f"/api/meetings/{mid}/reprocess", json={"language": "hi"}).status_code == 200
+    drain(db)
+    m = a.get(f"/api/meetings/{mid}").json()
+    assert m["status"] == "ready" and m["language"] == "hi" and [s["text"] for s in m["segments"]] == ["\u0928\u092e\u0938\u094d\u0924\u0947"]
+    assert "Anita" not in m["speaker_map"].values()  # S1 may be someone else now
+
+
+def test_company_terms_reach_speech_to_text_and_the_notes(wav, db, monkeypatch):
+    a = login("anita@acme.com")
+    pol = a.get("/api/admin/policy").json()
+    assert pol["terms"] == []
+    for bad in (["x" * 51], ["one two three four five six seven"], ["t%d" % i for i in range(51)]):
+        assert a.put("/api/admin/policy", json=pol | {"terms": bad}).status_code == 422
+    r = a.put("/api/admin/policy", json=pol | {"terms": [" EasyStepIn ", "", "easystepin", "Kafka"]})
+    assert r.status_code == 200 and r.json()["terms"] == ["EasyStepIn", "Kafka"]
+    heard, read, real = [], [], stt.transcribe
+    monkeypatch.setattr(stt, "transcribe", lambda *x, **k: heard.append(k["terms"]) or real(*x, **k))
+    stt.fake_segments, stt.fake_confidence = TRANSCRIPT, 0.5
+    ai.fake_responder = lambda s, u, sc: read.append(u) or notes_responder(s, u, sc)
+    try:
+        mid = upload(a, wav, title="Terms").json()["id"]
+        db.execute(update(Meeting).where(Meeting.id == mid).values(audio_sha256="a" * 64))
+        db.commit()
+        drain(db)
+    finally:
+        a.put("/api/admin/policy", json=pol)
+    assert heard == [["EasyStepIn", "Kafka"]] and "KNOWN TERMS: EasyStepIn; Kafka" in read[0]
+    assert a.get(f"/api/meetings/{mid}").json()["unclear"] is True  # the recording was hard to hear, so say it

@@ -9,7 +9,7 @@ type Usage = { days: number; total_cost_usd: number; meeting_hours: number; cost
     local_cache_hits: number }[];
   daily: { day: string; cost_usd: number }[] };
 type Policy = { auto_join: string; consent_message: string; audio_retention_days: number; transcript_retention_days: number;
-  auto_share: string; share_external: boolean; redact_pii: boolean; processing_mode: string; summary_language: string };
+  auto_share: string; share_external: boolean; redact_pii: boolean; processing_mode: string; summary_language: string; terms: string[] };
 type U = { id: number; email: string; name: string; role: string; active: boolean; last_login: string | null };
 type Audit = { at: string; user: string | null; action: string; target: string; detail: Record<string, unknown>; ip: string | null };
 
@@ -114,7 +114,7 @@ function PolicyTab() {
             <option value="all">Every online meeting in connected calendars</option>
           </select>
           <label htmlFor="cm">Message the notetaker posts in the meeting chat</label>
-          <textarea id="cm" rows={3} value={p.consent_message} onChange={(e) => set("consent_message", e.target.value)} minLength={20} maxLength={600} />
+          <textarea id="cm" rows={3} value={p.consent_message} onChange={(e) => set("consent_message", e.target.value)} minLength={20} maxLength={500} />
           <label htmlFor="pm">Processing</label>
           <select id="pm" value={p.processing_mode} onChange={(e) => set("processing_mode", e.target.value)}>
             <option value="standard">Standard: notes in about a minute</option>
@@ -124,6 +124,9 @@ function PolicyTab() {
           <select id="sl" value={p.summary_language} onChange={(e) => set("summary_language", e.target.value)}>
             <option value="auto">Same as the meeting</option>{LANGS.map(([c, l]) => <option key={c} value={c}>{l}</option>)}
           </select>
+          <label htmlFor="te">Company terms, one per line</label>
+          <textarea id="te" rows={4} value={p.terms.join("\n")} onChange={(e) => set("terms", e.target.value.split("\n"))} aria-describedby="teh" />
+          <p id="teh" className="small muted" style={{ margin: "4px 0 0" }}>Product, project and people's names that get misheard. Up to 50. Adds about $0.05 to $0.08 per meeting hour; leave empty for no charge.</p>
         </div>
         <div>
           <h2>Privacy and retention</h2>

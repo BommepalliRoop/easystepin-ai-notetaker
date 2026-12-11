@@ -65,4 +65,4 @@ def login(email: str, name: str = "") -> TestClient:
 def _reset_fakes():
     yield
     ai.fake_responder = lambda s, u, sc: {}
-    stt.fake_segments = []
+    stt.fake_segments, stt.fake_confidence = [], None

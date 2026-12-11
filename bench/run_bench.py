@@ -5,7 +5,8 @@
 Case layout: <name>.<wav|mp3|m4a|mp4|ogg> + <name>.ref.json with
     {"date", "title", "participants":[{name,email}], "segments":[{speaker,start,end,text}],
      "speaker_names":{"S1":"Aman"}, "action_items":[{task,owner,due}], "decisions":[str],
-     "same_words":{"ऑफिस":"office"}}   (optional: one word, two scripts; applied to every provider)
+     "same_words":{"ऑफिस":"office"},   (optional: one word, two scripts; applied to every provider)
+     "terms":["EasyStepIn"]}           (optional: company terms, as an admin would enter them)
 
 Uses the providers configured in the environment (.env). With STT_PROVIDER=fake the reference transcript is
 fed in (WER is then not measured) - useful to test the harness and the LLM stage in isolation.
@@ -16,6 +17,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -112,6 +114,16 @@ def score_notes(notes: dict, ref: dict, names: dict) -> dict:
             "due_accuracy": round(sum(dues) / len(dues), 3) if dues else None, "decisions": dec}
 
 
+def add_noise(src: Path, dest: Path, snr_db: float):
+    """Pink noise (an office, a fan, a road) mixed in this many dB below the recording's own level."""
+    from app import stt
+    _, level = stt.measure(src)
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-filter_complex",
+                    f"anoisesrc=color=pink:seed=1:amplitude=0.5:r=48000,volume={level - snr_db + 20.2}dB[n];"  # -20.2 dB as made
+                    "[0:a][n]amix=inputs=2:duration=first:normalize=0",
+                    "-ac", "1", "-ar", "16000", str(dest)], check=True)
+
+
 # ------------------------------------------------------------------ naive baseline (for before/after)
 
 BASE_SYS = "You are a helpful assistant that analyses meeting transcripts."
@@ -181,6 +193,8 @@ def main():
     ap.add_argument("--out", default=str(ROOT / "bench/results"))
     ap.add_argument("--baseline", action="store_true", help="also run the naive baseline for before/after")
     ap.add_argument("--baseline-model", default=os.environ.get("BENCH_BASELINE_MODEL", "anthropic:claude-sonnet-5-5"))
+    ap.add_argument("--noise", type=float, metavar="DB",
+                    help="mix in background noise this many dB below the speech: 20 = quiet office, 10 = busy cafe, 5 = very loud")
     ap.add_argument("--dry-run", action="store_true",
                     help="offline plumbing check: fake STT + fake LLM echoing the reference (numbers are meaningless)")
     args = ap.parse_args()
@@ -230,7 +244,11 @@ def main():
             ai.fake_responder = dry_responder(ref)
         stem = uuid.uuid4().hex
         dest = worker.storage() / f"{stem}{audio.suffix}"
-        shutil.copy(audio, dest)
+        if args.noise is None:
+            shutil.copy(audio, dest)
+        else:
+            dest = dest.with_suffix(".wav")
+            add_noise(audio, dest, args.noise)
         if s.stt_provider == "fake":
             (worker.storage() / f"{stem}.transcript.json").write_text(json.dumps(ref["segments"]))
         m = Meeting(org_id=org.id, owner_id=user.id, title=ref.get("title", audio.stem), audio_path=str(dest),
@@ -238,7 +256,7 @@ def main():
                     started_at=datetime.fromisoformat(ref["date"]), participants=ref.get("participants", []),
                     consent={"method": "benchmark"})
         # a fixed notes language lets a multilingual meeting be scored against its reference
-        org.policy = {**org.policy, "summary_language": ref.get("notes_language", "auto")}
+        org.policy = {**org.policy, "summary_language": ref.get("notes_language", "auto"), "terms": ref.get("terms", [])}
         db.add(m)
         db.flush()
         db.add(MeetingAccess(meeting_id=m.id, email=user.email, role="owner"))
@@ -253,7 +271,7 @@ def main():
         row = {
             "case": audio.name, "duration_min": round(m.duration_s / 60, 2),
             "billed_audio_min": round(m.billed_audio_s / 60, 2), "processing_s": round(elapsed, 1),
-            "status": m.status,
+            "status": m.status, "stt_confidence": (m.notes_meta or {}).get("stt_confidence"),  # under main.UNCLEAR the page warns
             "wer": None if s.stt_provider == "fake" else round(wer(" ".join(x["text"] for x in ref["segments"]),
                                                                    " ".join(x.text for x in segs), ref.get("same_words")), 4),
             "speaker_accuracy": None if s.stt_provider == "fake" else round(speaker_accuracy(ref["segments"], hyp), 4),
@@ -284,7 +302,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     meta = {"when": stamp, "dry_run": args.dry_run, "stt_provider": s.stt_provider, "llm_extract": s.llm_extract, "llm_escalate": s.llm_escalate,
-            "trim_silence": s.trim_silence, "cases": results}
+            "trim_silence": s.trim_silence, "noise_db": args.noise, "cases": results}
     (out / f"bench-{stamp}.json").write_text(json.dumps(meta, indent=2, default=str))
     (out / f"bench-{stamp}.md").write_text(report(meta))
     print(f"\nreport: {out / f'bench-{stamp}.md'}")
@@ -296,7 +314,8 @@ def report(meta) -> str:
          *(["> **DRY RUN** - fake providers echo the reference; these numbers test the harness only.", ""]
            if meta.get("dry_run") else []),
          f"STT `{meta['stt_provider']}` · extraction `{meta['llm_extract']}` · escalation `{meta['llm_escalate']}` · "
-         f"silence trimming {'on' if meta['trim_silence'] else 'off'}", "",
+         f"silence trimming {'on' if meta['trim_silence'] else 'off'}"
+         + (f" · noise {meta['noise_db']:g} dB below the speech" if meta.get("noise_db") is not None else ""), "",
          "| Case | Min | WER | Speaker acc | Action F1 | Owner acc | Due acc | Decision F1 | Dropped (grounding) | "
          "LLM in / cache-read / out tok | STT $ | LLM $ | $ / meeting-hour | Time s |",
          "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]

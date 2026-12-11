@@ -6,6 +6,7 @@ and requeued within a minute if a worker dies mid-job: a running job holds a Pos
 with its connection, so a slow job is never mistaken for a dead one. Every step is idempotent.
 """
 import logging
+import re
 import shutil
 import signal
 import sys
@@ -26,6 +27,7 @@ from .security import decrypt, encrypt, grant
 
 log = logging.getLogger("worker")
 MAX_ATTEMPTS = 3
+OUR_FILE = re.compile(r"(\d+_)?[0-9a-f]{32}\.(\w{1,7}|stt\.ogg)")
 WITH_BOT = ("scheduled", "recording")  # the bot still has the meeting
 
 
@@ -71,7 +73,8 @@ def reclaim(db, grace_s: int = 30):
     db.commit()
 
 
-def _failed(db, j: Job, error: str):
+def _failed(db, j: Job, error: str, say: str = "Something went wrong while processing this meeting."):
+    """`error` is for whoever runs the system; `say` is what people see on the meeting."""
     j.last_error = error[:2000]
     if j.attempts < MAX_ATTEMPTS:
         j.status, j.run_after = "queued", now() + timedelta(seconds=30 * 2 ** j.attempts)
@@ -79,7 +82,7 @@ def _failed(db, j: Job, error: str):
     j.status = "failed"
     if mid := j.payload.get("meeting_id"):
         # a failed email must not turn finished notes into a failed meeting
-        db.execute(update(Meeting).where(Meeting.id == mid, Meeting.status != "ready").values(status="failed", error=j.last_error))
+        db.execute(update(Meeting).where(Meeting.id == mid, Meeting.status != "ready").values(status="failed", error=say))
 
 
 def enqueue_periodic(db, kind: str, every_s: float):
@@ -110,7 +113,15 @@ def _run(db, j: Job) -> bool:
         db.rollback()
         log.exception("job %s %s failed", j.id, j.kind)
         j = db.get(Job, j.id)
-        _failed(db, j, f"{type(e).__name__}: {e}")
+        if isinstance(e, stt.BadAudio):
+            j.attempts = MAX_ATTEMPTS  # the file won't get better
+            _failed(db, j, str(e), str(e))
+        elif isinstance(e, ai.LLMError):
+            _failed(db, j, f"LLMError: {e}", "The transcript is ready, but the AI service couldn't write the notes.")
+        elif isinstance(e, stt.STTError):
+            _failed(db, j, f"STTError: {e}", "The speech-to-text service couldn't process this recording.")
+        else:
+            _failed(db, j, f"{type(e).__name__}: {e}")
         db.commit()
     return True
 
@@ -128,22 +139,29 @@ def _rows(db, mid):
             for s in db.scalars(select(Segment).where(Segment.meeting_id == mid).order_by(Segment.idx))]
 
 
-def transcribe_meeting(db, m: Meeting, org: Org):
-    """Fills segments. Reuses an identical recording's transcript (same sha256) at zero cost."""
+def transcribe_meeting(db, m: Meeting, org: Org, fresh: bool = False):
+    """Fills segments. Reuses an identical recording's transcript (same sha256) at zero cost, unless it is in another
+    language than the one asked for, or `fresh`: the person wants it done again."""
     db.execute(delete(Segment).where(Segment.meeting_id == m.id))
-    twin = db.scalar(select(Meeting).where(Meeting.org_id == m.org_id, Meeting.audio_sha256 == m.audio_sha256,
-                                           Meeting.id != m.id, Meeting.status == "ready",
-                                           Meeting.transcript_purged.is_(False)))
+    twin = None if fresh else db.scalar(
+        select(Meeting).where(Meeting.org_id == m.org_id, Meeting.audio_sha256 == m.audio_sha256, Meeting.id != m.id,
+                              Meeting.status == "ready", Meeting.transcript_purged.is_(False),
+                              *([Meeting.language == m.language] if m.language else [])).limit(1))
     if twin:
         for s in db.scalars(select(Segment).where(Segment.meeting_id == twin.id)):
             db.add(Segment(meeting_id=m.id, idx=s.idx, speaker=s.speaker, start=s.start, end=s.end, text=s.text))
         m.duration_s, m.billed_audio_s, m.language = twin.duration_s, 0, twin.language
+        m.notes_meta = {"stt_confidence": (twin.notes_meta or {}).get("stt_confidence")}
         ai.record(db, "stt", "dedupe", "sha256", org_id=m.org_id, meeting_id=m.id, local_cache_hit=True)
         return
     audio, total, billed, offset = stt.prepare(m.audio_path, storage())
+    if billed < 1:  # nothing but silence: don't pay to hear it
+        audio.unlink(missing_ok=True)
+        m.duration_s, m.billed_audio_s = total, 0
+        return
     t0 = time.monotonic()
     try:
-        tr = stt.transcribe(audio, m.language)
+        tr = stt.transcribe(audio, m.language, terms=org.pol("terms"))
     finally:  # the compressed copy must not outlive this call, even when the provider fails
         if audio != Path(m.audio_path):
             audio.unlink(missing_ok=True)
@@ -160,21 +178,35 @@ def transcribe_meeting(db, m: Meeting, org: Org):
         db.add(Segment(meeting_id=m.id, idx=i, speaker=s.speaker, start=s.start, end=s.end,
                        text=stt.redact(s.text) if redact else s.text))
     m.duration_s, m.billed_audio_s, m.language = total, billed, tr.language
+    m.notes_meta = {"stt_confidence": tr.confidence}
+
+
+def name_speakers(db, m: Meeting):
+    """The meeting platform knows who was speaking when, so S1 and S2 can get real names without guessing."""
+    if not m.bot_id:
+        return
+    try:
+        turns = integrations.speaker_timeline(integrations.bot_details(m.bot_id))  # asked for again: its links expire
+    except Exception:  # noqa: BLE001 - nice to have; the notes still work with S1, S2
+        log.exception("speaker timeline unavailable for meeting %s", m.id)
+        return
+    segs = db.scalars(select(Segment).where(Segment.meeting_id == m.id)).all()
+    m.speaker_map = notes.names_from_timeline(segs, turns) | (m.speaker_map or {})  # names set by hand win
 
 
 def _out_lang(org: Org) -> str:
     return org.pol("summary_language")
 
 
-def process_meeting(db, meeting_id: int):
+def process_meeting(db, meeting_id: int, fresh: bool = False):
     with held(f"meeting:{meeting_id}") as mine:
         if mine:
-            _process(db, meeting_id)
+            _process(db, meeting_id, fresh)
         else:  # another worker has it: never pay for the same transcript twice, but look again in case it did not finish
-            enqueue(db, "process_meeting", delay_s=60, meeting_id=meeting_id)
+            enqueue(db, "process_meeting", delay_s=60, meeting_id=meeting_id, fresh=fresh)
 
 
-def _process(db, meeting_id: int):
+def _process(db, meeting_id: int, fresh: bool):
     m = db.get(Meeting, meeting_id, populate_existing=True)
     if not m or m.status == "ready":
         return
@@ -182,7 +214,8 @@ def _process(db, meeting_id: int):
     m.status, m.error = "processing", None
     db.commit()
     if not db.scalar(select(Segment.id).where(Segment.meeting_id == m.id).limit(1)):
-        transcribe_meeting(db, m, org)
+        transcribe_meeting(db, m, org, fresh)
+        name_speakers(db, m)
         db.commit()
     rows = _rows(db, m.id)
     if not rows:
@@ -190,7 +223,7 @@ def _process(db, meeting_id: int):
                          **{k: [] for k in notes.LIST_KEYS}}, {"empty": True})
         return
     s = settings()
-    prompt = notes.build_prompt(rows, m.speaker_map or {}, m.title, m.started_at, m.participants or [], _out_lang(org))
+    prompt = notes.build_prompt(rows, m.speaker_map or {}, m.title, m.started_at, m.participants or [], _out_lang(org), org.pol("terms"))
     if (org.pol("processing_mode") == "batch" and s.llm_extract.startswith("anthropic:")
             and notes.est_tokens(prompt) <= s.map_reduce_threshold_tokens):
         bid = ai.batch_submit([{"custom_id": f"m{m.id}", "model_key": s.llm_extract, "system": notes.SYSTEM,
@@ -204,7 +237,7 @@ def _process(db, meeting_id: int):
 def run_notes(db, m: Meeting, org: Org, precomputed: dict | None = None):
     result, meta = notes.extract(db, rows=_rows(db, m.id), speaker_map=m.speaker_map or {}, title=m.title,
                                  when=m.started_at, participants=m.participants or [], out_lang=_out_lang(org),
-                                 org_id=m.org_id, meeting_id=m.id, precomputed=precomputed)
+                                 org_id=m.org_id, meeting_id=m.id, precomputed=precomputed, terms=org.pol("terms"))
     finalize(db, m, result, meta)
 
 
@@ -229,7 +262,8 @@ def finalize(db, m: Meeting, result: dict, meta: dict):
     m.speaker_map = names
     if m.title in ("", "Untitled meeting") and result.get("title"):
         m.title = result["title"][:300]
-    m.notes, m.notes_meta, m.status = result, meta, "ready"
+    heard = {"stt_confidence": (m.notes_meta or {}).get("stt_confidence")}
+    m.notes, m.notes_meta, m.status = result, meta | heard, "ready"
     index_meeting(db, m)
     org = db.get(Org, m.org_id)
     if int(org.pol("audio_retention_days")) == 0 and m.audio_path:  # policy: keep no audio after processing
@@ -282,6 +316,11 @@ def retention(db):
             db.execute(delete(Chunk).where(Chunk.meeting_id.in_(ids), Chunk.seg_from >= 0))  # keep summary chunk
             db.execute(update(Meeting).where(Meeting.id.in_(ids)).values(transcript_purged=True))
             db.add(AuditLog(org_id=org.id, action="retention_purge", target=f"org:{org.id}", detail={"meetings": len(ids)}))
+    # Files without a record (a crash while saving). Only names this app gives, in case STORAGE_DIR points somewhere else.
+    owned = {Path(p).name for p in db.scalars(select(Meeting.audio_path).where(Meeting.audio_path.is_not(None)))}
+    for f in storage().iterdir():
+        if OUR_FILE.fullmatch(f.name) and f.name not in owned and f.is_file() and time.time() - f.stat().st_mtime > 86400:
+            f.unlink(missing_ok=True)
     # Cached LLM outputs contain meeting content: never keep them longer than 30 days.
     db.execute(delete(LLMCache).where(LLMCache.created_at < t - timedelta(days=30)))
     db.execute(delete(Job).where(Job.status == "done", Job.created_at < t - timedelta(days=14)))
@@ -342,9 +381,11 @@ def sync_user_calendar(db, u: User):
         try:
             _sync_event(db, u, org, ev)
             db.commit()  # per event: keeps every booked bot on record and releases the per-meeting lock
-        except Exception:  # noqa: BLE001 - one bad event must not block the rest; retried next sync
+        except Exception as e:  # noqa: BLE001 - one bad event must not block the rest; retried next sync
             log.exception("calendar event sync failed for user %s", u.id)
             db.rollback()
+            if isinstance(e, integrations.httpx.HTTPStatusError) and e.response.status_code == 507:
+                no_bot_free(db)
     if len(events) < 250:  # complete list: anything missing was cancelled, or moved out of the window
         seen = {ev["external_id"] for ev in events}
         for row in db.scalars(select(CalendarEvent).where(CalendarEvent.user_id == u.id, CalendarEvent.start > now(),
@@ -358,6 +399,13 @@ def sync_user_calendar(db, u: User):
                 except Exception:  # noqa: BLE001
                     log.exception("could not cancel bot for event %s", row.id)
                     db.rollback()
+
+
+def no_bot_free(db):
+    """Recall.ai had no notetaker left for a meeting starting within 10 minutes: the next regular sync would be too late."""
+    if not db.scalar(select(Job.id).where(Job.kind == "sync_calendars", Job.status == "queued").limit(1)):
+        enqueue(db, "sync_calendars", delay_s=30)
+        db.commit()
 
 
 def _sync_event(db, u: User, org: Org, ev: dict):
@@ -514,11 +562,12 @@ def check_bots(db):
     for m in db.scalars(select(Meeting).where(Meeting.source == "bot", Meeting.status.in_(WITH_BOT), Meeting.bot_id.is_not(None),
                                               Meeting.started_at < now() - timedelta(minutes=15))).all():
         try:
-            url = integrations.bot_recording_url(integrations.bot_details(m.bot_id))
+            bot = integrations.bot_details(m.bot_id)
+            settled = integrations.bot_recording_url(bot) or integrations.why_no_recording(bot)
         except Exception:  # noqa: BLE001 - one bad bot must not hide the others
             log.exception("bot check failed for meeting %s", m.id)
-            url = None
-        if url:
+            settled = None
+        if settled:
             enqueue(db, "fetch_bot_recording", meeting_id=m.id)
         elif m.started_at < now() - timedelta(hours=12):  # "Process again" still works if the recording turns up
             m.status, m.error = "failed", "The notetaker never sent a recording. It may not have been let into the meeting."
@@ -529,8 +578,13 @@ def _fetch(db, m: Meeting):
     bot = integrations.bot_details(m.bot_id)
     url = integrations.bot_recording_url(bot)
     if not url:
-        raise RuntimeError("recording not available yet")  # retried with backoff
-    dest = storage() / f"{m.id}_{uuid.uuid4().hex}.mp4"
+        if why := integrations.why_no_recording(bot):
+            m.status, m.error = "failed", why
+        else:  # still being prepared: look again. check_bots gives up after 12 hours, which ends this too
+            enqueue(db, "fetch_bot_recording", delay_s=60, meeting_id=m.id)
+        db.commit()
+        return
+    dest = storage() / f"{m.id}_{uuid.uuid4().hex}.mp3"
     integrations.download(url, dest)
     try:
         note_uninvited(db, m, integrations.joined_names(bot))

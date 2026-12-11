@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, LANGS, fmtClock, fmtDate, fmtDay, fmtMinutes, fmtTime, navigate, upload, useApi } from "./api";
+import { api, LANGS, fmtClock, fmtDate, fmtDay, fmtMinutes, fmtTime, isoDay, navigate, upload, useApi } from "./api";
 import { A, Band, type Me } from "./App";
 import { Answer, type QA } from "./Pages";
 
@@ -17,30 +17,51 @@ export function Status({ s }: { s: string }) {
   return <span className={`pill ${s}`}>{STATUS[s] ?? s}</span>;
 }
 
-function Upload({ me, onDone }: { me: Me; onDone: () => void }) {
+function Upload({ me, onDone, close }: { me: Me; onDone: () => void; close: () => void }) {
   const [sent, setSent] = useState<number | null>(null); // percent
+  const [files, setFiles] = useState<File[]>([]);
+  const [now, setNow] = useState(0); // the file being sent
   const [err, setErr] = useState<string | null>(null);
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    setSent(0); setErr(null);
-    try {
-      const r = await upload("/api/meetings", new FormData(e.currentTarget), setSent);
-      onDone();
-      navigate(`/meetings/${r.id}`);
-    } catch (x: any) { setErr(x.message); } finally { setSent(null); }
+    const form = new FormData(e.currentTarget);
+    form.set("started_at", new Date(String(form.get("started_at"))).toISOString()); // the picker has no time zone
+    setErr(null);
+    const failed: File[] = [], why: string[] = [];
+    let id = 0;
+    for (const [i, f] of files.entries()) { // one after another, so one bad file doesn't stop the rest
+      setNow(i); setSent(0);
+      form.set("file", f);
+      try { id = (await upload("/api/meetings", form, setSent)).id; }
+      catch (x: any) { failed.push(f); why.push(files.length > 1 ? `${f.name}: ${x.message}` : x.message); }
+    }
+    setSent(null);
+    onDone();
+    if (failed.length) { // pressing the button again sends only these
+      setErr((files.length > 1 ? `${files.length - failed.length} of ${files.length} uploaded. These were not:\n` : "") + why.join("\n"));
+      setFiles(failed);
+    }
+    else if (files.length === 1) navigate(`/meetings/${id}`);
+    else close();
   };
   return (
     <form className="panel drawer" onSubmit={submit}>
       <h2>Upload a recording</h2>
       <div className="form-grid">
         <div>
-          <label htmlFor="file">Audio or video file</label>
-          <input id="file" name="file" type="file" accept="audio/*,video/*" required />
+          <label htmlFor="file">Audio or video files</label>
+          <input id="file" name="file" type="file" accept="audio/*,video/*" multiple required onChange={(e) => { setFiles([...e.target.files!]); setErr(null); }} />
+          {files.length > 1 && <p className="small muted" style={{ margin: "4px 0 0" }}>{files.length} recordings, one meeting each. The details here apply to all of them.</p>}
         </div>
         <div>
+          <label htmlFor="started_at">When the meeting took place</label>
+          <input id="started_at" name="started_at" type="datetime-local" required defaultValue={`${isoDay(new Date())}T${new Date().toTimeString().slice(0, 5)}`} />
+          <p className="small muted" style={{ margin: "4px 0 0" }}>Deadlines such as “by Friday” are worked out from this date.</p>
+        </div>
+        {files.length < 2 && <div>
           <label htmlFor="title">Title (optional, we suggest one)</label>
           <input id="title" name="title" maxLength={300} />
-        </div>
+        </div>}
         <div>
           <label htmlFor="participants">Participants' emails, comma separated</label>
           <input id="participants" name="participants" placeholder={`ravi@${me.org.domain}, anita@${me.org.domain}`} />
@@ -58,10 +79,10 @@ function Upload({ me, onDone }: { me: Me; onDone: () => void }) {
         Everyone in this recording agreed to it being recorded, transcribed and summarised by AI.
       </label>
       <p className="small muted">Participants get read access and, if your organisation enables it, the notes by email.</p>
-      {err && <p className="error">{err}</p>}
+      {err && <p className="error" role="alert" style={{ whiteSpace: "pre-line" }}>{err}</p>}
       {sent !== null && <progress value={sent} max={100} aria-label="Upload progress" />}
       <button className="primary" disabled={sent !== null}>
-        {sent === null ? "Upload and create notes" : sent < 100 ? `Uploading, ${sent}%` : "Saving the recording…"}
+        {sent === null ? "Upload and create notes" : `${files.length > 1 ? `${now + 1} of ${files.length}: ` : ""}${sent < 100 ? `Uploading, ${sent}%` : "Saving the recording…"}`}
       </button>
     </form>
   );
@@ -152,7 +173,7 @@ export default function Meetings({ me }: { me: Me }) {
         {me.calendar_lost && (
           <p className="alert">The notetaker has lost access to your calendar, so it won't join new meetings. <A to="/calendar">Connect it again</A></p>
         )}
-        {drawer === "upload" && <Upload me={me} onDone={reload} />}
+        {drawer === "upload" && <Upload me={me} onDone={reload} close={() => setDrawer(null)} />}
         {drawer === "bot" && <SendBot me={me} onDone={reload} />}
         {(err || error) && <p className="error" role="alert">{err || error}</p>}
         {busy && <p className="muted" role="status">Looking through your meetings…</p>}

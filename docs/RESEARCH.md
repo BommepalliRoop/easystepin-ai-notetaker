@@ -63,8 +63,8 @@ What this implies:
 |---|---|---|---|
 | Deepgram Nova-3, pre-recorded, monolingual | $0.0043 / min | included | Read on the pricing page, 2026-12-11 |
 | **Deepgram Nova-3, multilingual** | **$0.0052 / min** (used) | included (pricing page, 2026-12-11); +$0.002/min applies to live streaming only | Code-switching via `language=multi` |
-| AssemblyAI Universal-3.5 Pro | $0.21 / h | +$0.02 / h standard, +$0.065 / h experimental | Price page captured 2026-11-02 |
-| AssemblyAI Universal-2 | $0.15 / h | +$0.02 / h | |
+| AssemblyAI STT 3.7 (`assemblyai-stt-3-7`) | $0.21 / h | +$0.02 / h | Key terms +$0.05 / h. Pricing page, 2026-12-11. Replaces Universal-3.5 Pro, which we first compared at the same price |
+| AssemblyAI Universal-2 | $0.15 / h | +$0.02 / h | Used only for languages 3.7 does not cover, such as Tamil and Telugu |
 | Sarvam Saaras v4, batch | ₹0.49 / min ($0.317 / h) | +₹0.10 / min ($0.065 / h) | 22 Indian languages and English; its FAQ adds 10% for detecting the language. ₹92.78 to the dollar, GST excluded. Read 2026-12-11 |
 | AssemblyAI (old blog) | $0.27 / h flat | | Outdated; ignored |
 | OpenAI gpt-4o-mini-transcribe | $0.003 / min | no | |
@@ -80,7 +80,7 @@ Sources: [Deepgram pricing](https://deepgram.com/pricing), [Cloudflare Nova-3 li
 [Sarvam data retention](https://docs.sarvam.ai/api/platform/data-retention),
 [Groq pricing](https://groq.com/pricing), [Groq whisper-large-v3-turbo](https://console.groq.com/docs/model/whisper-large-v3-turbo).
 
-**Conclusion:** use Deepgram Nova-3 multilingual or AssemblyAI Universal-3.5 Pro. Both have diarization and
+**Conclusion:** use Deepgram Nova-3 multilingual or AssemblyAI STT 3.7. Both have diarization and
 language detection, and both are wired in. AssemblyAI is about 26% cheaper at list price. Whisper-based
 options are 5-8× cheaper but have no speaker labels, and speaker attribution is scored, so they are a
 fallback only.

@@ -3,9 +3,11 @@
 Sources:
   Anthropic  - Claude API skill model table (cached 2026-11-03); cache read ~0.1x input
                (0.05x on Sonnet/Opus 5.5), 5-min cache write 1.25x, Batch API 50% off.
-  Deepgram   - deepgram.com/pricing (Nova-3 multilingual pre-recorded $0.0052/min, diarization included;
+  Deepgram   - deepgram.com/pricing (Nova-3 multilingual pre-recorded $0.0052/min, diarization included,
+               key terms +$0.0013/min;
                no separate rate shown for mip_opt_out. Checked 2026-12-11).
-  AssemblyAI - assemblyai.com/pricing (Universal-3.5 Pro $0.21/h, Universal-2 $0.15/h, diarization +$0.02/h).
+  AssemblyAI - assemblyai.com/pricing (AssemblyAI-STT-3.7 $0.21/h, Universal-2 $0.15/h, diarization +$0.02/h,
+               key terms +$0.05/h. Checked 2026-12-11).
   Sarvam     - docs.sarvam.ai pricing (batch with speakers Rs 0.59/min, GST excluded; its FAQ adds 10% of the Rs 0.49 base
                rate for detecting the language, which the pricing page doesn't mention). Checked 2026-12-11 at
                Rs 92.78 to the dollar (frankfurter.dev, 2026-12-10).
@@ -33,8 +35,11 @@ INR_PER_USD = 92.78
 # $ per audio minute.
 STT = {
     "deepgram:nova-3": 0.0052,
-    "assemblyai:universal-3.5-pro": (0.21 + 0.02) / 60,
+    "assemblyai:assemblyai-stt-3-7": (0.21 + 0.02) / 60,
     "assemblyai:universal-2": (0.15 + 0.02) / 60,
+    "deepgram:nova-3+terms": 0.0052 + 0.0013,  # +terms: the organisation has a list of company terms
+    "assemblyai:assemblyai-stt-3-7+terms": (0.21 + 0.02 + 0.05) / 60,
+    "assemblyai:universal-2+terms": (0.15 + 0.02 + 0.05) / 60,
     "sarvam:saaras:v4": 0.59 / INR_PER_USD,
     "sarvam:saaras:v4+detect": (0.59 + 0.049) / INR_PER_USD,
     "openai_compat:whisper-large-v3-turbo": 0.04 / 60,

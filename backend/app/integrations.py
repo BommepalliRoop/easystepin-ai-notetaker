@@ -132,7 +132,11 @@ def _recall(method: str, path: str, **kw) -> dict:
 def create_bot(meeting_url: str, consent_message: str, join_at: datetime | None = None) -> str:
     body = {"meeting_url": meeting_url, "bot_name": BOT_NAME,
             # Consent: the bot announces itself in chat as soon as it joins.
-            "chat": {"on_bot_join": {"send_to": "everyone", "message": consent_message}}}
+            "chat": {"on_bot_join": {"send_to": "everyone", "message": consent_message}},
+            # Sound only: no one's camera or shared screen is kept. We delete it ourselves; 7 days is the backstop (and free).
+            "recording_config": {"audio_mixed_mp3": {}, "video_mixed_mp4": None, "retention": {"type": "timed", "hours": 168}},
+            # Billed by the hour, and by default it would sit through an hour of silence. The minute is for someone who drops and rejoins.
+            "automatic_leave": {"everyone_left_timeout": {"timeout": 60}, "silence_detection": {"timeout": 900, "activate_after": 1200}}}
     if join_at and join_at > datetime.now(timezone.utc):  # already started: join now
         body["join_at"] = join_at.astimezone(timezone.utc).isoformat()
     return _recall("POST", "/bot/", json=body)["id"]
@@ -181,16 +185,30 @@ def bot_details(bot_id: str) -> dict:
     return _recall("GET", f"/bot/{bot_id}/")
 
 
-def joined_names(bot: dict) -> list[str]:
-    """Display names of everyone who was in the call. Platforms do not reveal their email addresses."""
-    names = []
+def _participant_data(bot: dict, kind: str) -> list[dict]:
+    out = []
     for rec in bot.get("recordings", []):
         data = ((rec.get("media_shortcuts") or {}).get("participant_events") or {}).get("data") or {}
-        if url := data.get("participants_download_url"):
+        if url := data.get(kind):
             r = httpx.get(url, timeout=60)  # presigned: no auth header
             r.raise_for_status()
-            names += [" ".join((p.get("name") or "").split())[:100] for p in r.json()]
-    return list(dict.fromkeys(n for n in names if n))
+            out += r.json()
+    return out
+
+
+def _display_name(p: dict) -> str:
+    return " ".join((p.get("name") or "").split())[:100]
+
+
+def joined_names(bot: dict) -> list[str]:
+    """Display names of everyone who was in the call. Platforms do not reveal their email addresses."""
+    return list(dict.fromkeys(n for p in _participant_data(bot, "participants_download_url") if (n := _display_name(p))))
+
+
+def speaker_timeline(bot: dict) -> list[tuple[str, float, float]]:
+    """Who the meeting showed as speaking, in seconds from the start of the recording."""
+    return [(n, t["start_timestamp"]["relative"], t["end_timestamp"]["relative"])
+            for t in _participant_data(bot, "speaker_timeline_download_url") if (n := _display_name(t["participant"])) not in ("", BOT_NAME)]
 
 
 def name_tokens(s: str) -> set[str]:
@@ -208,17 +226,45 @@ def same_person(name: str, person: dict) -> bool:
 
 def bot_recording_url(bot: dict) -> str | None:
     for rec in bot.get("recordings", []):
-        media = rec.get("media_shortcuts") or {}
-        for kind in ("audio_mixed", "video_mixed"):
-            url = ((media.get(kind) or {}).get("data") or {}).get("download_url")
-            if url:
-                return url
+        if url := (((rec.get("media_shortcuts") or {}).get("audio_mixed") or {}).get("data") or {}).get("download_url"):
+            return url
     return None
 
 
+# Recall.ai adds reasons without notice, so these match on part of the code. The first match wins.
+_WHY = [
+    (r"kicked", "The host removed the notetaker."),
+    (r"waiting_room", "Nobody let the notetaker in from the waiting room."),
+    (r"noone_joined", "Nobody else joined the meeting."),
+    (r"recording", "The host didn't allow the notetaker to record."),
+    (r"leave_call", "The notetaker was stopped before it recorded anything."),
+    (r"not_started", "The meeting hadn't started when the notetaker tried to join."),
+    (r"sign_in|sso|anonymous|authorized|organisation_restricted|not_invited", "This meeting only admits signed-in people. Ask the host to allow guests."),
+    (r"password", "The meeting link is missing its passcode."),
+    (r"registration", "This meeting needs registration, so the notetaker couldn't join."),
+    (r"link|not_found|meeting_ended", "The meeting link is no longer valid."),
+    (r"locked|full|blocked|knocking_disabled|not_accessible", "The meeting's settings kept the notetaker out."),
+]
+
+
+def why_no_recording(bot: dict) -> str | None:
+    """Why this bot will never have a recording, or None while there may still be one."""
+    past = bot.get("status_changes") or []
+    codes = {c["code"] for c in past}
+    if any((r.get("status") or {}).get("code") not in ("failed", "deleted") for r in bot.get("recordings") or []):
+        return None
+    # After a crash during a call, "done" still follows, with the part that was recorded.
+    if "done" not in codes and not ("fatal" in codes and "in_call_recording" not in codes):
+        return None
+    sub = next((c["sub_code"] for c in reversed(past) if c.get("sub_code")), None)
+    return next((text for rx, text in _WHY if sub and re.search(rx, sub)),
+                "The notetaker couldn't record this meeting." + (f" Reason given: {sub}" if sub else ""))
+
+
 def verify_svix(secret: str, headers, body: bytes, tolerance_s: int = 300) -> bool:
-    """Recall.ai signs webhooks with Svix: HMAC-SHA256 over "{id}.{timestamp}.{body}"."""
-    msg_id, ts, sigs = headers.get("webhook-id"), headers.get("webhook-timestamp"), headers.get("webhook-signature")
+    """Recall.ai signs webhooks with Svix: HMAC-SHA256 over "{id}.{timestamp}.{body}". Accounts from before
+    2025-12-15 get the same three headers under the svix- prefix."""
+    msg_id, ts, sigs = (headers.get(f"webhook-{k}") or headers.get(f"svix-{k}") for k in ("id", "timestamp", "signature"))
     if not (secret and msg_id and ts and sigs):
         return False
     try:

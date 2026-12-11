@@ -9,7 +9,7 @@ anything the transcript doesn't support is removed before anyone sees it.
 |---|---|
 | Teams / Meet / Zoom, automated joining and recording with consent | Recall.ai bot posts a consent message on joining; uploads require an explicit consent attestation (`integrations.py`, `worker.py`) |
 | One notetaker per meeting | However many attendees turn recording on, one bot joins and everyone invited shares one record; late invitees, reschedules and cancellations follow the calendar (`worker.py`) |
-| Transcription with speaker identification | AssemblyAI Universal, Deepgram Nova-3 or Sarvam Saaras (Indian languages), with diarization; names inferred only with evidence (`stt.py`, `notes.py`) |
+| Transcription with speaker identification | AssemblyAI STT 3.7, Deepgram Nova-3 or Sarvam Saaras (Indian languages), with diarization; names come from the meeting itself, or from speech only with evidence (`stt.py`, `notes.py`) |
 | Summaries, key points, action items (owner + deadline), decisions | One structured LLM call, then grounding validation in code (`notes.py`) |
 | Multilingual | STT auto-detects language and code-switching (Hindi-English); multilingual embeddings; notes in the meeting language or a fixed one; on-demand translation |
 | History, search, AI Q&A | Hybrid search (pgvector + Postgres full-text, fused with RRF) filtered by access rights; Q&A with validated citations (`search.py`) |
@@ -19,6 +19,8 @@ anything the transcript doesn't support is removed before anyone sees it.
 | **Beyond the brief:** who spoke when | Each meeting opens with a timeline of speakers, with every decision and action item pinned to the moment it was said. Selecting one jumps to that line |
 | **Beyond the brief:** tasks stay current | Tick off, reassign or correct action items on the meeting or in My tasks. People with view access can tick off only their own |
 | **Beyond the brief:** export | Word (with transcript and source times), print or PDF, and Markdown |
+| **Beyond the brief:** company terms | Admins list product, project and people's names once, so they are heard and spelled right |
+| **Beyond the brief:** honest about bad audio | Warns when a recording was hard to hear, refuses files without sound, says why a notetaker couldn't record, and lets the owner transcribe again in another language |
 | Calendar integration and scheduling | Microsoft Graph and Google Calendar sync; pick meetings to record; schedule Teams/Meet meetings |
 | SSO, RBAC, admin | Microsoft Entra ID and Google OIDC; org admin/member; meeting owner/editor/viewer; admin console |
 | Retention and privacy | Per-org audio and transcript retention, PII masking, external-sharing switch, audit log |
@@ -49,7 +51,13 @@ Its data is kept in `~/.cache/easystepin-notes-demo`; delete that folder to star
 
 ## Run for real
 
-Copy `.env.example` to `.env`, fill in the keys, then `docker compose up -d --build`.
+Copy `.env.example` to `.env`, fill in the keys, check them with the command below, then `docker compose up -d --build`.
+
+```bash
+.venv/bin/python scripts/check_keys.py
+```
+
+It makes one free call per service, says what is wrong or missing, and never shows a key.
 Full steps: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Tests and benchmark
@@ -60,7 +68,7 @@ Full steps: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 The suite runs against a real embedded Postgres with pgvector, real ffmpeg, and fake AI providers. It covers
 the full pipeline, access control across users and organisations, escalation, retention, consent, CSRF and
-admin guards.
+admin guards. [docs/SCENARIOS.md](docs/SCENARIOS.md) lists what can go right and wrong, what the app does, and the test for each.
 
 ```bash
 .venv/bin/python bench/run_bench.py --baseline
@@ -72,6 +80,7 @@ promise, corrected dates) and a Hindi-English call. They catch regressions; accu
 `scripts/sarvam_check.py` makes one real Sarvam call on the Hindi-English sample and prints the transcript.
 The benchmark reports WER, speaker accuracy, action-item and decision precision/recall, owner and due-date accuracy,
 items removed as unsupported, tokens, cost and time, plus the naive baseline for before/after.
+Add `--noise 10` to mix in background noise (20 = quiet office, 5 = very loud).
 `python bench/cost_model.py --from bench/results/<file>.json` turns those measurements into monthly costs.
 
 ```bash
@@ -89,8 +98,8 @@ backend/app/   config, models, ai (LLM gateway), stt, notes, search, security, i
 backend/tests/ end-to-end and unit tests
 bench/         benchmark harness, sample meeting, cost model
 web/src/       React UI (brand tokens at the top of styles.css)
-scripts/demo.py
-docs/          architecture, security, cost analysis, deployment, research notes (docs/RESEARCH.md),
+scripts/       demo.py (needs no keys), check_keys.py, sarvam_check.py
+docs/          scenarios, architecture, security, cost analysis, deployment, research notes (docs/RESEARCH.md),
                third-party licences and services (docs/THIRD_PARTY.md), team contributions (docs/CONTRIBUTIONS.md)
 ```
 

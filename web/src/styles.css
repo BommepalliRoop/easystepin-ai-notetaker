@@ -62,7 +62,7 @@ main > .wrap > .panel, main > .wrap > .note, main > .wrap > .alert, main > .wrap
 .band .sub a { color: #fff; }
 .band select { width: auto; }
 textarea.title { font: inherit; letter-spacing: inherit; color: inherit; border-color: transparent; background: transparent; padding: 2px 8px; margin: -3px -9px;
-  width: calc(100% + 18px); resize: none; field-sizing: content; display: block; }
+  width: calc(100% + 18px); resize: none; field-sizing: content; scrollbar-width: none; display: block; }
 textarea.title:hover { border-color: rgb(255 255 255 / .45); }
 .ask-bar { display: flex; gap: 8px; margin-top: 26px; background: #fff; border-radius: 12px; padding: 7px; }
 .ask-bar input { font-size: 18px; border-color: transparent; padding: 8px 12px; min-width: 0; }

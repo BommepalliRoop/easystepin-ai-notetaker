@@ -47,7 +47,7 @@ export function upload<T = any>(path: string, form: FormData, onProgress: (perce
   });
 }
 
-const message = (d: unknown, fallback: string) => (Array.isArray(d) ? d.map((x: any) => x.msg).join("; ") : String(d || fallback));
+const message = (d: unknown, fallback: string) => (Array.isArray(d) ? d.map((x: any) => x.msg.replace(/^Value error, /, "")).join("; ") : String(d || fallback));
 
 /** Load data for a component; `reload()` refetches. */
 export function useApi<T = any>(path: string | null, deps: unknown[] = []) {

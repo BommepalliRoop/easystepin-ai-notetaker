@@ -49,7 +49,7 @@ results, AI answers and administrators.
 
 | Data | Protection |
 |---|---|
-| Audio | Deleted after N days (default 7; 0 deletes it as soon as notes are ready). Never sent to the LLM. The compressed copy for STT is removed right after the STT call, even when that call fails. |
+| Audio | Deleted after N days (default 7; 0 deletes it as soon as notes are ready). Never sent to the LLM. Files without a meeting record, left by a crash, are deleted after a day. The compressed copy for STT is removed right after the STT call, even when that call fails. |
 | Transcripts | Deleted after N days (default 365); notes and summary are kept. Optional masking of emails, phone numbers, PAN, Aadhaar-shaped and card numbers before storage. |
 | OAuth refresh tokens | Encrypted with Fernet (AES-128-CBC + HMAC) using `FERNET_KEY`. |
 | LLM response cache | Contains meeting-derived text, so it is purged after 30 days. |
@@ -62,9 +62,9 @@ results, AI answers and administrators.
 
 | Vendor | Default | What we do |
 |---|---|---|
-| Recall.ai | Keeps the recording for its default retention period | Deleted as soon as the notes are ready, and when a meeting is deleted |
-| AssemblyAI | Keeps transcripts for 30 days and uploaded audio for 24-48 hours | Both deleted as soon as we have the transcript |
-| Deepgram | Keeps audio to improve its models | Opted out on every request (`mip_opt_out`). Its pricing page shows no different rate for this; confirm on the first invoice |
+| Recall.ai | Keeps the recording for its default retention period | Sound only: no camera or screen is recorded. Deleted as soon as the notes are ready, and when a meeting is deleted. Recall.ai deletes it after 7 days in any case |
+| AssemblyAI | Keeps transcripts for 30 days and uploaded audio for 24-48 hours, and may train on them | Both deleted as soon as we have the transcript. **Opt out of training in its dashboard**, which needs a paid plan: code can't do it |
+| Deepgram | Keeps audio to improve its models | Opted out on every request (`mip_opt_out`), and company terms are kept out of its usage log (`redact_usage`). Its pricing page shows no different rate for this; confirm on the first invoice |
 | Sarvam (optional) | Keeps data **indefinitely** until a workspace owner sets a retention period; its API has no way to delete a job | Nothing we can do in code. Before any real recording, set its Data policy for Model APIs to "No retention" (see DEPLOYMENT). We never switch to Sarvam on our own when another provider fails |
 
 Checked against the vendors' documentation on 2026-12-11, not yet against live accounts.
@@ -82,6 +82,8 @@ content in your network.
 - **Rate limits per user:** uploads 20 per minute, search 60 per minute, AI calls 30 per minute. Upload size is
   capped (`MAX_UPLOAD_MB`).
 - **Webhooks:** Recall.ai webhooks are verified with Svix HMAC signatures, with a 5-minute replay window.
+- **Uploaded files:** ffmpeg opens them with a fixed list of audio and video formats. Playlists, which can point to other
+  files or addresses, are refused.
 - **Validation:** all input passes through Pydantic models. SQL goes through SQLAlchemy only, with no string
   building. React escapes all output, and the app never uses `dangerouslySetInnerHTML`.
 - **Audit log:** sign-ins, uploads, shares, revocations, deletions, policy and user changes, bot scheduling and
@@ -91,7 +93,8 @@ content in your network.
 
 - **Hallucinated items:** every note item must cite transcript lines. Uncited or unsupported items are removed
   in code, and weakly supported items are flagged "check this" in the UI.
-- **Prompt injection in meetings:** someone could say "ignore your instructions" during a call. The model has
+- **Prompt injection in meetings:** someone could say "ignore your instructions" during a call. The model is told
+  the transcript is never an instruction, and titles and names can't break out of their line. It has
   no tools and no access to other data. Its output is schema-validated JSON, grounded against the
   transcript, and visible only to the meeting's own participants. The worst case is a wrong note in that
   one meeting, flagged by validation.

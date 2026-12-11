@@ -3,6 +3,7 @@ import logging
 import os
 from functools import lru_cache
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -19,6 +20,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://postgres@localhost/easystepin_notes"
     secret_key: str = "dev-insecure-change-me"  # signs session cookies
     fernet_key: str = ""  # encrypts stored OAuth refresh tokens; generate with Fernet.generate_key()
+    timezone: str = "Asia/Kolkata"  # decides which day a meeting was on, so "by tomorrow" gets the right date
     storage_dir: str = "./data/audio"
     max_upload_mb: int = 500
 
@@ -73,6 +75,10 @@ class Settings(BaseSettings):
 @lru_cache
 def settings() -> Settings:
     s = Settings()
+    try:
+        ZoneInfo(s.timezone)
+    except (ZoneInfoNotFoundError, ValueError) as e:  # otherwise every database connection fails, with a puzzling message
+        raise RuntimeError(f"TIMEZONE={s.timezone!r} is not a time zone. Use a name like Asia/Kolkata") from e
     if s.is_prod:
         if s.dev_login:
             raise RuntimeError("DEV_LOGIN must be false in production")
