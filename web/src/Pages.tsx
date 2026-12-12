@@ -78,11 +78,11 @@ export function AskPage() {
   );
 }
 
-type Task = { meeting_id: number; meeting: string; index: number; task: string; owner: string; due: string | null; due_text: string | null; mine: boolean; can_tick: boolean };
+export type Task = { meeting_id: number; meeting: string; index: number; task: string; owner: string; due: string | null; due_text: string | null; mine: boolean; can_tick: boolean };
 
-export function TasksPage() {
-  const { data, error } = useApi<Task[]>("/api/action-items");
-  const [done, setDone] = useState<Record<string, boolean>>({}); // stays on the page, so a wrong tick can be undone
+/** Open tasks, ticked off in place. A ticked one stays on the page, so a wrong tick can be undone. */
+export function TaskList({ tasks }: { tasks: Task[] }) {
+  const [done, setDone] = useState<Record<string, boolean>>({});
   const [err, setErr] = useState<string | null>(null);
   const key = (t: Task) => `${t.meeting_id}-${t.index}`;
   const tick = async (t: Task) => {
@@ -91,8 +91,9 @@ export function TasksPage() {
     try { await api(`/api/meetings/${t.meeting_id}/action-items/${t.index}`, { method: "PATCH", body: { was: t.task, done: v } }); }
     catch (x: any) { setErr(x.message); setDone((d) => ({ ...d, [key(t)]: !v })); }
   };
-  const list = (rows: Task[]) => (
-    <ul className="tasks">{rows.map((t) => (
+  return (<>
+    {err && <p className="error" role="alert">{err}</p>}
+    <ul className="tasks">{tasks.map((t) => (
       <li key={key(t)} className={`task ${done[key(t)] ? "done" : ""}`}>
         <input type="checkbox" checked={!!done[key(t)]} disabled={!t.can_tick} onChange={() => tick(t)} aria-label={`Mark “${t.task}” done`}
           title={t.can_tick ? undefined : "Only its owner or someone who can edit the meeting can tick this off"} />
@@ -106,19 +107,23 @@ export function TasksPage() {
         </div>
       </li>
     ))}</ul>
-  );
+  </>);
+}
+
+export function TasksPage() {
+  const { data, error } = useApi<Task[]>("/api/action-items");
   const mine = data?.filter((t) => t.mine) ?? [];
   const rest = data?.filter((t) => !t.mine) ?? [];
   return (
     <>
       <Band title="My tasks" sub="Open action items from your last 100 meetings." />
       <div className="wrap">
-        {(err || error) && <p className="error" role="alert">{err || error}</p>}
+        {error && <p className="error" role="alert">{error}</p>}
         <section className="day">
           <h2>Assigned to you</h2>
-          {data && (mine.length ? list(mine) : <p className="muted">Nothing open. Tasks appear here when someone gives you one in a meeting.</p>)}
+          {data && (mine.length ? <TaskList tasks={mine} /> : <p className="muted">Nothing open. Tasks appear here when someone gives you one in a meeting.</p>)}
         </section>
-        {rest.length > 0 && <section className="day"><h2>Assigned to others</h2>{list(rest)}</section>}
+        {rest.length > 0 && <section className="day"><h2>Assigned to others</h2><TaskList tasks={rest} /></section>}
       </div>
     </>
   );
@@ -128,7 +133,7 @@ export const Due = ({ due, done }: { due: string; done?: boolean }) => (
   overdue(due) && !done ? <span className="late">Overdue, was due {fmtDate(due)}</span> : <span>Due {fmtDate(due)}</span>
 );
 
-type Ev = { id: number; title: string; start: string; end: string; platform: string | null; join_url: string | null;
+export type Ev = { id: number; title: string; start: string; end: string; platform: string | null; join_url: string | null;
   record: boolean; meeting_id: number | null; attendees: number };
 
 export function CalendarPage({ me }: { me: Me }) {

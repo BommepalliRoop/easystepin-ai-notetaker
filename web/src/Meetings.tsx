@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, LANGS, fmtClock, fmtDate, fmtDay, fmtMinutes, fmtTime, isoDay, navigate, useApi } from "./api";
 import { A, Band, type Me } from "./App";
+import { greeting, Overview, useAhead } from "./Home";
 import { Answer, type QA } from "./Pages";
 import { STEP } from "./Progress";
 
@@ -113,6 +114,14 @@ export default function Meetings({ me, send }: { me: Me; send: Send }) {
   const [answer, setAnswer] = useState<QA | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const ahead = useAhead(me);
+  const ready = data?.filter((m) => m.status === "ready").length;
+  const seen = useRef(ready);
+
+  useEffect(() => { // a meeting that just finished can bring new tasks
+    if (seen.current !== undefined && ready !== seen.current) ahead.reloadTasks();
+    seen.current = ready;
+  }, [ready, ahead.reloadTasks]);
 
   useEffect(() => { // refresh while anything is still being processed
     if (!data?.some((m) => ["queued", "processing", "recording"].includes(m.status))) return;
@@ -151,7 +160,7 @@ export default function Meetings({ me, send }: { me: Me; send: Send }) {
 
   return (
     <>
-      <Band title="Meetings" sub="Everything you attended or that was shared with you."
+      <Band title={greeting(me)} sub={ahead.line || "Everything you attended or that was shared with you."}
         actions={<>
           <button className="ghost" onClick={() => setDrawer(drawer === "bot" ? null : "bot")} aria-expanded={drawer === "bot"}>Send notetaker</button>
           <button className="lime" onClick={() => setDrawer(drawer === "upload" ? null : "upload")} aria-expanded={drawer === "upload"}>Upload recording</button>
@@ -164,9 +173,6 @@ export default function Meetings({ me, send }: { me: Me; send: Send }) {
         </form>
       </Band>
       <div className="wrap">
-        {me.calendar_lost && (
-          <p className="alert">The notetaker has lost access to your calendar, so it won't join new meetings. <A to="/calendar">Connect it again</A></p>
-        )}
         {drawer === "upload" && <Upload me={me} send={send} close={() => setDrawer(null)} />}
         {drawer === "bot" && <SendBot me={me} onDone={reload} />}
         {(err || error) && <p className="error" role="alert">{err || error}</p>}
@@ -185,6 +191,7 @@ export default function Meetings({ me, send }: { me: Me; send: Send }) {
           </section>
         )}
 
+        {!hits && !answer && <Overview me={me} ahead={ahead} failed={data?.filter((m) => m.status === "failed" && m.role === "owner") ?? []} />}
         {data?.length === 0 && (
           <div className="empty">
             <h2>No meetings yet</h2>

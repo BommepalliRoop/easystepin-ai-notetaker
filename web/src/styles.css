@@ -176,6 +176,19 @@ main > .wrap.lift { padding-top: 0; }
 @media (min-width: 901px) { .pin:hover::after, .pin:focus-visible::after { display: block; } } /* on a phone, a tap goes straight to the line */
 .axis { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
+/* ---- home: what's ahead, above the meeting list */
+.overview { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; align-items: start; margin-bottom: 12px; }
+.box { border: 1px solid var(--line); border-top: 4px solid var(--blue); border-radius: 12px; padding: 16px 20px 18px; }
+.box:not(.needs, .today) { grid-column: span 2; } /* tasks need the room; on a phone the grid has one column */
+.box.needs { border-top-color: var(--coral); }
+.box.today { border-top-color: var(--lime); }
+.box h2 { font-size: 18px; margin-bottom: 6px; }
+.box li:not(.task) { padding: 10px 0; border-top: 1px solid var(--line); }
+.box .more { display: inline-block; margin-top: 10px; }
+.box p { margin: 6px 0 0; }
+.ev { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; align-items: baseline; }
+.ev .check { grid-column: 2; font-size: 15px; }
+
 /* ---- meeting page: notes beside the transcript */
 .split { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 44px; align-items: start; margin-top: 32px; }
 .notes section { margin-bottom: 36px; }
@@ -292,6 +305,8 @@ html:has(.login) { scrollbar-gutter: auto; }
   .mrow { grid-template-columns: 1fr; }
   .mmeta { flex-direction: row; flex-wrap: wrap; gap: 4px 16px; text-align: left; }
   .split { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .box:not(.needs, .today) { grid-column: auto; }
+  .box .tasks li:nth-child(n+4) { display: none; } /* three on a phone, so the meeting list isn't a screen away */
   .transcript { position: static; max-height: 70vh; }
   .ribbon { grid-template-columns: 96px minmax(0, 1fr); gap: 0 12px; }
   .panel { padding: 18px; }
