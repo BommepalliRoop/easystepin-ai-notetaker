@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { api, LANGS, fmtClock, fmtDate, fmtMinutes, fmtTime, navigate, useApi } from "./api";
-import { A, Band, type Me } from "./App";
+import { A, Band, ignore, type Me } from "./App";
 import { Status } from "./Meetings";
 import { Answer, Due, type QA } from "./Pages";
 import Player from "./Player";
@@ -41,6 +42,19 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
     const top = el.offsetTop - box.scrollTop;
     if (top < 0 || top + el.offsetHeight > box.clientHeight * 0.75) box.scrollTo({ top: el.offsetTop - box.clientHeight / 5 });
   }, [live, follow]);
+
+  useEffect(() => { // k plays or pauses, ← → skip 5 seconds; App has the other shortcuts
+    const on = (e: KeyboardEvent) => {
+      const a = audio.current, skip = e.key === "ArrowLeft" ? -5 : e.key === "ArrowRight" ? 5 : 0;
+      if (!a || ignore(e) || !(skip || e.key.toLowerCase() === "k")) return;
+      e.preventDefault();
+      if (skip) a.currentTime += skip;
+      else if (a.paused) a.play(); else a.pause();
+      setFollow(true);
+    };
+    addEventListener("keydown", on);
+    return () => removeEventListener("keydown", on);
+  }, []);
 
   useEffect(() => {
     if (!m || ["ready", "failed"].includes(m.status)) return;
@@ -196,7 +210,8 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
           {m.role === "owner" && inCall && (
             <button className="ghost" onClick={() => api(`/api/meetings/${m.id}/stop-bot`, { method: "POST" }).then(reload).catch(tell)}>Stop recording</button>
           )}
-          {m.role === "owner" && <button className="lime" onClick={() => setPanel(panel ? null : "share")} aria-expanded={panel === "share"}>Share</button>}
+          {m.role === "owner" && <button className="lime" onClick={() => setPanel(panel ? null : "share")} aria-expanded={panel === "share"}
+            aria-keyshortcuts={panel === "share" ? "Escape" : undefined}>Share</button>}
         </>} />
       <div className={`wrap ${notes && m.segments.length ? "lift" : ""}`}>
       {notes && m.segments.length > 0 && (
@@ -259,7 +274,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
               {notes.action_items.length === 0 && <p className="muted">No action items were agreed.</p>}
               <ul className="tasks">
                 {notes.action_items.map((a, i) => (editing === i && !translated ? (
-                  <TaskEdit key={i} a={a} speakers={speakers} name={name} onSave={(c) => saveTask(i, c)} onCancel={() => setEditing(null)} />
+                  <TaskEdit key={i} a={a} speakers={speakers} name={name} onSave={(c) => saveTask(i, c)} onCancel={() => { flushSync(() => setEditing(null)); document.getElementById(`edit${i}`)?.focus(); }} />
                 ) : (
                   <li key={i} className={`task ${a.done ? "done" : ""}`}>
                     <input type="checkbox" checked={!!(m.notes?.action_items[i] ?? a).done} disabled={!(canEdit || m.my_tasks.includes(i)) || !!translated} onChange={() => saveTask(i, { done: !a.done })} aria-label={`Mark “${a.task}” done`} />
@@ -268,7 +283,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
                       <div className="tmeta">
                         <span>{a.owner && speakers.includes(a.owner) && <span className="dot" style={{ background: color(a.owner) }} />}<b>{name(a.owner)}</b></span>
                         {a.due ? <Due due={a.due} done={a.done} /> : a.due_text && <span>Deadline as said: “{a.due_text}”</span>}
-                        {canEdit && !translated && <button className="link noprint" onClick={() => setEditing(i)} aria-label={`Edit “${a.task}”`}>Edit</button>}
+                        {canEdit && !translated && <button id={`edit${i}`} className="link noprint" onClick={() => setEditing(i)} aria-label={`Edit “${a.task}”`}>Edit</button>}
                       </div>
                     </div>
                   </li>
@@ -311,7 +326,9 @@ function TaskEdit({ a, speakers, name, onSave, onCancel }: { a: Action; speakers
   };
   return (
     <li>
-      <form className="panel edit" onSubmit={submit}>
+      <form className="panel edit" onSubmit={submit} onKeyDown={(e) => {
+        if (e.key === "Escape" && !e.nativeEvent.isComposing) { e.preventDefault(); onCancel(); } // so an open Share form stays open
+      }}>
         <label htmlFor="et">Task</label>
         <textarea id="et" name="task" defaultValue={a.task} required maxLength={1000} rows={2} autoFocus />
         <div className="form-grid">
@@ -320,7 +337,7 @@ function TaskEdit({ a, speakers, name, onSave, onCancel }: { a: Action; speakers
             <datalist id="owners">{speakers.map((t) => <option key={t} value={name(t)} />)}</datalist></div>
           <div><label htmlFor="ed">Due</label><input id="ed" name="due" type="date" defaultValue={a.due ?? ""} /></div>
         </div>
-        <div className="row"><button className="primary">Save task</button><button type="button" onClick={onCancel}>Cancel</button></div>
+        <div className="row"><button className="primary">Save task</button><button type="button" onClick={onCancel} aria-keyshortcuts="Escape">Cancel</button></div>
       </form>
     </li>
   );
