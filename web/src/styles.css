@@ -104,9 +104,13 @@ progress { display: block; width: 100%; height: 10px; margin: 4px 0 14px; accent
 .uploads > * { margin: 16px 0; }
 .uploads p { margin: 0; }
 .uploads progress, .uploads .row { margin: 8px 0; }
-.error, .alert { background: var(--coral-soft); border-left: 4px solid var(--coral); color: var(--ink); padding: 11px 16px; margin: 12px 0; }
-.note { background: var(--sky); padding: 11px 16px; border-left: 4px solid var(--blue); }
-.panel { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 24px; }
+.error, .alert { background: var(--coral-soft); color: var(--ink); padding: 11px 16px; margin: 12px 0; border-radius: 8px; }
+.note { background: var(--sky); padding: 11px 16px; border-radius: 8px; }
+/* boxes only where they do a job: content is a plain section under a thin line, a form you opened is tinted,
+   and the one white card is the timeline sitting on the blue band */
+.panel { border-top: 1px solid var(--line); padding-top: 20px; }
+.drawer, .edit { background: var(--sky); border: 0; border-radius: 8px; padding: 20px 24px; }
+.lift > .panel, .show .panel { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 24px; }
 .empty { padding: 56px 0; max-width: 56ch; color: var(--muted); }
 .empty h2 { color: var(--ink); }
 
@@ -119,9 +123,6 @@ progress { display: block; width: 100%; height: 10px; margin: 4px 0 14px; accent
 .steps { list-style: none; padding: 0; margin: 20px 0 22px; max-width: 620px; }
 .steps li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 2px 14px; position: relative; padding-bottom: 20px; }
 .steps li:last-child { padding-bottom: 0; }
-.steps li::after { content: ""; position: absolute; left: 12px; top: 30px; bottom: 4px; width: 2px; border-radius: 1px; background: var(--line); }
-.steps li:last-child::after { display: none; }
-.steps li.done::after { background: var(--lime); }
 .smark { width: 26px; height: 26px; border-radius: 50%; border: 2px solid #b7cde0; background: #fff; display: grid; place-items: center; font-size: 14px; font-weight: 600; }
 .done .smark { background: var(--lime); border-color: var(--lime); color: var(--ink); }
 .now .smark { border-color: var(--blue); }
@@ -133,10 +134,6 @@ progress { display: block; width: 100%; height: 10px; margin: 4px 0 14px; accent
 .stime { color: var(--muted); font-size: 15px; line-height: 26px; font-variant-numeric: tabular-nums; }
 .sdetail { grid-column: 2 / -1; color: var(--muted); font-size: 15px; }
 .failed .sdetail { color: var(--coral-ink); }
-@media (prefers-reduced-motion: no-preference) {
-  .now .smark { animation: beat 1.8s ease-out infinite; }
-  @keyframes beat { from { box-shadow: 0 0 0 0 rgb(15 82 186 / .35); } to { box-shadow: 0 0 0 10px rgb(15 82 186 / 0); } }
-}
 
 /* ---- lists grouped by day */
 .day { margin-bottom: 40px; }
@@ -177,15 +174,13 @@ main > .wrap.lift { padding-top: 0; }
 .axis { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* ---- home: what's ahead, above the meeting list */
-.overview { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; align-items: start; margin-bottom: 12px; }
-.box { border: 1px solid var(--line); border-top: 4px solid var(--blue); border-radius: 12px; padding: 16px 20px 18px; }
-.box:not(.needs, .today) { grid-column: span 2; } /* tasks need the room; on a phone the grid has one column */
-.box.needs { border-top-color: var(--coral); }
-.box.today { border-top-color: var(--lime); }
-.box h2 { font-size: 18px; margin-bottom: 6px; }
-.box li:not(.task) { padding: 10px 0; border-top: 1px solid var(--line); }
-.box .more { display: inline-block; margin-top: 10px; }
-.box p { margin: 6px 0 0; }
+/* plain sections like the meeting list below: a heading and thin lines, no cards */
+.overview { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 28px 48px; align-items: start; margin-bottom: 32px; }
+.overview > .due { grid-column: span 2; } /* tasks need the room; on a phone the grid has one column */
+.overview h2 { margin-bottom: 4px; }
+.overview li:not(.task) { padding: 12px 0; border-top: 1px solid var(--line); }
+.overview .more { display: inline-block; margin-top: 10px; }
+.overview p { margin: 6px 0 0; }
 .ev { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; align-items: baseline; }
 .ev .check { grid-column: 2; font-size: 15px; }
 
@@ -208,7 +203,7 @@ main > .wrap.lift { padding-top: 0; }
 .late { color: var(--coral-ink); font-weight: 500; }
 .edit { margin: 8px 0; padding: 14px 20px 20px; }
 .edit .row { margin-top: 16px; }
-.carry { background: var(--sky); padding: 20px 24px; border-radius: 12px; margin-top: 24px; }
+.carry { background: var(--sky); padding: 20px 24px; border-radius: 8px; margin-top: 24px; }
 .carry li { padding: 5px 0; }
 .carry a { display: inline-block; margin-top: 8px; }
 .low { text-decoration: underline dashed var(--coral); text-underline-offset: 4px; }
@@ -219,8 +214,8 @@ main > .wrap.lift { padding-top: 0; }
   min-height: 24px; padding: 0 7px; border-radius: 5px; margin-right: 3px; vertical-align: 1px; text-decoration: none; }
 .ref:hover { background: var(--blue); color: #fff; }
 
-.transcript { position: sticky; top: calc(var(--top) + 16px); max-height: calc(100vh - var(--top) - 32px); display: flex; flex-direction: column; padding: 0; overflow: hidden; }
-.transcript header { padding: 16px 20px 14px; border-bottom: 1px solid var(--line); }
+.transcript { position: sticky; top: calc(var(--top) + 16px); max-height: calc(100vh - var(--top) - 32px); display: flex; flex-direction: column; padding: 0; border: 0; overflow: hidden; }
+.transcript header { padding: 0 0 14px; border-bottom: 1px solid var(--line); }
 .transcript header h2 { margin: 0; }
 .player { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; }
 .player .play { width: 40px; padding: 0; justify-content: center; border-radius: 50%; background: var(--blue); border-color: var(--blue); color: #fff; flex: none; }
@@ -232,16 +227,16 @@ main > .wrap.lift { padding-top: 0; }
 .speeds button { min-height: 32px; padding: 0 10px; font-size: 14px; font-variant-numeric: tabular-nums; }
 .speeds button[aria-pressed="true"] { background: var(--lime); border-color: var(--lime); color: var(--ink); }
 .tbody { position: relative; overflow-y: auto; overscroll-behavior: contain; padding: 8px 12px 18px; }
-.seg { display: grid; grid-template-columns: 4px 1fr; gap: 13px; padding: 9px 8px; border-radius: 8px; transition: background .6s; }
+.seg { padding: 9px 12px; border-radius: 8px; transition: background .6s; }
 .seg { scroll-margin: calc(var(--top) + 8px) 0 80px; }
-.seg .bar { border-radius: 2px; }
+.seg .dot { margin-right: 7px; } /* the speaker's colour, as in the timeline legend */
 .seg .who2 { font-size: 15px; font-weight: 600; }
 .seg .when { font-size: 14px; font-weight: 400; color: var(--muted); margin-left: 10px; font-variant-numeric: tabular-nums; border: 0; background: none; padding: 0 2px; min-height: 24px; }
 .seg .when:hover { color: var(--blue); text-decoration: underline; }
 .seg .txt { font-family: var(--said); font-size: 17px; line-height: 1.55; }
 .seg.now { background: var(--sky); transition: none; }
 .seg.hit { background: var(--lime-soft); transition: none; }
-.back { position: sticky; bottom: 8px; margin: 8px auto 0; display: flex; border-radius: 20px; box-shadow: 0 4px 14px rgb(4 20 58 / .25); }
+.back { position: sticky; bottom: 8px; margin: 8px auto 0; display: flex; border-radius: 20px; }
 .answer .ref, .qa .ref { margin-left: 3px; }
 
 .qa { margin-bottom: 28px; }
@@ -305,12 +300,12 @@ html:has(.login) { scrollbar-gutter: auto; }
   .mrow { grid-template-columns: 1fr; }
   .mmeta { flex-direction: row; flex-wrap: wrap; gap: 4px 16px; text-align: left; }
   .split { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .box:not(.needs, .today) { grid-column: auto; }
-  .box .tasks li:nth-child(n+4) { display: none; } /* three on a phone, so the meeting list isn't a screen away */
+  .overview > .due { grid-column: auto; }
+  .overview .tasks li:nth-child(n+4) { display: none; } /* three on a phone, so the meeting list isn't a screen away */
   .transcript { position: static; max-height: 70vh; }
   .ribbon { grid-template-columns: 96px minmax(0, 1fr); gap: 0 12px; }
-  .panel { padding: 18px; }
-  .transcript.panel { padding: 0; }
+  .drawer, .edit, .lift > .panel { padding: 18px; }
+  .transcript { padding-top: 20px; border-top: 1px solid var(--line); }
   .tabs { gap: 18px; scrollbar-width: none; }
   .kpis { gap: 18px 24px; }
   .kpi { flex: 0 0 calc(50% - 12px); }

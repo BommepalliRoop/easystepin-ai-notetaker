@@ -37,14 +37,14 @@ export function Overview({ me, ahead, failed }: {
   const offerCalendar = !me.calendar_connected && !me.calendar_lost && me.auto_join !== "off";
   const boxes = [
     ahead.due.length > 0 && (
-      <section key="due" className="box">
+      <section key="due" className="due">
         <h2>Due soon</h2>
         <TaskList tasks={ahead.due.slice(0, 5)} />
         <A to="/tasks" className="more">Open all tasks</A>
       </section>
     ),
     (failed.length > 0 || me.calendar_lost) && (
-      <section key="needs" className="box needs">
+      <section key="needs">
         <h2>Needs you</h2>
         <ul>
           {me.calendar_lost && <li>The notetaker lost access to your calendar, so it won't join new meetings. <A to="/calendar">Connect it again</A></li>}
@@ -53,8 +53,8 @@ export function Overview({ me, ahead, failed }: {
       </section>
     ),
     (ahead.today.length > 0 || offerCalendar) && (
-      <section key="today" className="box today">
-        <h2>Today</h2>
+      <section key="today">
+        <h2>Later today</h2>
         {err && <p className="error" role="alert">{err}</p>}
         {me.calendar_connected ? (
           <ul>{ahead.today.map((e) => (

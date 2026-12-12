@@ -151,8 +151,8 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
         {m.transcript_purged && <p className="muted">The transcript was deleted under your organisation's retention policy. The notes are kept.</p>}
         {m.segments.map((s) => (
           <div key={s.id} id={`s${s.id}`} className={`seg ${hit === s.id ? "hit" : live === s.id ? "now" : ""}`} aria-current={live === s.id || undefined}>
-            <span className="bar" style={{ background: color(s.speaker) }} />
             <div>
+              <span className="dot" style={{ background: color(s.speaker) }} />
               <span className="who2">{name(s.speaker)}</span>
               <button className="when" onClick={() => audio.current && ((audio.current.currentTime = s.start), audio.current.play(), setFollow(true))}
                 aria-label={`Play from ${fmtClock(s.start)}`}>{fmtClock(s.start)}</button>
