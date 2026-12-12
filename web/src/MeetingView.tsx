@@ -3,6 +3,7 @@ import { api, LANGS, fmtClock, fmtDate, fmtMinutes, fmtTime, navigate, useApi } 
 import { A, Band, type Me } from "./App";
 import { Status } from "./Meetings";
 import { Answer, Due, type QA } from "./Pages";
+import Player from "./Player";
 import Progress, { type ProgressData } from "./Progress";
 import Ribbon, { color, type Pin, type Seg } from "./Ribbon";
 
@@ -30,6 +31,16 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
   const [editing, setEditing] = useState<number | null>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const playhead = useRef<HTMLDivElement>(null);
+  const [live, setLive] = useState<number | null>(null); // the line being played
+  const [follow, setFollow] = useState(true);
+
+  useEffect(() => { // keep the line being played in view, moving the transcript box only, and only when it's about to leave
+    const el = live != null && follow ? document.getElementById(`s${live}`) : null;
+    const box = el?.parentElement;
+    if (!el || !box) return;
+    const top = el.offsetTop - box.scrollTop;
+    if (top < 0 || top + el.offsetHeight > box.clientHeight * 0.75) box.scrollTo({ top: el.offsetTop - box.clientHeight / 5 });
+  }, [live, follow]);
 
   useEffect(() => {
     if (!m || ["ready", "failed"].includes(m.status)) return;
@@ -59,6 +70,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
       el.scrollIntoView({ block: "nearest" }); // moves the page only if the line is still out of sight
     }
     setHit(segId);
+    setFollow(true);
     setTimeout(() => setHit((h) => (h === segId ? null : h)), 2500);
     const s = segById.get(segId);
     if (s && audio.current) audio.current.currentTime = s.start;
@@ -84,6 +96,9 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
       setData((d) => d && { ...d, notes: { ...d.notes!, action_items: d.notes!.action_items.map((x, j) => (j === i ? a : x)) } });
     }).catch(tell);
   const speakers = [...new Set(m.segments.map((s) => s.speaker))];
+  const stop = () => { if (audio.current && !audio.current.paused) setFollow(false); }; // you scrolled away from the line being played
+  const made = notes && ([[notes.action_items.length, "task"], [notes.decisions.length, "decision"], [notes.open_questions.length, "open question"]] as const)
+    .filter(([n]) => n > 0).map(([n, w]) => `${n} ${w}${n > 1 ? "s" : ""}`).join(", ");
   const pins: Pin[] = [
     ...(notes?.decisions ?? []).map((d) => ({ kind: "decision" as const, seg: d.refs[0], text: d.text })),
     ...(notes?.action_items ?? []).map((a) => ({ kind: "task" as const, seg: a.refs[0], text: `${name(a.owner)}: ${a.task}` })),
@@ -126,23 +141,28 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
     <aside className="panel transcript" aria-label="Transcript">
       <header>
         <h2>Transcript</h2>
-        {m.has_audio && <audio ref={audio} controls preload="none" src={`/api/meetings/${m.id}/audio`} onTimeUpdate={(e) => {
-          if (playhead.current) playhead.current.style.left = `${(e.currentTarget.currentTime / Math.max(m.duration_s, 1)) * 100}%`;
+        {m.has_audio && <Player src={`/api/meetings/${m.id}/audio`} duration={m.duration_s} audio={audio} onTime={(t) => {
+          if (playhead.current) playhead.current.style.left = `${(t / Math.max(m.duration_s, 1)) * 100}%`;
+          setLive(m.segments.findLast((s) => s.start <= t)?.id ?? null);
         }} />}
       </header>
-      <div className="tbody">
+      <div className="tbody" onWheel={stop} onTouchMove={stop} onPointerDown={(e) => e.target === e.currentTarget && stop()}
+        onKeyDown={(e) => /^(Arrow(Up|Down)|Page(Up|Down)|Home|End)$/.test(e.key) && stop()}>
         {m.transcript_purged && <p className="muted">The transcript was deleted under your organisation's retention policy. The notes are kept.</p>}
         {m.segments.map((s) => (
-          <div key={s.id} id={`s${s.id}`} className={`seg ${hit === s.id ? "hit" : ""}`}>
+          <div key={s.id} id={`s${s.id}`} className={`seg ${hit === s.id ? "hit" : live === s.id ? "now" : ""}`} aria-current={live === s.id || undefined}>
             <span className="bar" style={{ background: color(s.speaker) }} />
             <div>
               <span className="who2">{name(s.speaker)}</span>
-              <button className="when" onClick={() => audio.current && ((audio.current.currentTime = s.start), audio.current.play())}
+              <button className="when" onClick={() => audio.current && ((audio.current.currentTime = s.start), audio.current.play(), setFollow(true))}
                 aria-label={`Play from ${fmtClock(s.start)}`}>{fmtClock(s.start)}</button>
               <div className="txt">{s.text}</div>
             </div>
           </div>
         ))}
+        {!follow && live != null && (
+          <button className="back primary" onClick={() => setFollow(true)}>Back to the line being played</button>
+        )}
       </div>
     </aside>
   );
@@ -161,6 +181,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
           <span>{fmtDate(m.started_at)}, {fmtTime(m.started_at)}</span>
           {m.duration_s > 0 && <span>{fmtMinutes(m.duration_s)}</span>}
           {m.participants.length > 0 && <span>{m.participants.length} participant{m.participants.length > 1 && "s"}</span>}
+          {made && <span>{made}</span>}
         </>}
         actions={<>
           {m.notes && (

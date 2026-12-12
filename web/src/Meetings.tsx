@@ -203,7 +203,7 @@ export default function Meetings({ me, send }: { me: Me; send: Send }) {
                 </div>
                 <div className="mmeta">
                   {m.status === "ready"
-                    ? <span className="counts"><b>{m.action_items}</b> {m.action_items === 1 ? "action" : "actions"}, <b>{m.decisions}</b> {m.decisions === 1 ? "decision" : "decisions"}</span>
+                    ? <span className="counts"><b>{m.action_items}</b> {m.action_items === 1 ? "task" : "tasks"}, <b>{m.decisions}</b> {m.decisions === 1 ? "decision" : "decisions"}</span>
                     : <Status s={m.status} step={m.step} />}
                   <span>{[PLATFORM[m.platform], fmtMinutes(m.duration_s)].filter(Boolean).join(", ")}</span>
                 </div>
