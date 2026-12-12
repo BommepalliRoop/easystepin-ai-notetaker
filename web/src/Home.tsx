@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, fmtTime, isoDay, overdue, useApi } from "./api";
-import { A, type Me } from "./App";
+import { A, notetakerOff, type Me } from "./App";
 import { TaskList, type Ev, type Task } from "./Pages";
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -34,7 +34,7 @@ export function Overview({ me, ahead, failed }: {
     api(`/api/calendar/${e.id}/record`, { body: { record: !e.record } }).then((r) => setErr(r.note ?? null)).catch((x) => setErr(x.message))
       .finally(ahead.reloadCal);
   };
-  const offerCalendar = !me.calendar_connected && !me.calendar_lost && me.auto_join !== "off";
+  const offerCalendar = !me.calendar_connected && !me.calendar_lost && !notetakerOff(me);
   const boxes = [
     ahead.due.length > 0 && (
       <section key="due" className="due">
@@ -63,7 +63,7 @@ export function Overview({ me, ahead, failed }: {
               <span>{e.meeting_id ? <A to={`/meetings/${e.meeting_id}`}>{e.title}</A> : e.title}</span>
               {e.platform && (
                 <label className="check">
-                  <input type="checkbox" checked={e.record} disabled={me.auto_join === "off"} onChange={() => record(e)}
+                  <input type="checkbox" checked={e.record} disabled={!!notetakerOff(me)} onChange={() => record(e)}
                     aria-label={`Send the notetaker to ${e.title}`} />
                   Notetaker
                 </label>

@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { api, LANGS, fmtClock, fmtDate, fmtDay, fmtMinutes, fmtTime, isoDay, navigate, useApi } from "./api";
-import { A, Band, type Me } from "./App";
+import { A, Band, notetakerOff, Wait, type Me } from "./App";
 import { greeting, Overview, useAhead } from "./Home";
 import { Answer, type QA } from "./Pages";
 import { STEP } from "./Progress";
+import { color } from "./Ribbon";
 
 type Row = { id: number; title: string; started_at: string; duration_s: number; status: string; platform: string;
-  summary: string; action_items: number; decisions: number; role: string; step: string | null };
+  summary: string; action_items: number; decisions: number; role: string; step: string | null; speakers: [string, string][] };
 const PAGE = 50; // the API's default page
 
 type Hit = { meeting_id: number; title: string; date: string; seg_from: number; start: number; text: string };
@@ -78,10 +79,17 @@ function Upload({ me, send, close }: { me: Me; send: Send; close: () => void }) 
   );
 }
 
+/** The searched words, marked in a result. */
+const marked = (text: string, q: string) => {
+  const words = q.trim().split(/\s+/).filter((w) => w.length > 2).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return words.length ? text.split(new RegExp(`(${words.join("|")})`, "gi")).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part)) : text;
+};
+
 function SendBot({ me, onDone }: { me: Me; onDone: () => void }) {
   const [url, setUrl] = useState("");
   const [err, setErr] = useState<string | null>(null);
-  if (me.auto_join === "off") return <p className="panel drawer muted">Your organisation has turned the meeting notetaker off.</p>;
+  const off = notetakerOff(me);
+  if (off) return <p className="panel drawer muted">{off}</p>;
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -134,19 +142,20 @@ export default function Meetings({ me, send }: { me: Me; send: Send }) {
     return () => removeEventListener("esn:uploaded", reload);
   }, [reload]);
 
-  const run = async (f: () => Promise<unknown>) => {
-    setBusy(true); setErr(null);
-    try { await f(); } catch (x: any) { setErr(x.message); } finally { setBusy(false); }
+  const [looking, setLooking] = useState(false); // search or Ask, not "Show older"
+  const run = async (f: () => Promise<unknown>, look = false) => {
+    setBusy(true); setLooking(look); setErr(null);
+    try { await f(); } catch (x: any) { setErr(x.message); } finally { setBusy(false); setLooking(false); }
   };
   const search = (e: React.FormEvent) => {
     e.preventDefault();
     setAnswer(null); setHits(null);
-    if (q.trim()) run(async () => setHits(await api(`/api/search?q=${encodeURIComponent(q)}`)));
+    if (q.trim()) run(async () => setHits(await api(`/api/search?q=${encodeURIComponent(q)}`)), true);
   };
   const ask = () => {
     if (q.trim().length < 2) return;
     setAnswer(null); setHits(null);
-    run(async () => setAnswer(await api("/api/ask", { body: { question: q } })));
+    run(async () => setAnswer(await api("/api/ask", { body: { question: q } })), true);
   };
   const showOlder = () => run(async () => {
     const rows = await api<Row[]>(`/api/meetings?limit=${PAGE}&offset=${data!.length + older.length}`);
@@ -176,22 +185,25 @@ export default function Meetings({ me, send }: { me: Me; send: Send }) {
         {drawer === "upload" && <Upload me={me} send={send} close={() => setDrawer(null)} />}
         {drawer === "bot" && <SendBot me={me} onDone={reload} />}
         {(err || error) && <p className="error" role="alert">{err || error}</p>}
-        {busy && <p className="muted" role="status">Looking through your meetings…</p>}
+        {looking && <p className="muted" role="status">Looking through your meetings…</p>}
+        {(hits || answer) && <button className="link" onClick={() => { setHits(null); setAnswer(null); setQ(""); }}>Back to your meetings</button>}
         {answer && <Answer qa={answer} />}
         {hits && (
           <section className="day">
             <h2>{hits.length ? "Search results" : "No matches in meetings you can access"}</h2>
+            {!hits.length && <p className="muted">Try fewer or different words, a person's name, or press Ask to put it as a question.</p>}
             {hits.map((h, i) => (
               <A key={i} to={`/meetings/${h.meeting_id}${h.seg_from >= 0 ? `#s${h.seg_from}` : ""}`} className="mrow">
                 <div className="mtime">{h.seg_from >= 0 ? fmtClock(h.start) : "Summary"}</div>
-                <div><div className="mtitle">{h.title}</div><div className="msum">{h.text}</div></div>
+                <div><div className="mtitle">{h.title}</div><div className="msum">{marked(h.text.replace(/^Summary of '.*?': /, ""), q)}</div></div>
                 <div className="mmeta">{fmtDate(h.date)}</div>
               </A>
             ))}
           </section>
         )}
 
-        {!hits && !answer && <Overview me={me} ahead={ahead} failed={data?.filter((m) => m.status === "failed" && m.role === "owner") ?? []} />}
+        {!hits && !answer && !looking && <Overview me={me} ahead={ahead} failed={data?.filter((m) => m.status === "failed" && m.role === "owner") ?? []} />}
+        {!data && !error && <Wait rows={4} />}
         {data?.length === 0 && (
           <div className="empty">
             <h2>No meetings yet</h2>
@@ -207,6 +219,9 @@ export default function Meetings({ me, send }: { me: Me; send: Send }) {
                 <div>
                   <div className="mtitle">{m.title}</div>
                   <div className="msum">{m.summary || (["ready", "failed"].includes(m.status) ? "" : "Notes will appear here when processing finishes.")}</div>
+                  {m.speakers.length > 0 && (
+                    <div className="mwho">{m.speakers.map(([t, n]) => <span key={t}><span className="dot" style={{ background: color(t) }} />{n}</span>)}</div>
+                  )}
                 </div>
                 <div className="mmeta">
                   {m.status === "ready"

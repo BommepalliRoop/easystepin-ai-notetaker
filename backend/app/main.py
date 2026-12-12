@@ -6,6 +6,7 @@ import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -91,6 +92,11 @@ def calendar_lost(request: Request, exc):
     return JSONResponse({"detail": "Your calendar was disconnected. Connect it again."}, 409)
 
 
+@app.exception_handler(integrations.NotSetUp)
+def not_set_up(request: Request, exc):
+    return JSONResponse({"detail": str(exc)}, 503)
+
+
 @app.exception_handler(httpx.HTTPError)
 def vendor_failed(request: Request, exc):
     log.error("outside service failed", exc_info=exc)
@@ -124,7 +130,8 @@ def me(user: User = Depends(current_user), db=Depends(get_db)):
             "org": {"name": org.name, "domain": org.domain},
             "calendar_connected": bool(user.refresh_token_enc),
             "calendar_lost": user.idp in ("microsoft", "google") and not user.refresh_token_enc, "auto_join": org.pol("auto_join"),
-            "consent_message": org.pol("consent_message"), "max_upload_mb": settings().max_upload_mb}
+            "consent_message": org.pol("consent_message"), "max_upload_mb": settings().max_upload_mb,
+            "notetaker_ready": bool(settings().recall_api_key)}
 
 
 # ------------------------------------------------------------------ meetings
@@ -147,7 +154,9 @@ def _meeting_row(m: Meeting, role: str) -> dict:
             "status": m.status, "platform": m.platform, "source": m.source, "role": role,
             "step": _step(m),
             "language": m.language, "summary": (n.get("summary") or "")[:280],
-            "action_items": len(n.get("action_items") or []), "decisions": len(n.get("decisions") or [])}
+            "action_items": len(n.get("action_items") or []), "decisions": len(n.get("decisions") or []),
+            # who spoke, by name, in the order the transcript numbers them: the list shows them in their speaker colours
+            "speakers": sorted(([t, v] for t, v in (m.speaker_map or {}).items() if v), key=lambda tv: int("0" + "".join(c for c in tv[0] if c.isdigit())))}
 
 
 @app.get("/api/meetings")
@@ -544,7 +553,7 @@ def export_md(mid: int, user: User = Depends(current_user), db=Depends(get_db)):
     m = meeting_for(db, user, mid)
     n, names = m.notes or {}, m.speaker_map or {}
     lines = [f"# {m.title}", f"_{m.started_at:%d %b %Y} · {round(m.duration_s / 60)} min_", "", "## Summary",
-             n.get("summary", ""), "", "## Action items"]
+             n.get("summary", ""), "", "## Tasks"]
     lines += [f"- [{'x' if a.get('done') else ' '}] **{names.get(a.get('owner'), a.get('owner')) or 'Unassigned'}**: {a['task']}"
               + (f" (due {a['due']})" if a.get("due") else f" (deadline as said: “{a['due_text']}”)" if a.get("due_text") else "")
               for a in n.get("action_items", [])]
@@ -742,7 +751,10 @@ def patch_user(uid: int, body: UserPatch, request: Request, admin: User = Depend
 
 @app.get("/api/admin/usage")
 def usage(days: int = Query(30, ge=1), admin: User = Depends(require_admin), db=Depends(get_db)):
-    since = now() - timedelta(days=min(days, 365))
+    days = min(days, 365)  # whole office days, today included, so the totals and the chart cover the same days
+    office = ZoneInfo(settings().timezone)
+    today = datetime.now(office).date()
+    since = datetime.combine(today - timedelta(days=days - 1), datetime.min.time(), office)
     w = (AIUsage.org_id == admin.org_id, AIUsage.created_at >= since)
     by = db.execute(select(AIUsage.task, AIUsage.provider, AIUsage.model, func.count(),
                            func.sum(AIUsage.input_tokens), func.sum(AIUsage.cache_read_tokens),
@@ -751,7 +763,7 @@ def usage(days: int = Query(30, ge=1), admin: User = Depends(require_admin), db=
                            func.avg(AIUsage.latency_ms), func.sum(case((AIUsage.local_cache_hit, 1), else_=0)))
                     .where(*w).group_by(AIUsage.task, AIUsage.provider, AIUsage.model)).all()
     day = func.date_trunc("day", AIUsage.created_at)
-    daily = db.execute(select(day, func.sum(AIUsage.cost_usd)).where(*w).group_by(day).order_by(day)).all()
+    spent = {d.date(): float(c or 0) for d, c in db.execute(select(day, func.sum(AIUsage.cost_usd)).where(*w).group_by(day))}
     mw = (Meeting.org_id == admin.org_id, Meeting.created_at >= since)
     hours = float(db.scalar(select(func.coalesce(func.sum(Meeting.duration_s), 0)).where(*mw, Meeting.status == "ready")) or 0) / 3600
     status = dict(db.execute(select(Meeting.status, func.count()).where(*mw).group_by(Meeting.status)).all())
@@ -765,7 +777,9 @@ def usage(days: int = Query(30, ge=1), admin: User = Depends(require_admin), db=
                       "cache_read_tokens": r[5] or 0, "cache_write_tokens": r[6] or 0, "output_tokens": r[7] or 0,
                       "audio_minutes": round((r[8] or 0) / 60, 1), "cost_usd": round(float(r[9] or 0), 4),
                       "avg_latency_ms": int(r[10] or 0), "local_cache_hits": r[11] or 0} for r in by],
-        "daily": [{"day": d.date().isoformat(), "cost_usd": round(float(c or 0), 4)} for d, c in daily],
+        # every day of the period, so quiet days show as gaps in the chart. The connection's time zone is the office's
+        "daily": [{"day": d.isoformat(), "cost_usd": round(spent.get(d, 0.0), 4)}
+                  for d in (today - timedelta(days=i) for i in range(days - 1, -1, -1))],
     }
 
 

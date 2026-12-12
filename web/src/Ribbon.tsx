@@ -50,7 +50,7 @@ export default function Ribbon({ segs, duration, pins, label, onJump, playhead }
         {playhead && <div className="playhead" ref={playhead} />}
       </div>
       {row("decision", "Decisions")}
-      {row("task", "Action items")}
+      {row("task", "Tasks")}
       <div />
       <div className="axis"><span>{fmtClock(0)}</span><span>{fmtClock(end)}</span></div>
     </div>

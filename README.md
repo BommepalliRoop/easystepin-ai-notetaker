@@ -14,13 +14,13 @@ anything the transcript doesn't support is removed before anyone sees it.
 | Multilingual | STT auto-detects language and code-switching (Hindi-English); multilingual embeddings; notes in the meeting language or a fixed one; on-demand translation |
 | History, search, AI Q&A | Hybrid search (pgvector + Postgres full-text, fused with RRF) filtered by access rights; Q&A with validated citations (`search.py`) |
 | Automated sharing | Notes emailed to owner or participants by policy; per-meeting sharing with viewer/editor roles |
-| **Beyond the brief:** still open from last time | Each meeting shows unfinished action items from the previous one in its series, for the same group of people, at no AI cost |
+| **Beyond the brief:** still open from last time | Each meeting shows unfinished tasks from the previous one in its series, for the same group of people, at no AI cost |
 | **Beyond the brief:** uninvited guests | The owner sees who joined without an invite and can share in one step. A display name never grants access |
-| **Beyond the brief:** who spoke when | Each meeting opens with a timeline of speakers, with every decision and action item pinned to the moment it was said. Selecting one jumps to that line |
-| **Beyond the brief:** tasks stay current | Tick off, reassign or correct action items on the meeting or in My tasks. People with view access can tick off only their own |
+| **Beyond the brief:** who spoke when | Each meeting opens with a timeline of speakers, with every decision and task pinned to the moment it was said. Selecting one jumps to that line |
+| **Beyond the brief:** tasks stay current | Tick off, reassign or correct tasks on the meeting or in My tasks. People with view access can tick off only their own |
 | **Beyond the brief:** live progress | While a recording is processed, its page shows each step as it happens: how many recordings are ahead, how much silence was removed, how long each step took, and where it stopped if it failed |
 | **Beyond the brief:** listen along | The transcript follows the recording as it plays, in a player in EasyStepIn colours with 1×, 1.5× and 2× speed. Scroll away and one button brings you back to the line being played |
-| **Beyond the brief:** home overview | The meeting list opens with what's ahead: tasks due within a week (ticked off in place), meetings that couldn't be processed, and today's meetings with their notetaker switch |
+| **Beyond the brief:** home overview | The meeting list opens with what's ahead: tasks due within a week (ticked off in place), meetings that couldn't be processed, and today's meetings with their notetaker switch. Each meeting in the list shows who spoke, in their timeline colours |
 | **Beyond the brief:** export | Word (with transcript and source times), print or PDF, and Markdown |
 | **Beyond the brief:** company terms | Admins list product, project and people's names once, so they are heard and spelled right |
 | **Beyond the brief:** honest about bad audio | Warns when a recording was hard to hear, refuses files without sound, says why a notetaker couldn't record, and lets the owner transcribe again in another language |

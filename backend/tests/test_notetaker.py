@@ -41,6 +41,8 @@ def cal(monkeypatch):
         time.sleep(0.05)  # widen the race window
         c.created.append(url)
         return f"bot{next(ids)}"
+    from app.config import settings
+    monkeypatch.setattr(settings(), "recall_api_key", "KEY-recall")  # the fake below counts as set up
     monkeypatch.setattr(integrations, "_token", lambda idp, token: (token, None))
     monkeypatch.setattr(integrations, "list_events", lambda idp, access, days=7: c.events.get(access, []))
     monkeypatch.setattr(integrations, "create_bot", create)
@@ -854,3 +856,32 @@ def test_no_free_notetaker_is_explained_and_tried_again(cal, db, monkeypatch):
     job = db.scalar(select(Job).where(Job.kind == "sync_calendars", Job.status == "queued"))
     assert job and job.run_after < now() + timedelta(seconds=40)  # the meeting is about to start: don't wait 10 minutes
     assert not meetings(db, "busy.com")  # no record without a notetaker
+
+
+def test_notetaker_not_set_up_says_so(monkeypatch):
+    """No Recall.ai key: say the notetaker isn't set up, not 'try again in a minute' (it never would work)."""
+    from app.config import settings
+    monkeypatch.setattr(settings(), "recall_api_key", "")
+    c = login("lead@nokey.test")
+    assert c.get("/api/me").json()["notetaker_ready"] is False
+    r = c.post("/api/meetings/bot", json={"meeting_url": "https://zoom.us/j/123456789"})
+    assert r.status_code == 503 and "isn't set up" in r.json()["detail"], r.text
+    with SessionLocal()() as db:  # nothing half-made is left behind
+        assert not db.scalar(select(Meeting).where(Meeting.meeting_url == "https://zoom.us/j/123456789"))
+    monkeypatch.setattr(settings(), "recall_api_key", "KEY-recall")
+    assert c.get("/api/me").json()["notetaker_ready"] is True
+
+
+def test_calendar_waits_for_the_notetaker_key(cal, monkeypatch):
+    """Sync with no key books nothing and logs nothing; the first sync after the key is added books the bot."""
+    from app.config import settings
+    monkeypatch.setattr(settings(), "recall_api_key", "")
+    (lead,), _ = team("waits.test", 1)
+    cal.events["p0@waits.test"] = [{"external_id": "w1", "title": "Plan", "start": now() + timedelta(hours=2),
+                                    "end": now() + timedelta(hours=3), "attendees": [],
+                                    "join_url": "https://zoom.us/j/555000111"}]
+    cal.sync(lead)
+    assert cal.created == []
+    monkeypatch.setattr(settings(), "recall_api_key", "KEY-recall")
+    cal.sync(lead)
+    assert cal.created == ["https://zoom.us/j/555000111"]

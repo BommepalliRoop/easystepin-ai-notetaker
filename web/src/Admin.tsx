@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, LANGS, fmtDate, fmtTime, useApi } from "./api";
-import { Band, type Me } from "./App";
+import { Band, Wait, type Me } from "./App";
 
 type Usage = { days: number; total_cost_usd: number; meeting_hours: number; cost_per_meeting_hour: number | null;
   meetings: Record<string, number>; success_rate: number | null;
@@ -20,7 +20,7 @@ export default function Admin({ me }: { me: Me }) {
   const [tab, setTab] = useState<"usage" | "policy" | "users" | "audit">("usage");
   return (
     <>
-      <Band title="Admin" sub={`${me.org.name}. Admins manage policy and people. They can't read meetings they weren't invited to.`} />
+      <Band title="Admin" sub={`Policy and people for ${me.org.name}. Admins can't read meetings they weren't invited to.`} />
       <div className="wrap">
       <div className="tabs" role="tablist">
         {(["usage", "policy", "users", "audit"] as const).map((t) => (
@@ -40,10 +40,12 @@ export default function Admin({ me }: { me: Me }) {
 
 function UsageTab() {
   const [days, setDays] = useState(30);
+  const [at, setAt] = useState<number | null>(null); // the day under the pointer
   const { data: u, error } = useApi<Usage>(`/api/admin/usage?days=${days}`);
   if (error) return <p className="error">{error}</p>;
-  if (!u) return null;
+  if (!u) return <Wait rows={4} />;
   const max = Math.max(...u.daily.map((d) => d.cost_usd), 0.0001);
+  const peak = u.daily.find((d) => d.cost_usd === max); // none when nothing was spent
   const llm = u.by_model.filter((r) => r.audio_minutes === 0);
   const inTok = llm.reduce((s, r) => s + r.input_tokens + r.cache_read_tokens + r.cache_write_tokens, 0);
   const cached = llm.reduce((s, r) => s + r.cache_read_tokens, 0);
@@ -60,14 +62,23 @@ function UsageTab() {
         <div className="kpi"><div className="v">{u.meeting_hours >= 1 ? `${u.meeting_hours.toFixed(1)} h` : `${Math.round(u.meeting_hours * 60)} min`}</div><div className="l">Meetings processed</div></div>
         <div className="kpi"><div className="v">{usd(u.cost_per_meeting_hour, 3)}</div><div className="l">Cost per meeting hour</div></div>
         <div className="kpi"><div className="v">{u.success_rate == null ? "–" : `${(u.success_rate * 100).toFixed(1)}%`}</div><div className="l">Processed without failure</div></div>
-        <div className="kpi"><div className="v">{inTok ? `${Math.round((cached / inTok) * 100)}%` : "–"}</div><div className="l">LLM input served from cache</div></div>
+        <div className="kpi"><div className="v">{inTok ? `${Math.round((cached / inTok) * 100)}%` : "–"}</div><div className="l">AI input reused from cache, billed at a fraction</div></div>
       </div>
       <div className="panel">
-        <h2>Daily cost{u.daily.length > 0 && <span className="muted small"> highest {usd(max)}</span>}</h2>
-        {u.daily.length === 0 ? <p className="muted">No AI usage in this period.</p> : (
-          <div className="chart"><div className="bars" role="img" aria-label={`Daily AI cost over the last ${u.days} days, peaking at ${usd(max)}`}>
-            {u.daily.map((d) => <div key={d.day} style={{ height: `${(d.cost_usd / max) * 100}%` }} title={`${fmtDate(d.day)}: ${usd(d.cost_usd, 4)}`} />)}
-          </div><div className="axis"><span>{fmtDate(u.daily[0].day)}</span>{u.daily.length > 1 && <span>{fmtDate(u.daily.at(-1)!.day)}</span>}</div></div>
+        <h2>Daily cost{peak && <span className="muted small" aria-live="polite">
+          {at != null && u.daily[at] ? `${fmtDate(u.daily[at].day)}: ${usd(u.daily[at].cost_usd, 4)}` : `highest ${usd(max)}, on ${fmtDate(peak.day)}`}
+        </span>}</h2>
+        {!peak ? <p className="muted">No AI usage in this period.</p> : (
+          <div className="chart" onMouseLeave={() => setAt(null)}>
+            <div className="bars" role="img" aria-label={`Daily AI cost over the last ${u.days} days, highest ${usd(max)} on ${fmtDate(peak.day)}`}>
+              {u.daily.map((d, i) => (
+                <div key={d.day} className={i === at ? "on" : undefined} onMouseEnter={() => setAt(i)}>
+                  <span style={{ height: `${(d.cost_usd / max) * 100}%` }} />
+                </div>
+              ))}
+            </div>
+            <div className="axis"><span>{fmtDate(u.daily[0].day)}</span><span>{fmtDate(u.daily.at(-1)!.day)}</span></div>
+          </div>
         )}
       </div>
       <div className="list" style={{ overflowX: "auto" }}>
@@ -94,7 +105,7 @@ function PolicyTab() {
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   if (error) return <p className="error">{error}</p>;
-  if (!p) return null;
+  if (!p) return <Wait rows={5} />;
   const set = <K extends keyof Policy>(k: K, v: Policy[K]) => { setData({ ...p, [k]: v }); setMsg(null); };
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -164,6 +175,7 @@ function UsersTab({ me }: { me: Me }) {
     <>
       {(error || err) && <p className="error">{error || err}</p>}
       <p className="small muted">People join by signing in with company SSO. Turning someone off signs them out on their next request.</p>
+      {!data && !error && <Wait />}
       <div className="list">
         <table>
           <thead><tr><th>Person</th><th>Role</th><th>Last sign-in</th><th>Access</th></tr></thead>
@@ -195,6 +207,7 @@ function AuditTab() {
   return (
     <>
       {error && <p className="error">{error}</p>}
+      {!data && !error && <Wait rows={5} />}
       <div className="list" style={{ overflowX: "auto" }}>
         <table>
           <thead><tr><th>When</th><th>Who</th><th>Action</th><th>On</th><th>Details</th></tr></thead>

@@ -64,6 +64,7 @@ def test_full_flow_and_access_control(wav, db):
     assert [d["text"] for d in m["notes"]["decisions"]] == ["Move the launch to the 15th of January"]
     assert m["quality"]["dropped"] == 1
     assert m["speaker_map"] == {"S1": "Anita"}
+    assert next(r for r in a.get("/api/meetings").json() if r["id"] == mid)["speakers"] == [["S1", "Anita"]]
     assert m["notes"]["action_items"][0]["owner"] == "S2" and m["notes"]["action_items"][0]["due"] == "2026-12-11"
     assert len(m["segments"]) == 4
 
@@ -201,6 +202,9 @@ def test_security_guards(wav):
     assert a.put("/api/admin/policy", json={"auto_join": "always"}).status_code == 422
     usage = a.get("/api/admin/usage").json()
     assert usage["total_cost_usd"] >= 0 and usage["by_model"]
+    days = [d["day"] for d in usage["daily"]]  # every day of the period, oldest first, quiet days at 0
+    assert len(days) == 30 and days == sorted(days) and len(set(days)) == 30
+    assert abs(sum(d["cost_usd"] for d in usage["daily"]) - usage["total_cost_usd"]) < 0.001  # no spending falls outside the chart
     assert any(e["action"] == "policy_update" for e in a.get("/api/admin/audit").json())
     r = a.get("/api/me")
     assert r.headers["x-frame-options"] == "DENY" and "content-security-policy" in r.headers

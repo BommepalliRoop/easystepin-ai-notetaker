@@ -36,7 +36,7 @@ def index_meeting(db, m: Meeting):
         n = m.notes
         rows.append((-1, -1, 0.0, f"Summary of '{m.title}': {n.get('summary', '')} Decisions: "
                      + "; ".join(d["text"] for d in n.get("decisions", []))
-                     + " Action items: " + "; ".join(a["task"] for a in n.get("action_items", []))))
+                     + " Tasks: " + "; ".join(a["task"] for a in n.get("action_items", []))))
     vecs = ai.embed([f"{m.title}. {r[3]}" for r in rows])
     db.add_all(Chunk(meeting_id=m.id, org_id=m.org_id, seg_from=a, seg_to=b, start=st, text=t, embedding=v)
                for (a, b, st, t), v in zip(rows, vecs))

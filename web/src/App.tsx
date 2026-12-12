@@ -10,8 +10,12 @@ import Ribbon, { color, type Seg } from "./Ribbon";
 export type Me = {
   id: number; email: string; name: string; role: "admin" | "member";
   org: { name: string; domain: string }; calendar_connected: boolean; calendar_lost: boolean; auto_join: string; consent_message: string;
-  max_upload_mb: number;
+  max_upload_mb: number; notetaker_ready: boolean;
 };
+/** Why the meeting notetaker can't be sent, or null when it can. */
+export const notetakerOff = (me: Me) => me.auto_join === "off" ? "Your organisation has turned the meeting notetaker off."
+  : !me.notetaker_ready ? "The meeting notetaker isn't set up yet: an administrator needs to add its key. Until then, upload a recording of the meeting."
+  : null;
 
 const Logo = () => <img src="/brand/logo.png" alt="EasyStepIn" width={480} height={168} />;
 
@@ -22,6 +26,11 @@ export function A({ to, children, ...rest }: { to: string; children: ReactNode; 
     </a>
   );
 }
+
+/** Grey lines where content is about to appear. Shown only if loading takes a moment; no shimmer. */
+export const Wait = ({ rows = 3 }: { rows?: number }) => (
+  <div className="wait" role="status" aria-label="Loading">{Array.from({ length: rows }, (_, i) => <span key={i} />)}</div>
+);
 
 /** The blue band at the top of every page. */
 export function Band({ title, sub, actions, children }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; children?: ReactNode }) {
@@ -73,7 +82,7 @@ function Login() {
       <div className="box">
         <Logo />
         <h1>Meeting notes you can check</h1>
-        <p className="muted">Sign in with your work account to see your meetings, decisions and action items.</p>
+        <p className="muted">Sign in with your work account to see your meetings, decisions and tasks.</p>
         <div className="sso">
           {p?.microsoft && <a className="btn primary" href="/auth/login/microsoft">Sign in with Microsoft</a>}
           {p?.google && <a className="btn" href="/auth/login/google">Sign in with Google</a>}
@@ -136,7 +145,8 @@ export default function App() {
   else if (path.startsWith("/ask")) page = <AskPage />;
   else if (path.startsWith("/calendar")) page = <CalendarPage me={me} />;
   else if (path.startsWith("/admin") && me.role === "admin") page = <Admin me={me} />;
-  else page = <Meetings me={me} send={uploads.send} />;
+  else if (path === "/" || path === "/meetings") page = <Meetings me={me} send={uploads.send} />;
+  else page = <Band title="Page not found" sub={<A to="/">Back to your meetings</A>} />;
 
   return (
     <>

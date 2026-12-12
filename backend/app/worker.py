@@ -494,7 +494,7 @@ def book_notetaker(db, u: User, org: Org, ev: CalendarEvent) -> bool:
         if db.get(MeetingAccess, (m.id, u.email)) is None:
             return False
         ev.meeting_id = m.id
-    elif ev.record:
+    elif ev.record and settings().recall_api_key:  # no key yet: the first sync after it's added books the bot
         schedule_bot(db, u, org, ev)
     db.flush()
     return True

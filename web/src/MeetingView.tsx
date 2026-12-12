@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, LANGS, fmtClock, fmtDate, fmtMinutes, fmtTime, navigate, useApi } from "./api";
-import { A, Band, type Me } from "./App";
+import { A, Band, Wait, type Me } from "./App";
 import { Status } from "./Meetings";
 import { Answer, Due, type QA } from "./Pages";
 import Player from "./Player";
@@ -54,7 +54,9 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [m?.segments.length]);
 
-  if (!m) return <Band title={error ? "This meeting can't be opened" : "Loading…"} sub={error && <>{error}. <A to="/">Back to your meetings</A></>} />;
+  if (!m) return error
+    ? <Band title="This meeting can't be opened" sub={<>{error}. <A to="/">Back to your meetings</A></>} />
+    : <><Band title="Opening the meeting…" /><div className="wrap"><Wait rows={6} /></div></>;
 
   const segById = new Map(m.segments.map((s) => [s.id, s]));
   const name = (tag: string | null) => (tag ? m.speaker_map[tag] || tag : "Unassigned");
@@ -88,8 +90,9 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
   const Low = ({ c }: { c?: string }) => (c === "low" ? <span className="lowtag" title="The cited transcript only partly supports this. Check it.">check this</span> : null);
 
   const tell = (x: Error) => setMsg(x.message);
+  const done = (text: string) => { setMsg(text); setTimeout(() => setMsg((x) => (x === text ? null : x)), 4000); }; // a confirmation fades; an error stays
   const save = (patch: Partial<Pick<Meeting, "title" | "speaker_map">>) =>
-    api(`/api/meetings/${m.id}`, { method: "PATCH", body: patch }).then(() => { setMsg(null); setData((d) => d && { ...d, ...patch }); }).catch(tell);
+    api(`/api/meetings/${m.id}`, { method: "PATCH", body: patch }).then(() => { done("Saved."); setData((d) => d && { ...d, ...patch }); }).catch(tell);
   const saveTask = (i: number, change: Partial<Action>) =>
     api<Action>(`/api/meetings/${m.id}/action-items/${i}`, { method: "PATCH", body: { was: m.notes!.action_items[i].task, ...change } }).then((a) => {
       setMsg(null); setEditing(null);
@@ -208,7 +211,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
         </div>
       )}
       {msg && <p className="note" role="status">{msg}</p>}
-      {panel === "share" && <Share m={m} me={me} onDone={() => { setPanel(null); reload(); }} />}
+      {panel === "share" && <Share m={m} me={me} onDone={(text) => { setPanel(null); reload(); done(text); }} onChange={reload} />}
 
       {m.status === "failed" && (<>
         {!notes && !!m.progress?.steps.length && <div className="panel"><h2>Creating your notes</h2><Progress m={m} /></div>}
@@ -255,8 +258,8 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
               )}
             </section>
             <section>
-              <h2>Action items</h2>
-              {notes.action_items.length === 0 && <p className="muted">No action items were agreed.</p>}
+              <h2>Tasks</h2>
+              {notes.action_items.length === 0 && <p className="muted">No tasks were agreed.</p>}
               <ul className="tasks">
                 {notes.action_items.map((a, i) => (editing === i && !translated ? (
                   <TaskEdit key={i} a={a} speakers={speakers} name={name} onSave={(c) => saveTask(i, c)} onCancel={() => setEditing(null)} />
@@ -350,15 +353,16 @@ function AskMeeting({ id, onCite }: { id: number; onCite: (seg: number) => void 
   );
 }
 
-function Share({ m, me, onDone }: { m: Meeting; me: Me; onDone: () => void }) {
+function Share({ m, me, onDone, onChange }: { m: Meeting; me: Me; onDone: (text: string) => void; onChange: () => void }) {
   const [emails, setEmails] = useState((m.uninvited ?? []).map((u) => u.suggest).filter(Boolean).join(", "));
   const [role, setRole] = useState("viewer");
   const [err, setErr] = useState<string | null>(null);
   const go = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await api(`/api/meetings/${m.id}/share`, { body: { emails: emails.split(/[,;\s]+/).filter(Boolean), role } });
-      onDone();
+      const list = emails.split(/[,;\s]+/).filter(Boolean);
+      await api(`/api/meetings/${m.id}/share`, { body: { emails: list, role } });
+      onDone(`Shared with ${list.length === 1 ? list[0] : `${list.length} people`}.`);
     } catch (x: any) { setErr(x.message); }
   };
   return (
@@ -381,7 +385,7 @@ function Share({ m, me, onDone }: { m: Meeting; me: Me; onDone: () => void }) {
           <tbody>{m.access.map((a) => (
             <tr key={a.email}><td>{a.email}</td><td>{a.role}</td>
               <td className="num">{a.role !== "owner" && (
-                <button className="link danger" type="button" onClick={() => api(`/api/meetings/${m.id}/access/${encodeURIComponent(a.email)}`, { method: "DELETE" }).then(onDone).catch((x) => setErr(x.message))}>Remove</button>
+                <button className="link danger" type="button" onClick={() => api(`/api/meetings/${m.id}/access/${encodeURIComponent(a.email)}`, { method: "DELETE" }).then(onChange).catch((x) => setErr(x.message))}>Remove</button>
               )}</td></tr>
           ))}</tbody>
         </table>
