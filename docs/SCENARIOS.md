@@ -14,6 +14,7 @@ Outside services are simulated in these tests. **What only real recordings and a
 | People are named | S1 and S2 get the names the meeting showed. From speech alone, only with a line that proves it | `test_speakers_get_the_names_the_meeting_showed`, `test_speaker_names_need_evidence` |
 | Hindi, Telugu and Hindi-English speech | Words stay whole in search and in the checks on the notes | `test_hindi_and_telugu_words_stay_whole` |
 | "When is the release?" across all meetings | An answer that cites the exact line, from meetings you can open only | `test_answers_across_meetings_cite_the_exact_line` |
+| Search for words someone said | Each result opens the line that says them, also inside a long turn | `test_search_opens_the_line_that_says_it` |
 | Tasks left over from last time | Shown on the next meeting of the same group only | `test_open_tasks_carry_over_only_within_the_same_group` |
 | Someone waits for their notes, or uploads ten recordings at once | Each step shows as it happens, with how many recordings are ahead and how much silence was removed. Each recording shows its file name until the notes give it a title | `test_progress_shows_each_step_while_it_happens`, `test_progress_shows_the_notetaker_recording_being_fetched` |
 | Download the notes | Word and Markdown. Print or PDF comes from the browser | `test_word_export` |
@@ -74,6 +75,7 @@ Jokes, "if we had time", declined requests, finished work and reversed decisions
 | A server stops in the middle of a meeting | Another one finishes it. A slow one is left alone | `test_dead_worker_is_detected_but_a_slow_one_is_left_alone` |
 | Two servers take the same meeting | Only one works on it | `test_two_workers_never_transcribe_the_same_meeting` |
 | Two people edit tasks at the same moment | Both changes are kept | `test_two_people_editing_tasks_at_once_keep_both_changes` |
+| Sign-in at Microsoft or Google is cancelled, too slow, refused or down | The sign-in page says which, instead of showing an error | `test_sign_in_trouble_comes_back_as_a_reason` |
 | A wrong or missing key or setting | `scripts/check_keys.py` says which one, without showing it | `test_key_checker_tells_right_from_wrong_and_prints_no_key`, `test_mistyped_time_zone_is_explained_at_start` |
 
 ## Someone tries something they shouldn't

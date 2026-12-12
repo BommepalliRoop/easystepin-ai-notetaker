@@ -2,6 +2,7 @@
 import json
 import logging
 import shutil
+import string
 import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
@@ -169,8 +170,35 @@ def list_meetings(limit: int = Query(50, ge=1), offset: int = Query(0, ge=0), us
 
 @app.get("/api/search")
 def search_meetings(q: str, meeting_id: int | None = None, user: User = Depends(current_user), db=Depends(get_db)):
+    if not q.strip():
+        return []
     rate_limit(("search", user.id), 60)
-    return search.search(db, user, q[:500], limit=20, meeting_id=meeting_id)
+    words = [w.strip(string.punctuation + "“”‘’…।") for w in q.casefold().split()]  # "quoted" or a question?
+    words = [w for w in words if len(w) > 2] or [w for w in words if w] or [q.casefold()]
+    out, seen = [], set()
+    for h in search.search(db, user, q[:500], limit=20, meeting_id=meeting_id):
+        if h["seg_from"] >= 0:  # a passage is several lines: the result opens the one with the words
+            names = db.get(Meeting, h["meeting_id"]).speaker_map or {}
+            said = lambda s: f"{names.get(s.speaker, s.speaker)}: {s.text}"
+            segs = db.scalars(select(Segment).where(Segment.meeting_id == h["meeting_id"],
+                                                    Segment.idx.between(h["seg_from"], h["seg_to"])).order_by(Segment.idx)).all()
+            if not segs:
+                continue  # being transcribed again: its lines are gone until then
+            # Substrings, not \b: Indic vowel signs break word boundaries. A word in most lines ("the") says little, in any
+            # language. No line has the words (found by meaning): the first
+            lines = [said(s).casefold() for s in segs]
+            weight = {w: 1 / n for w in words if (n := sum(w in t for t in lines))}
+            s = segs[max(range(len(segs)), key=lambda i: sum(v for w, v in weight.items() if w in lines[i]))]
+            if (h["meeting_id"], s.idx) in seen:
+                continue  # neighbouring passages share a line
+            seen.add((h["meeting_id"], s.idx))
+            key = max((w for w in weight if w in s.text.casefold()), key=weight.get, default="")
+            at = s.text.casefold().find(key) if key else 0
+            cut = s.text.rfind(" ", 0, at - 30) if at > 100 else -1  # a long turn: start near the words (2 lines show)
+            h |= {"line": s.idx, "line_start": s.start,
+                  "line_text": said(s) if cut <= 0 else f"{names.get(s.speaker, s.speaker)}: …{s.text[cut + 1:]}"}
+        out.append(h)
+    return out
 
 
 def _emails(raw: str | list | None) -> list[str]:

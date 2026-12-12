@@ -30,7 +30,7 @@ export default function Ribbon({ segs, duration, pins, label, onJump, playhead }
             const at = start.get(p.seg)! / end;
             return (
               <button key={i} type="button" className={`pin ${kind} ${at > 0.5 ? "left" : ""}`} style={{ left: `${at * 100}%` }}
-                data-tip={p.text} aria-label={`${p.text}. Said at ${fmtClock(start.get(p.seg)!)}`} onClick={() => onJump(p.seg)} />
+                data-tip={p.text} aria-label={`${p.text}${/[.!?]$/.test(p.text) ? "" : "."} Said at ${fmtClock(start.get(p.seg)!)}`} onClick={() => onJump(p.seg)} />
             );
           })}
         </div>

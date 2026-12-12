@@ -161,7 +161,7 @@ function PolicyTab() {
         </div>
       </div>
       {err && <p className="error">{err}</p>}
-      {msg && <p className="note" style={{ marginTop: 14 }}>{msg}</p>}
+      {msg && <p className="note" role="status" style={{ marginTop: 14 }}>{msg}</p>}
       <button className="primary" style={{ marginTop: 16 }}>Save policy</button>
     </form>
   );
@@ -190,7 +190,8 @@ function UsersTab({ me }: { me: Me }) {
               <td>{u.last_login ? `${fmtDate(u.last_login)}, ${fmtTime(u.last_login)}` : "Never"}</td>
               <td>
                 <label className="check">
-                  <input type="checkbox" checked={u.active !== false} disabled={u.id === me.id} onChange={(e) => patch(u.id, { active: e.target.checked })} />
+                  <input type="checkbox" checked={u.active !== false} disabled={u.id === me.id} onChange={(e) => patch(u.id, { active: e.target.checked })}
+                    aria-label={`Access for ${u.email}`} />
                   {u.active !== false ? "Active" : "Turned off"}
                 </label>
               </td>

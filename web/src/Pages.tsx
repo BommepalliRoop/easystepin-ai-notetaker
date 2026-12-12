@@ -37,6 +37,7 @@ export function Answer({ qa, onCite }: { qa: QA; onCite?: (c: Cite) => void }) {
 }
 
 export function AskPage() {
+  const { data: some } = useApi<unknown[]>("/api/meetings?limit=1"); // none yet: nothing to answer from
   const [q, setQ] = useState("");
   const [thread, setThread] = useState<{ q: string; a: QA }[]>([]);
   const [busy, setBusy] = useState(false);
@@ -59,7 +60,13 @@ export function AskPage() {
       </Band>
       <div className="wrap">
         {err && <p className="error" role="alert">{err}</p>}
-        {thread.length === 0 && (
+        {thread.length === 0 && some?.length === 0 && (
+          <div className="empty">
+            <h2>No meetings to ask about yet</h2>
+            <p>Answers come from your own meetings. <A to="/">Upload a recording or send the notetaker</A>, then ask here.</p>
+          </div>
+        )}
+        {thread.length === 0 && !!some?.length && (
           <div className="try">
             <h2>Try one of these</h2>
             {["What did we decide about the release date?", "What is still blocked, and on whom?", "Which questions were left open this week?"].map((x) => (
@@ -202,7 +209,7 @@ export function CalendarPage({ me }: { me: Me }) {
               <div className="mmeta">
                 {e.platform && (
                   <label className="check">
-                    <input type="checkbox" checked={e.record} disabled={!!off}
+                    <input type="checkbox" checked={e.record} disabled={!!off} aria-label={`Record ${e.title}`}
                       onChange={() => { setErr(null); run(api(`/api/calendar/${e.id}/record`, { body: { record: !e.record } }).then((r) => setErr(r.note))); }} />
                     Record
                   </label>

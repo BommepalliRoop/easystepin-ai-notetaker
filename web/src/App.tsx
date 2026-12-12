@@ -36,7 +36,19 @@ export const Wait = ({ rows = 3 }: { rows?: number }) => (
 /** Shortcuts are single keys, so they wait while you type in a field, hold Ctrl, Cmd or Alt, or read the shortcut list. */
 export const ignore = (e: KeyboardEvent) => e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.defaultPrevented
   || !!document.querySelector("dialog[open]")
-  || (e.key !== "Escape" && !!(e.target as Element).closest("input, textarea, select, [contenteditable]"));
+  || (e.key !== "Escape" && !!(e.target as Element).closest("input:not([type=checkbox]), textarea, select, [contenteditable]")); // a ticked task keeps focus
+
+/** Why the last sign-in at Microsoft or Google didn't work: the server sends people back with a code, read once. */
+const SIGNIN: Record<string, string> = {
+  cancelled: "Sign-in was cancelled. Try again when you're ready.",
+  expired: "That sign-in took too long or was started in another tab. Try again.",
+  domain: "That account isn't from an organisation that uses EasyStepIn Notes. Sign in with your work account.",
+  disabled: "Your account is turned off. Ask your administrator to turn it on again.",
+  unverified: "That account has no verified email address, so it can't be used to sign in.",
+  failed: "Sign-in didn't work. Try again in a minute, or tell your administrator.",
+};
+const signinNote: string | null = SIGNIN[new URLSearchParams(location.search).get("signin") ?? ""] ?? null;
+if (signinNote) history.replaceState(null, "", location.pathname); // a reload must not say it again
 
 const KEYS = [["/", "Search your meetings"], ["k", "Play or pause the recording"], ["← →", "Skip back or forward 5 seconds"],
   ["Esc", "Close the form you opened"], ["?", "Show these shortcuts"]];
@@ -76,7 +88,7 @@ const SAMPLE: Seg[] = [
 ].map(([s, start, end, text], id) => ({ id, speaker: `S${s}`, start, end, text }) as Seg);
 const NAMES: Record<string, string> = { S1: "Aman", S2: "Flo", S3: "Daniel" };
 
-function Login() {
+function Login({ note }: { note: string | null }) {
   const { data: p } = useApi<{ microsoft: boolean; google: boolean; dev: boolean }>("/auth/providers");
   const [email, setEmail] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -92,6 +104,7 @@ function Login() {
         <Logo />
         <h1>Meeting notes you can check</h1>
         <p className="muted">Sign in with your work account to see your meetings, decisions and tasks.</p>
+        {note && <p className="error" role="alert">{note}</p>}
         <div className="sso">
           {p?.microsoft && <a className="btn primary" href="/auth/login/microsoft">Sign in with Microsoft</a>}
           {p?.google && <a className="btn" href="/auth/login/google">Sign in with Google</a>}
@@ -137,6 +150,7 @@ export default function App() {
   const { data: me, loading, reload, setData } = useApi<Me>("/api/me");
   const uploads = useUploads();
   const help = useRef<HTMLDialogElement>(null);
+  const [note, setNote] = useState(signinNote); // signed in already: connecting a calendar is a sign-in too
   useEffect(() => {
     const out = () => setData(null);
     addEventListener("esn:signed-out", out);
@@ -162,7 +176,7 @@ export default function App() {
   }, []);
 
   if (loading && !me) return null;
-  if (!me) return <Login />;
+  if (!me) return <Login note={note} />;
 
   const current = (to: string) => (to === "/" ? path === "/" || path.startsWith("/meetings") : path.startsWith(to));
   const mid = path.match(/^\/meetings\/(\d+)/)?.[1];
@@ -196,6 +210,9 @@ export default function App() {
         </div>
       </header>
       {uploads.bar}
+      {note && (
+        <div className="wrap"><p className="error row" role="alert">{note}<button className="link" onClick={() => setNote(null)}>Dismiss</button></p></div>
+      )}
       <main id="main"><Catch key={path}>{page}</Catch></main>
       <dialog ref={help} className="drawer" aria-labelledby="keys">
         <h2 id="keys">Keyboard shortcuts</h2>

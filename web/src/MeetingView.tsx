@@ -22,6 +22,14 @@ type Meeting = { id: number; title: string; started_at: string; duration_s: numb
   uninvited?: { name: string; suggest: string | null }[];
   my_tasks: number[]; transcript_purged: boolean; consent: { method: string; by?: string } | null };
 
+/** A long title shows all its lines where the browser can't size a field to its text by itself (field-sizing).
+ * ponytail: measured on load and while typing only, not when the window is resized. */
+const grow = (t: HTMLTextAreaElement | null) => {
+  if (!t || CSS.supports("field-sizing", "content")) return;
+  t.style.height = "auto";
+  t.style.height = `${t.scrollHeight + t.offsetHeight - t.clientHeight}px`;
+};
+
 export default function MeetingView({ id, me }: { id: number; me: Me }) {
   const { data: m, error, reload, setData } = useApi<Meeting>(`/api/meetings/${id}`);
   const [translated, setTranslated] = useState<Notes | null>(null);
@@ -189,7 +197,8 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
       <img className="letterhead" src="/brand/logo.png" alt="EasyStepIn" />
       <Band
         title={canEdit
-          ? <textarea className="title" rows={1} aria-label="Meeting title" defaultValue={m.title} maxLength={300}
+          ? <textarea key={m.title} className="title" rows={1} aria-label="Meeting title" defaultValue={m.title} maxLength={300}
+              ref={grow} onInput={(e) => grow(e.currentTarget)} // key: the notes' title arrives while the page is open
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
               onBlur={(e) => e.target.value !== m.title && save({ title: e.target.value })} />
           : m.title}
@@ -379,7 +388,7 @@ function Share({ m, me, onDone, onChange }: { m: Meeting; me: Me; onDone: (text:
     try {
       const list = emails.split(/[,;\s]+/).filter(Boolean);
       await api(`/api/meetings/${m.id}/share`, { body: { emails: list, role } });
-      onDone(`Shared with ${list.length === 1 ? list[0] : `${list.length} people`}.`);
+      onDone(`Shared with ${list.length === 1 ? list[0] : `${list.length} people`}.${m.status === "ready" ? "" : " They can open the notes once they're ready."}`);
     } catch (x: any) { setErr(x.message); }
   };
   return (
@@ -394,7 +403,7 @@ function Share({ m, me, onDone, onChange }: { m: Meeting; me: Me; onDone: (text:
         <select aria-label="Access" value={role} onChange={(e) => setRole(e.target.value)}>
           <option value="viewer">Can view</option><option value="editor">Can edit</option>
         </select>
-        <button className="primary">Share and email notes</button>
+        <button className="primary">{m.status === "ready" ? "Share and email notes" : "Share"}</button>
       </div>
       {err && <p className="error">{err}</p>}
       {m.access && (
@@ -402,7 +411,7 @@ function Share({ m, me, onDone, onChange }: { m: Meeting; me: Me; onDone: (text:
           <tbody>{m.access.map((a) => (
             <tr key={a.email}><td>{a.email}</td><td>{a.role}</td>
               <td className="num">{a.role !== "owner" && (
-                <button className="link danger" type="button" onClick={() => api(`/api/meetings/${m.id}/access/${encodeURIComponent(a.email)}`, { method: "DELETE" }).then(onChange).catch((x) => setErr(x.message))}>Remove</button>
+                <button className="link danger" type="button" onClick={() => api(`/api/meetings/${m.id}/access/${encodeURIComponent(a.email)}`, { method: "DELETE" }).then(onChange).catch((x) => setErr(x.message))} aria-label={`Remove ${a.email}`}>Remove</button>
               )}</td></tr>
           ))}</tbody>
         </table>

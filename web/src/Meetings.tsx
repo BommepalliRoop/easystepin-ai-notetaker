@@ -10,7 +10,8 @@ type Row = { id: number; title: string; started_at: string; duration_s: number; 
   summary: string; action_items: number; decisions: number; role: string; step: string | null; speakers: [string, string][] };
 const PAGE = 50; // the API's default page
 
-type Hit = { meeting_id: number; title: string; date: string; seg_from: number; start: number; text: string };
+type Hit = { meeting_id: number; title: string; date: string; seg_from: number; text: string; // a passage, or the summary (seg_from -1)
+  line: number; line_start: number; line_text: string }; // the passage's line with the words: where the result opens
 
 const PLATFORM: Record<string, string> = { zoom: "Zoom", teams: "Teams", meet: "Google Meet", upload: "Upload" };
 const STATUS: Record<string, string> = { ready: "Ready", processing: "Processing", queued: "Waiting", recording: "Recording",
@@ -195,9 +196,9 @@ export default function Meetings({ me, send }: { me: Me; send: Send }) {
             <h2>{hits.length ? "Search results" : "No matches in meetings you can access"}</h2>
             {!hits.length && <p className="muted">Try fewer or different words, a person's name, or press Ask to put it as a question.</p>}
             {hits.map((h, i) => (
-              <A key={i} to={`/meetings/${h.meeting_id}${h.seg_from >= 0 ? `#s${h.seg_from}` : ""}`} className="mrow">
-                <div className="mtime">{h.seg_from >= 0 ? fmtClock(h.start) : "Summary"}</div>
-                <div><div className="mtitle">{h.title}</div><div className="msum">{marked(h.text.replace(/^Summary of '.*?': /, ""), q)}</div></div>
+              <A key={i} to={`/meetings/${h.meeting_id}${h.seg_from >= 0 ? `#s${h.line}` : ""}`} className="mrow">
+                <div className="mtime">{h.seg_from >= 0 ? fmtClock(h.line_start) : "Summary"}</div>
+                <div><div className="mtitle">{h.title}</div><div className="msum">{marked(h.seg_from >= 0 ? h.line_text : h.text.replace(/^Summary of '.*?': /, ""), q)}</div></div>
                 <div className="mmeta">{fmtDate(h.date)}</div>
               </A>
             ))}

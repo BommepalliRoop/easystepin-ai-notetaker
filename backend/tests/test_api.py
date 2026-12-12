@@ -5,14 +5,18 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+from authlib.integrations.base_client import MismatchingStateError, OAuthError
 
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select, update
 
-from app import ai, search, stt, worker
+from app import ai, search, security, stt, worker
 from app.config import settings
 from app.main import app
-from app.models import AIUsage, Job, Meeting, Segment, engine, now
+from app.models import AIUsage, Job, Meeting, Segment, User, engine, now
 from conftest import login, send
 
 TRANSCRIPT = [
@@ -496,3 +500,51 @@ def test_progress_shows_each_step_while_it_happens(wav, db, monkeypatch):
     drain(db)
     steps = a.get(f"/api/meetings/{bad}").json()["progress"]["steps"]
     assert [s for s, _ in steps] == ["preparing", "transcribing", "notes", "ready"]  # a new list, not the old one continued
+
+
+def test_search_opens_the_line_that_says_it(wav, db):
+    long = "We went through the onboarding screens one by one, and everyone liked the new layout. " * 2
+    stt.fake_segments = [
+        {"speaker": "S1", "start": 0.0, "end": 4.0, "text": "Hi everyone, I'm Anita. Let's review the Q1 launch plan."},
+        {"speaker": "S2", "start": 4.5, "end": 30.0, "text": long + "Then the payment crash came up again."},
+        {"speaker": "S1", "start": 31.0, "end": 34.0, "text": "I'll email the vendor about the API keys by Friday."},
+    ]
+    ai.fake_responder = notes_responder
+    a = login("sana@lines.com", "Sana")
+    mid = upload(a, wav).json()["id"]
+    drain(db)
+    find = lambda q: [h for h in a.get("/api/search", params={"q": q, "meeting_id": mid}).json() if h["seg_from"] >= 0]
+    assert a.get("/api/search", params={"q": "  "}).json() == []
+    [h] = find("vendor keys")  # one passage holds all three lines
+    assert (h["line"], h["line_start"], h["line_text"]) == (2, 31.0, "Anita: I'll email the vendor about the API keys by Friday.")
+    for q in ("payment crash", "What did we say about the payment crash?", '"payment crash"'):  # "the" is in every line
+        [h] = find(q)  # a long turn starts near the words, or two lines of it would hide them
+        assert h["line"] == 1 and h["line_text"].startswith("S2: …") and h["line_text"].endswith("the payment crash came up again.")
+    [h] = find("Anita")  # a name is in the line too
+    assert h["line"] == 0
+
+
+def test_sign_in_trouble_comes_back_as_a_reason(monkeypatch, db):
+    said = []
+
+    class Provider:  # Microsoft or Google, answering the way the case needs
+        async def authorize_access_token(self, request):
+            if isinstance(said[0], Exception):
+                raise said[0]
+            return said[0]
+    monkeypatch.setattr(security, "oauth", lambda: SimpleNamespace(create_client=lambda name: Provider()))
+    login("off@trouble.com")
+    db.execute(update(User).where(User.email == "off@trouble.com").values(active=False))
+    db.commit()
+    c = TestClient(app)
+    for provider, answer, reason in [
+        ("microsoft", OAuthError("access_denied"), "cancelled"), ("microsoft", MismatchingStateError(), "expired"),
+        ("google", httpx.ConnectError("down"), "failed"),
+        ("google", {"userinfo": {"email": "new@trouble.com", "email_verified": False}}, "unverified"),
+        ("microsoft", {"userinfo": {"email": "off@trouble.com"}}, "disabled"),
+    ]:
+        said[:] = [answer]
+        assert c.get(f"/auth/callback/{provider}", follow_redirects=False).headers["location"] == f"/?signin={reason}"
+    said[:] = [{"userinfo": {"email": "new@trouble.com", "name": "New"}}]
+    assert c.get("/auth/callback/microsoft", follow_redirects=False).headers["location"] == "/"
+    assert c.get("/api/me").json()["email"] == "new@trouble.com"

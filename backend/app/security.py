@@ -5,8 +5,11 @@ Access model
   * meeting role: owner | editor | viewer, stored per email in meeting_access. Participants get viewer.
   Admins do NOT get transcript access by virtue of being admins - content is need-to-know.
 """
+import logging
 from functools import lru_cache
 
+import httpx
+from authlib.integrations.base_client import OAuthError
 from authlib.integrations.starlette_client import OAuth
 from cryptography.fernet import Fernet
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -19,6 +22,10 @@ from .models import DEFAULT_POLICY, Meeting, MeetingAccess, Org, User, audit, ge
 
 ROLE_RANK = {"viewer": 1, "editor": 2, "owner": 3}
 router = APIRouter(prefix="/auth", tags=["auth"])
+log = logging.getLogger("auth")
+# Why a sign-in at Microsoft or Google didn't work, as a code the sign-in page puts into words
+REFUSED = {"Your email domain is not allowed": "domain", "Account disabled": "disabled", "Verified email required": "unverified"}
+STOPPED = {"access_denied": "cancelled", "mismatching_state": "expired"}
 
 
 # ------------------------------------------------------------------ crypto for stored OAuth tokens
@@ -145,7 +152,11 @@ async def login(provider: str, request: Request):
     client = oauth().create_client(provider)
     if client is None:
         raise HTTPException(404, "Provider not configured")
-    return await client.authorize_redirect(request, f"{settings().base_url}/auth/callback/{provider}")
+    try:
+        return await client.authorize_redirect(request, f"{settings().base_url}/auth/callback/{provider}")
+    except httpx.HTTPError as e:  # its sign-in details didn't load
+        log.warning("sign-in with %s failed: %s", provider, e)
+        return RedirectResponse("/?signin=failed")
 
 
 @router.get("/callback/{provider}")
@@ -153,12 +164,19 @@ async def callback(provider: str, request: Request, db=Depends(get_db)):
     client = oauth().create_client(provider)
     if client is None:
         raise HTTPException(404, "Provider not configured")
-    token = await client.authorize_access_token(request)
-    info = token.get("userinfo") or {}
-    email = info.get("email") or info.get("preferred_username")
-    if not email or (provider == "google" and not info.get("email_verified")):
-        raise HTTPException(403, "Verified email required")
-    sign_in(db, request, email, info.get("name", ""), provider, token.get("refresh_token"))
+    # The browser arrives here from Microsoft or Google: whatever went wrong, it lands on a page that says so, not on an error
+    try:
+        token = await client.authorize_access_token(request)
+        info = token.get("userinfo") or {}
+        email = info.get("email") or info.get("preferred_username")
+        if not email or (provider == "google" and not info.get("email_verified")):
+            raise HTTPException(403, "Verified email required")
+        sign_in(db, request, email, info.get("name", ""), provider, token.get("refresh_token"))
+    except (OAuthError, httpx.HTTPError) as e:  # cancelled, came back too late, or the provider didn't answer
+        log.warning("sign-in with %s failed: %s", provider, e)
+        return RedirectResponse(f"/?signin={STOPPED.get(getattr(e, 'error', None), 'failed')}")
+    except HTTPException as e:
+        return RedirectResponse(f"/?signin={REFUSED.get(e.detail, 'failed')}")
     return RedirectResponse("/")
 
 
