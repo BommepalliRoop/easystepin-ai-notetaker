@@ -3,6 +3,7 @@ import { api, LANGS, fmtClock, fmtDate, fmtMinutes, fmtTime, navigate, useApi } 
 import { A, Band, type Me } from "./App";
 import { Status } from "./Meetings";
 import { Answer, Due, type QA } from "./Pages";
+import Progress, { type ProgressData } from "./Progress";
 import Ribbon, { color, type Pin, type Seg } from "./Ribbon";
 
 type Item = { text: string; refs: number[]; confidence?: string };
@@ -11,6 +12,7 @@ type Action = { task: string; owner: string | null; due: string | null; due_text
 type Notes = { title: string; summary: string; key_points: Item[]; decisions: Item[]; action_items: Action[];
   open_questions: Item[]; language?: string };
 type Meeting = { id: number; title: string; started_at: string; duration_s: number; status: string; platform: string;
+  source: string; step: string | null; progress: ProgressData | null; ahead: number | null; now: string;
   role: "owner" | "editor" | "viewer"; notes: Notes | null; speaker_map: Record<string, string>; segments: Seg[];
   participants: { email: string; name: string }[]; access?: { email: string; role: string }[]; error: string | null;
   quality: { dropped: number; low_support: number } | null; escalated: boolean; has_audio: boolean; unclear: boolean;
@@ -47,6 +49,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
   const name = (tag: string | null) => (tag ? m.speaker_map[tag] || tag : "Unassigned");
   const canEdit = m.role !== "viewer";
   const notes = translated ?? m.notes;
+  const inCall = m.status === "recording" && m.step !== "fetching"; // after the call, the recording is being fetched
 
   function jump(segId: number) {
     const el = document.getElementById(`s${segId}`);
@@ -154,7 +157,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
               onBlur={(e) => e.target.value !== m.title && save({ title: e.target.value })} />
           : m.title}
         sub={<>
-          {m.status !== "ready" && <Status s={m.status} />}
+          {m.status !== "ready" && <Status s={m.status} step={m.step} />}
           <span>{fmtDate(m.started_at)}, {fmtTime(m.started_at)}</span>
           {m.duration_s > 0 && <span>{fmtMinutes(m.duration_s)}</span>}
           {m.participants.length > 0 && <span>{m.participants.length} participant{m.participants.length > 1 && "s"}</span>}
@@ -169,7 +172,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
           {m.notes && <a className="btn ghost" href={`/api/meetings/${m.id}/export.docx`} download>Word</a>}
           {m.notes && <button className="ghost" onClick={() => window.print()}>Print or PDF</button>}
           {m.notes && <a className="btn ghost" href={`/api/meetings/${m.id}/export.md`} download={`${m.title}.md`}>Text</a>}
-          {m.role === "owner" && m.status === "recording" && (
+          {m.role === "owner" && inCall && (
             <button className="ghost" onClick={() => api(`/api/meetings/${m.id}/stop-bot`, { method: "POST" }).then(reload).catch(tell)}>Stop recording</button>
           )}
           {m.role === "owner" && <button className="lime" onClick={() => setPanel(panel ? null : "share")} aria-expanded={panel === "share"}>Share</button>}
@@ -187,16 +190,18 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
       {panel === "share" && <Share m={m} me={me} onDone={() => { setPanel(null); reload(); }} />}
 
       {m.status === "failed" && (<>
+        {!notes && !!m.progress?.steps.length && <div className="panel"><h2>Creating your notes</h2><Progress m={m} /></div>}
         <p className="error">{m.error}</p>
         {!notes && <div className="split"><div className="notes">{manage}</div>{m.segments.length > 0 && transcript}</div>}
       </>)}
       {!["ready", "failed"].includes(m.status) && (
         <div className="panel">
-          <h2>{m.status === "recording" ? "Recording in progress" : m.status === "scheduled" ? "Notetaker scheduled" : "Creating your notes"}</h2>
+          <h2>{inCall ? "Recording in progress" : m.status === "scheduled" ? "Notetaker scheduled" : "Creating your notes"}</h2>
+          <Progress m={m} />
           <p className="muted">
-            {m.status === "recording" ? "The notetaker is in the meeting. Notes are created automatically when it ends."
+            {inCall ? "The notetaker is in the meeting. Notes are created automatically when it ends."
               : m.status === "scheduled" ? "The notetaker will join when the meeting starts."
-              : "Transcribing and summarising. This page updates by itself when the notes are ready."}
+              : "You can leave this page. The meeting list shows when it's done."}
           </p>
         </div>
       )}

@@ -90,6 +90,7 @@ class Meeting(Base):
     speaker_map: Mapped[dict] = mapped_column(JSONType, default=dict)  # {"S1": "Priya Sharma"}
     notes: Mapped[dict | None] = mapped_column(JSONType)
     notes_meta: Mapped[dict | None] = mapped_column(JSONType)  # model, dropped items, escalated...
+    progress: Mapped[dict | None] = mapped_column(JSONType)  # {"steps": [[step, started_at]], "audio_s", "speech_s", "reused", "economy"}
     consent: Mapped[dict | None] = mapped_column(JSONType)  # {"by","at","method","text"}
     bot_id: Mapped[str | None] = mapped_column(String(100), index=True)
     shared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -2,19 +2,20 @@ import { useEffect, useState } from "react";
 import { api, LANGS, fmtClock, fmtDate, fmtDay, fmtMinutes, fmtTime, isoDay, navigate, useApi } from "./api";
 import { A, Band, type Me } from "./App";
 import { Answer, type QA } from "./Pages";
+import { STEP } from "./Progress";
 
 type Row = { id: number; title: string; started_at: string; duration_s: number; status: string; platform: string;
-  summary: string; action_items: number; decisions: number; role: string };
+  summary: string; action_items: number; decisions: number; role: string; step: string | null };
 const PAGE = 50; // the API's default page
 
 type Hit = { meeting_id: number; title: string; date: string; seg_from: number; start: number; text: string };
 
 const PLATFORM: Record<string, string> = { zoom: "Zoom", teams: "Teams", meet: "Google Meet", upload: "Upload" };
-const STATUS: Record<string, string> = { ready: "Ready", processing: "Processing", queued: "Queued", recording: "Recording",
+const STATUS: Record<string, string> = { ready: "Ready", processing: "Processing", queued: "Waiting", recording: "Recording",
   scheduled: "Scheduled", failed: "Failed" };
 
-export function Status({ s }: { s: string }) {
-  return <span className={`pill ${s}`}>{STATUS[s] ?? s}</span>;
+export function Status({ s, step }: { s: string; step?: string | null }) {
+  return <span className={`pill ${s}`}>{(step && STEP[step]) || STATUS[s] || s}</span>;
 }
 
 export type Send = (files: File[], details: object) => void;
@@ -203,7 +204,7 @@ export default function Meetings({ me, send }: { me: Me; send: Send }) {
                 <div className="mmeta">
                   {m.status === "ready"
                     ? <span className="counts"><b>{m.action_items}</b> {m.action_items === 1 ? "action" : "actions"}, <b>{m.decisions}</b> {m.decisions === 1 ? "decision" : "decisions"}</span>
-                    : <Status s={m.status} />}
+                    : <Status s={m.status} step={m.step} />}
                   <span>{[PLATFORM[m.platform], fmtMinutes(m.duration_s)].filter(Boolean).join(", ")}</span>
                 </div>
               </A>

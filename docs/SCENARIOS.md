@@ -15,6 +15,7 @@ Outside services are simulated in these tests. **What only real recordings and a
 | Hindi, Telugu and Hindi-English speech | Words stay whole in search and in the checks on the notes | `test_hindi_and_telugu_words_stay_whole` |
 | "When is the release?" across all meetings | An answer that cites the exact line, from meetings you can open only | `test_answers_across_meetings_cite_the_exact_line` |
 | Tasks left over from last time | Shown on the next meeting of the same group only | `test_open_tasks_carry_over_only_within_the_same_group` |
+| Someone waits for their notes, or uploads ten recordings at once | Each step shows as it happens, with how many recordings are ahead and how much silence was removed. Each recording shows its file name until the notes give it a title | `test_progress_shows_each_step_while_it_happens`, `test_progress_shows_the_notetaker_recording_being_fetched` |
 | Download the notes | Word and Markdown. Print or PDF comes from the browser | `test_word_export` |
 
 ## Disturbances in the recording

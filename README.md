@@ -18,6 +18,7 @@ anything the transcript doesn't support is removed before anyone sees it.
 | **Beyond the brief:** uninvited guests | The owner sees who joined without an invite and can share in one step. A display name never grants access |
 | **Beyond the brief:** who spoke when | Each meeting opens with a timeline of speakers, with every decision and action item pinned to the moment it was said. Selecting one jumps to that line |
 | **Beyond the brief:** tasks stay current | Tick off, reassign or correct action items on the meeting or in My tasks. People with view access can tick off only their own |
+| **Beyond the brief:** live progress | While a recording is processed, its page shows each step as it happens: how many recordings are ahead, how much silence was removed, how long each step took, and where it stopped if it failed |
 | **Beyond the brief:** export | Word (with transcript and source times), print or PDF, and Markdown |
 | **Beyond the brief:** company terms | Admins list product, project and people's names once, so they are heard and spelled right |
 | **Beyond the brief:** honest about bad audio | Warns when a recording was hard to hear, refuses files without sound, says why a notetaker couldn't record, and lets the owner transcribe again in another language |

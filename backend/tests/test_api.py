@@ -7,7 +7,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 
 from app import ai, search, stt, worker
 from app.config import settings
@@ -411,3 +411,84 @@ def test_company_terms_reach_speech_to_text_and_the_notes(wav, db, monkeypatch):
         a.put("/api/admin/policy", json=pol)
     assert heard == [["EasyStepIn", "Kafka"]] and "KNOWN TERMS: EasyStepIn; Kafka" in read[0]
     assert a.get(f"/api/meetings/{mid}").json()["unclear"] is True  # the recording was hard to hear, so say it
+
+
+def test_progress_shows_each_step_while_it_happens(wav, db, monkeypatch):
+    """Judges upload ten recordings and wait: the page must say what is happening, not just "processing"."""
+    a = login("pia@progress.com")
+    db.execute(delete(Job))  # only this test's recordings are in line
+    db.commit()
+    stt.fake_segments = TRANSCRIPT
+    ai.fake_responder = notes_responder
+    first, again = [upload(a, wav, title=f"Call {i}").json()["id"] for i in range(2)]
+    third = send(a, wav.read_bytes(), "Design review.WAV").json()["id"]
+    assert [a.get(f"/api/meetings/{i}").json()["ahead"] for i in (first, third)] == [0, 2]
+    assert a.get(f"/api/meetings/{third}").json()["title"] == "Design review"  # ten waiting recordings can be told apart
+
+    seen, real = [], stt.transcribe
+
+    def spy(*args, **kw):  # what the pages show while speech-to-text runs
+        m = a.get(f"/api/meetings/{first}").json()
+        seen.append((m["progress"]["steps"][-1][0], [r["step"] for r in a.get("/api/meetings").json() if r["id"] == first]))
+        return real(*args, **kw)
+    monkeypatch.setattr(stt, "transcribe", spy)
+    drain(db)
+    assert seen == [("transcribing", ["transcribing"])]  # the other two are the same recording
+
+    m = a.get(f"/api/meetings/{first}").json()
+    p = m["progress"]
+    assert [s for s, _ in p["steps"]] == ["preparing", "transcribing", "notes", "ready"]
+    assert [t for _, t in p["steps"]] == sorted(t for _, t in p["steps"]) and m["now"] >= p["steps"][-1][1]
+    assert abs(p["audio_s"] - 12) < 0.5 and p["speech_s"] < 10  # 6 s of silence removed
+    assert m["ahead"] is None
+    r = a.get(f"/api/meetings/{again}").json()["progress"]
+    assert r["reused"] and [s for s, _ in r["steps"]] == ["notes", "ready"]
+    assert [a.get(f"/api/meetings/{i}").json()["title"] for i in (again, third)] == ["Call 1", "Q1 launch review"]
+
+    assert a.post(f"/api/meetings/{first}/reprocess").status_code == 200  # Process again: the transcript is kept
+    drain(db)
+    p = a.get(f"/api/meetings/{first}").json()["progress"]
+    assert p["kept"] and [s for s, _ in p["steps"]] == ["notes", "ready"]
+
+    tries = []
+
+    def busy(*args, **kw):  # fails once, then works
+        tries.append(1)
+        if len(tries) == 1:
+            raise stt.STTError("busy")
+        return real(*args, **kw)
+    monkeypatch.setattr(stt, "transcribe", busy)
+    monkeypatch.setattr(worker, "MAX_ATTEMPTS", 2)
+    retried = upload(a, wav, title="Speech service busy").json()["id"]
+    db.execute(update(Meeting).where(Meeting.id == retried).values(audio_sha256="d" * 64))
+    db.commit()
+    drain(db)
+    m = a.get(f"/api/meetings/{retried}").json()
+    assert m["status"] == "processing" and m["progress"]["retry_at"] > m["now"] and m["step"] == "retry"  # no timer running on
+    db.execute(update(Job).values(run_after=now()))
+    db.commit()
+    drain(db)
+    p = a.get(f"/api/meetings/{retried}").json()["progress"]
+    assert "retry_at" not in p and [s for s, _ in p["steps"]][-1] == "ready"
+    m = db.get(Meeting, retried)
+    m.status = "processing"  # economy mode: the meeting is processing while its batch is polled, for hours
+    worker._failed(db, Job(kind="poll_batch", payload={"meeting_id": retried}, attempts=1), "poll failed")
+    assert "retry_at" not in m.progress  # nothing on the page is being tried again
+    db.rollback()
+
+    def down(*_a, **_k):
+        raise stt.STTError("down")
+    monkeypatch.setattr(stt, "transcribe", down)
+    monkeypatch.setattr(worker, "MAX_ATTEMPTS", 1)
+    bad = upload(a, wav, title="Speech service down").json()["id"]
+    db.execute(update(Meeting).where(Meeting.id == bad).values(audio_sha256="f" * 64))
+    db.commit()
+    drain(db)
+    m = a.get(f"/api/meetings/{bad}").json()
+    assert m["status"] == "failed" and m["progress"]["steps"][-1][0] == "transcribing"
+
+    monkeypatch.setattr(stt, "transcribe", real)
+    assert a.post(f"/api/meetings/{bad}/reprocess").status_code == 200
+    drain(db)
+    steps = a.get(f"/api/meetings/{bad}").json()["progress"]["steps"]
+    assert [s for s, _ in steps] == ["preparing", "transcribing", "notes", "ready"]  # a new list, not the old one continued

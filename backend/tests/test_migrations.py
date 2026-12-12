@@ -2,6 +2,7 @@
 import uuid
 
 from alembic import command
+from alembic.script import ScriptDirectory
 from alembic.config import Config
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
@@ -35,7 +36,7 @@ def test_database_from_before_migrations_is_upgraded_in_place(monkeypatch):
     models.init_db()  # every restart runs it again
     with old.connect() as c:
         assert c.execute(text("SELECT response->>'text', meeting_id FROM llm_cache")).one() == ("kept", None)
-        assert c.scalar(text("SELECT version_num FROM alembic_version")) == "0002"
+        assert c.scalar(text("SELECT version_num FROM alembic_version")) == ScriptDirectory.from_config(cfg).get_current_head()
     old.dispose()
 
 

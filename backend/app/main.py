@@ -19,7 +19,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import ai, export, integrations, notes as notes_mod, search, stt, worker
 from .config import WEB, settings
-from .models import (DEFAULT_POLICY, AIUsage, AuditLog, CalendarEvent, LLMCache, Meeting, MeetingAccess, Org, Segment,
+from .models import (DEFAULT_POLICY, AIUsage, AuditLog, CalendarEvent, Job, LLMCache, Meeting, MeetingAccess, Org, Segment,
                      User, audit, get_db, init_db, now)
 from .security import current_user, grant, meeting_for, readable_ids, require_admin
 from .security import router as auth_router
@@ -132,10 +132,20 @@ def me(user: User = Depends(current_user), db=Depends(get_db)):
 UNCLEAR = 0.7  # below this the page warns that the recording was hard to hear. A first guess: tune it with bench --noise
 
 
+def _step(m: Meeting) -> str | None:
+    """What the meeting list shows instead of "Processing"."""
+    p = m.progress or {}
+    last = (p.get("steps") or [[None]])[-1][0]
+    if m.status == "processing":
+        return "retry" if p.get("retry_at") else last
+    return last if m.status == "recording" and last == "fetching" else None
+
+
 def _meeting_row(m: Meeting, role: str) -> dict:
     n = m.notes or {}
     return {"id": m.id, "title": m.title, "started_at": m.started_at.isoformat(), "duration_s": m.duration_s,
             "status": m.status, "platform": m.platform, "source": m.source, "role": role,
+            "step": _step(m),
             "language": m.language, "summary": (n.get("summary") or "")[:280],
             "action_items": len(n.get("action_items") or []), "decisions": len(n.get("decisions") or [])}
 
@@ -248,7 +258,9 @@ def create_meeting(body: NewMeeting, request: Request, user: User = Depends(curr
         dest.unlink(missing_ok=True)
         raise HTTPException(422, str(stt.BadAudio()))
     when = body.started_at or now()
-    m = Meeting(org_id=user.org_id, owner_id=user.id, title=body.title.strip() or "Untitled meeting",
+    file = Path(body.filename).stem.strip()[:300]  # the title until the notes suggest a better one
+    m = Meeting(org_id=user.org_id, owner_id=user.id, title=body.title.strip() or file or "Untitled meeting",
+                progress=None if body.title.strip() else {"steps": [], "file": file},
                 source="upload", platform="upload", started_at=when if when.tzinfo else when.replace(tzinfo=timezone.utc),
                 language=body.language.strip() or None, audio_path=str(dest), audio_sha256=stt.sha256_file(dest),
                 participants=[{"email": e, "name": ""} for e in emails],
@@ -324,6 +336,15 @@ def _previous(db, user: User, m: Meeting) -> dict | None:
     return None
 
 
+def _ahead(db, m: Meeting) -> int | None:
+    """Recordings that will be processed before this one. Only a count: nothing else about other companies' meetings."""
+    if m.status != "queued":
+        return None
+    line = select(Job.id).where(Job.kind == "process_meeting", Job.status == "queued")
+    mine = db.scalar(line.where(Job.payload["meeting_id"].as_integer() == m.id).order_by(Job.id).limit(1))
+    return mine and db.scalar(select(func.count()).select_from(line.where(Job.id < mine).subquery()))
+
+
 @app.get("/api/meetings/{mid}")
 def get_meeting(mid: int, user: User = Depends(current_user), db=Depends(get_db)):
     m = meeting_for(db, user, mid)
@@ -336,6 +357,7 @@ def get_meeting(mid: int, user: User = Depends(current_user), db=Depends(get_db)
         "unclear": ((m.notes_meta or {}).get("stt_confidence") or 1) < UNCLEAR,
         "quality": (m.notes_meta or {}).get("validation"), "escalated": (m.notes_meta or {}).get("escalated"),
         "segments": [{"id": s.idx, "speaker": s.speaker, "start": s.start, "end": s.end, "text": s.text} for s in segs],
+        "progress": m.progress, "ahead": _ahead(db, m), "now": now().isoformat(),
     }
     out["previous"] = _previous(db, user, m)
     out["my_tasks"] = [i for i, a in enumerate((m.notes or {}).get("action_items", [])) if _is_mine(user, _owner(m, a))]
@@ -773,6 +795,7 @@ async def recall_webhook(request: Request, db=Depends(get_db)):
         return {"ok": True}  # late or repeated event: never move a finished meeting backwards
     if code in ("in_call_recording", "recording"):
         m.status = "recording"
+        worker.step(db, m, "recording")  # so a notetaker that was never let in isn't shown as having recorded
     elif code in ("done", "failed", "fatal"):  # the worker finds out whether there is a recording, and if not, why
         worker.enqueue(db, "fetch_bot_recording", meeting_id=m.id)
     db.commit()

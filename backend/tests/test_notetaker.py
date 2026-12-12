@@ -355,6 +355,33 @@ def test_lost_webhook_is_recovered_and_no_show_is_reported(db, wav, monkeypatch)
     assert ghost.status == "failed" and "never sent" in ghost.error
 
 
+def test_progress_shows_the_notetaker_recording_being_fetched(db, wav, monkeypatch):
+    (a,), clients = team("fetch.com", 1)
+    mid = bot_meeting(db, a, wav, monkeypatch, "slow-bot").id
+    ready = integrations.bot_details
+    steps = lambda i: [s for s, _ in clients[a].get(f"/api/meetings/{i}").json()["progress"]["steps"]]
+    for _ in range(2):  # repeated: still one step
+        webhook(clients[a], monkeypatch, "slow-bot", "bot.in_call_recording")
+    assert steps(mid) == ["recording"]
+    monkeypatch.setattr(integrations, "bot_details", lambda b: {"recordings": [{"status": {"code": "processing"}}]})
+    webhook(clients[a], monkeypatch, "slow-bot", "bot.done")  # the call ended; the recording isn't ready yet
+    for _ in range(2):  # looked for again a minute later, still one step
+        drain(db)
+        db.execute(update(Job).values(run_after=now()))
+        db.commit()
+        assert clients[a].get("/api/meetings").json()[0]["step"] == "fetching" and steps(mid) == ["recording", "fetching"]
+    monkeypatch.setattr(integrations, "bot_details", ready)
+    drain(db)
+    assert steps(mid) == ["preparing", "transcribing", "notes", "ready"]
+
+    turned = bot_meeting(db, a, wav, monkeypatch, "door-bot", status="scheduled").id  # never let in
+    monkeypatch.setattr(integrations, "bot_details", lambda b: history("joining_call", "fatal:bot_kicked_from_waiting_room"))
+    webhook(clients[a], monkeypatch, "door-bot", "bot.fatal")
+    drain(db)
+    m = clients[a].get(f"/api/meetings/{turned}").json()
+    assert m["status"] == "failed" and steps(turned) == ["fetching"]  # so the page doesn't tick off "Recording"
+
+
 def test_bot_records_audio_only_and_leaves_an_empty_call(monkeypatch):
     sent = {}
     monkeypatch.setattr(integrations, "_recall", lambda method, path, json: sent.update(json) or {"id": "b1"})

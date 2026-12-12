@@ -78,6 +78,9 @@ def _failed(db, j: Job, error: str, say: str = "Something went wrong while proce
     j.last_error = error[:2000]
     if j.attempts < MAX_ATTEMPTS:
         j.status, j.run_after = "queued", now() + timedelta(seconds=30 * 2 ** j.attempts)
+        m = db.get(Meeting, j.payload.get("meeting_id") or 0)
+        if m and j.kind == "process_meeting" and m.status == "processing":  # say so, instead of timing a step that stopped
+            m.progress = {**(m.progress or {"steps": []}), "retry_at": j.run_after.isoformat()}
         return
     j.status = "failed"
     if mid := j.payload.get("meeting_id"):
@@ -139,6 +142,14 @@ def _rows(db, mid):
             for s in db.scalars(select(Segment).where(Segment.meeting_id == mid).order_by(Segment.idx))]
 
 
+def step(db, m: Meeting, name: str, **facts):
+    """Shown on the meeting page while it happens, so it is committed at once. Repeating the current step changes nothing."""
+    p = m.progress or {"steps": []}
+    again = p["steps"][-1:] and p["steps"][-1][0] == name  # a webhook sent twice, a recording looked for every minute
+    m.progress = {**p, **facts, "steps": p["steps"] if again else [*p["steps"], [name, now().isoformat()]]}
+    db.commit()
+
+
 def transcribe_meeting(db, m: Meeting, org: Org, fresh: bool = False):
     """Fills segments. Reuses an identical recording's transcript (same sha256) at zero cost, unless it is in another
     language than the one asked for, or `fresh`: the person wants it done again."""
@@ -153,13 +164,17 @@ def transcribe_meeting(db, m: Meeting, org: Org, fresh: bool = False):
             db.add(Segment(meeting_id=m.id, idx=s.idx, speaker=s.speaker, start=s.start, end=s.end, text=s.text))
         m.duration_s, m.billed_audio_s, m.language = twin.duration_s, 0, twin.language
         m.notes_meta = {"stt_confidence": (twin.notes_meta or {}).get("stt_confidence")}
+        m.progress = {**m.progress, "reused": True}
         ai.record(db, "stt", "dedupe", "sha256", org_id=m.org_id, meeting_id=m.id, local_cache_hit=True)
         return
+    step(db, m, "preparing")
     audio, total, billed, offset = stt.prepare(m.audio_path, storage())
+    m.progress = {**m.progress, "audio_s": round(total, 1), "speech_s": round(billed, 1)}
     if billed < 1:  # nothing but silence: don't pay to hear it
         audio.unlink(missing_ok=True)
         m.duration_s, m.billed_audio_s = total, 0
         return
+    step(db, m, "transcribing")
     t0 = time.monotonic()
     try:
         tr = stt.transcribe(audio, m.language, terms=org.pol("terms"))
@@ -207,22 +222,26 @@ def _process(db, meeting_id: int, fresh: bool):
     if not m or m.status == "ready":
         return
     org = db.get(Org, m.org_id)
-    m.status, m.error = "processing", None
+    m.status, m.error, m.progress = "processing", None, {"steps": [], "file": (m.progress or {}).get("file")}
     db.commit()
     if not db.scalar(select(Segment.id).where(Segment.meeting_id == m.id).limit(1)):
         transcribe_meeting(db, m, org, fresh)
         db.commit()  # paid for: safe from anything that goes wrong next
         name_speakers(db, m)
         db.commit()
+    else:  # Process again: only the notes are written again
+        m.progress = {**m.progress, "kept": True}
     rows = _rows(db, m.id)
     if not rows:
         finalize(db, m, {"title": m.title, "summary": "No speech was detected in this recording.",
                          **{k: [] for k in notes.LIST_KEYS}}, {"empty": True})
         return
     s = settings()
+    step(db, m, "notes")
     prompt = notes.build_prompt(rows, m.speaker_map or {}, m.title, m.started_at, m.participants or [], org.pol("summary_language"), org.pol("terms"))
     if (org.pol("processing_mode") == "batch" and s.llm_extract.startswith("anthropic:")
             and notes.est_tokens(prompt) <= s.map_reduce_threshold_tokens):
+        m.progress = {**m.progress, "economy": True}
         bid = ai.batch_submit([{"custom_id": f"m{m.id}", "model_key": s.llm_extract, "system": notes.SYSTEM,
                                 "user": prompt, "schema": notes.SCHEMA}])
         enqueue(db, "poll_batch", delay_s=120, meeting_id=m.id, batch_id=bid, polls=0)
@@ -267,10 +286,12 @@ def finalize(db, m: Meeting, result: dict, meta: dict):
     for tag, name in (meta.get("speaker_names") or {}).items():
         names.setdefault(tag, name)  # never overwrite a name a user set by hand
     m.speaker_map = names
-    if m.title in ("", "Untitled meeting") and result.get("title"):
+    if m.title in ("", "Untitled meeting", (m.progress or {}).get("file")) and result.get("title"):
         m.title = result["title"][:300]
     heard = {"stt_confidence": (m.notes_meta or {}).get("stt_confidence")}
     m.notes, m.notes_meta, m.status = result, meta | heard, "ready"
+    p = m.progress or {"steps": []}
+    m.progress = {**p, "steps": [*p["steps"], ["ready", now().isoformat()]]}
     index_meeting(db, m)
     org = db.get(Org, m.org_id)
     if int(org.pol("audio_retention_days")) == 0 and m.audio_path:  # policy: keep no audio after processing
@@ -582,6 +603,7 @@ def check_bots(db):
 
 
 def _fetch(db, m: Meeting):
+    step(db, m, "fetching")
     bot = integrations.bot_details(m.bot_id)
     url = integrations.bot_recording_url(bot)
     if not url:
