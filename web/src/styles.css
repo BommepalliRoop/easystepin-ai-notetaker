@@ -114,6 +114,8 @@ progress { display: block; width: 100%; height: 10px; margin: 4px 0 14px; accent
    and the one white card is the timeline sitting on the blue band */
 .panel { border-top: 1px solid var(--line); padding-top: 20px; }
 .drawer, .edit { background: var(--sky); border: 0; border-radius: 8px; padding: 20px 24px; }
+dialog { color: inherit; }
+kbd { font: inherit; font-weight: 600; color: var(--ink); }
 .lift > .panel, .show .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 24px; }
 .empty { padding: 56px 0; max-width: 56ch; color: var(--muted); }
 .empty h2 { color: var(--ink); }

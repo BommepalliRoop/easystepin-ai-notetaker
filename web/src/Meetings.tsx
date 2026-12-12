@@ -171,12 +171,14 @@ export default function Meetings({ me, send }: { me: Me; send: Send }) {
     <>
       <Band title={greeting(me)} sub={ahead.line || "Everything you attended or that was shared with you."}
         actions={<>
-          <button className="ghost" onClick={() => setDrawer(drawer === "bot" ? null : "bot")} aria-expanded={drawer === "bot"}>Send notetaker</button>
-          <button className="lime" onClick={() => setDrawer(drawer === "upload" ? null : "upload")} aria-expanded={drawer === "upload"}>Upload recording</button>
+          <button className="ghost" onClick={() => setDrawer(drawer === "bot" ? null : "bot")} aria-expanded={drawer === "bot"}
+            aria-keyshortcuts={drawer === "bot" ? "Escape" : undefined}>Send notetaker</button>
+          <button className="lime" onClick={() => setDrawer(drawer === "upload" ? null : "upload")} aria-expanded={drawer === "upload"}
+            aria-keyshortcuts={drawer === "upload" ? "Escape" : undefined}>Upload recording</button>
         </>}>
         <form className="ask-bar" onSubmit={search} role="search">
           <label htmlFor="q" className="sr-only">Search or ask about your meetings</label>
-          <input id="q" value={q} onChange={(e) => setQ(e.target.value)} placeholder="What did we decide about the release date?" />
+          <input id="q" aria-keyshortcuts="/" value={q} onChange={(e) => setQ(e.target.value)} placeholder="What did we decide about the release date?" />
           <button disabled={busy}>Search</button>
           <button type="button" className="primary" onClick={ask} disabled={busy}>Ask</button>
         </form>

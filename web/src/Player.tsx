@@ -28,13 +28,13 @@ export default function Player({ src, duration, audio, onTime }: {
         onTimeUpdate={(e) => { setT(e.currentTarget.currentTime); onTime(e.currentTarget.currentTime); }}
         onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
         onLoadedMetadata={(e) => isFinite(e.currentTarget.duration) && setEnd(e.currentTarget.duration)} />
-      <button type="button" className="play" aria-label={playing ? "Pause" : "Play"}
+      <button type="button" className="play" aria-label={playing ? "Pause" : "Play"} aria-keyshortcuts="k"
         onClick={() => { const a = audio.current; if (a) (a.paused ? a.play() : a.pause()); }}>
         <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
           {playing ? <path d="M4 2h3v12H4zM9 2h3v12H9z" /> : <path d="M4 1.5v13L14 8z" />}
         </svg>
       </button>
-      <input type="range" min={0} max={Math.ceil(end)} step={1} value={Math.floor(t)} aria-label="Position in the recording"
+      <input type="range" min={0} max={Math.ceil(end)} step={1} value={Math.floor(t)} aria-label="Position in the recording" aria-keyshortcuts="ArrowLeft ArrowRight"
         aria-valuetext={`${words(t)} of ${words(end)}`}
         onChange={(e) => { if (audio.current) audio.current.currentTime = Number(e.target.value); setT(Number(e.target.value)); }} />
       <span className="ptime">{fmtClock(t)} / {fmtClock(end)}</span>

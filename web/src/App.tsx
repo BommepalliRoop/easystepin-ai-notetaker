@@ -1,4 +1,5 @@
-import { Component, useEffect, useState, type ReactNode } from "react";
+import { Component, useEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { api, navigate, usePath, useApi } from "./api";
 import Meetings from "./Meetings";
 import MeetingView from "./MeetingView";
@@ -31,6 +32,14 @@ export function A({ to, children, ...rest }: { to: string; children: ReactNode; 
 export const Wait = ({ rows = 3 }: { rows?: number }) => (
   <div className="wait" role="status" aria-label="Loading">{Array.from({ length: rows }, (_, i) => <span key={i} />)}</div>
 );
+
+/** Shortcuts are single keys, so they wait while you type in a field, hold Ctrl, Cmd or Alt, or read the shortcut list. */
+export const ignore = (e: KeyboardEvent) => e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.defaultPrevented
+  || !!document.querySelector("dialog[open]")
+  || (e.key !== "Escape" && !!(e.target as Element).closest("input, textarea, select, [contenteditable]"));
+
+const KEYS = [["/", "Search your meetings"], ["k", "Play or pause the recording"], ["← →", "Skip back or forward 5 seconds"],
+  ["Esc", "Close the form you opened"], ["?", "Show these shortcuts"]];
 
 /** The blue band at the top of every page. */
 export function Band({ title, sub, actions, children }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; children?: ReactNode }) {
@@ -127,11 +136,30 @@ export default function App() {
   const path = usePath();
   const { data: me, loading, reload, setData } = useApi<Me>("/api/me");
   const uploads = useUploads();
+  const help = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const out = () => setData(null);
     addEventListener("esn:signed-out", out);
     return () => removeEventListener("esn:signed-out", out);
   }, [setData]);
+  useEffect(() => { // k and ← → are on the meeting page
+    const on = (e: KeyboardEvent) => {
+      if (!help.current || ignore(e)) return; // no list means signed out
+      if (e.key === "Escape") { // press what says Esc is its shortcut: an open form's opener, or a task's Cancel
+        const b = document.querySelector<HTMLElement>("[aria-keyshortcuts=Escape]");
+        b?.click(); b?.focus();
+      } else if (e.key === "?") {
+        e.preventDefault();
+        help.current.showModal();
+      } else if (e.key === "/") {
+        e.preventDefault(); // or the slash is typed into the box, and Firefox opens its own search
+        if (!document.getElementById("q")) flushSync(() => navigate("/")); // draws the meeting list now
+        document.getElementById("q")?.focus();
+      }
+    };
+    addEventListener("keydown", on);
+    return () => removeEventListener("keydown", on);
+  }, []);
 
   if (loading && !me) return null;
   if (!me) return <Login />;
@@ -169,6 +197,11 @@ export default function App() {
       </header>
       {uploads.bar}
       <main id="main"><Catch key={path}>{page}</Catch></main>
+      <dialog ref={help} className="drawer" aria-labelledby="keys">
+        <h2 id="keys">Keyboard shortcuts</h2>
+        <table><tbody>{KEYS.map(([k, what]) => <tr key={k}><th scope="row"><kbd>{k}</kbd></th><td>{what}</td></tr>)}</tbody></table>
+        <form method="dialog" className="row"><button className="primary">Close</button></form>
+      </dialog>
     </>
   );
 }
