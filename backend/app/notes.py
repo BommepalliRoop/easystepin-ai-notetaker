@@ -264,11 +264,41 @@ def _call(db, model_key, user, task, org_id, meeting_id):
                        org_id=org_id, meeting_id=meeting_id)
 
 
+_NOT = {"not", "no", "never", "t", "नहीं", "मत"}  # "t": what "don't" and "won't" split into
+
+
+def _said(it: dict, key: str) -> str:
+    return (it.get("task") if key == "action_items" else it.get("text")) or ""
+
+
+def _adds_to(a: dict, b: dict, key: str) -> bool:
+    """b notes what a notes, maybe with more words: two parts of a long meeting noted the same thing. Added words only,
+    none of them "not", and the same numbers and owner: "approve the marketing budget" and "the hiring budget" stay two.
+    ponytail: an added word can still change the meaning ("budget", "budget cut"); tune it on real notes."""
+    x, y = _said(a, key), _said(b, key)
+    wa, wb = set(words(x)), set(words(y))
+    return (bool(wa) and wa <= wb and not (wb - wa) & _NOT
+            and sorted(re.findall(r"\d+", x)) == sorted(re.findall(r"\d+", y))
+            and (key != "action_items" or _norm(a.get("owner")) == _norm(b.get("owner"))))
+
+
 def _merge_parts(parts: list[dict]) -> dict:
+    """The notes of a long meeting from those of its parts. What several parts noted is kept once, in the wording that
+    says the most, citing the lines of both. A decision changed in a later part shows both versions."""
     merged = {k: [] for k in LIST_KEYS} | {"speaker_names": []}
     for p in parts:
-        for k in merged:
-            merged[k] += p.get(k) or []
+        merged["speaker_names"] += p.get("speaker_names") or []
+        for k in LIST_KEYS:
+            field = "task" if k == "action_items" else "text"
+            for it in p.get(k) or []:
+                i = next((i for i, old in enumerate(merged[k]) if _adds_to(old, it, k) or _adds_to(it, old, k)), None)
+                if i is None:
+                    merged[k].append(it)
+                    continue
+                old = merged[k][i]
+                wider = it if _adds_to(old, it, k) else old
+                merged[k][i] = old | {f: v for f, v in it.items() if v} | {field: wider.get(field), "refs": list(
+                    dict.fromkeys([*(it.get("refs") or []), *(old.get("refs") or [])]))}  # a later date wins
     merged.update(title=parts[0].get("title", ""), language=parts[0].get("language", ""),
                   summary=" ".join(p.get("summary", "") for p in parts))
     return merged

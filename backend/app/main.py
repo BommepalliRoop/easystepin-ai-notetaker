@@ -2,8 +2,8 @@
 import json
 import logging
 import shutil
-import string
 import time
+import unicodedata
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
@@ -25,6 +25,7 @@ from .models import (DEFAULT_POLICY, AIUsage, AuditLog, CalendarEvent, Job, LLMC
                      User, audit, get_db, init_db, now)
 from .security import current_user, grant, meeting_for, readable_ids, require_admin
 from .security import router as auth_router
+from .text import forms, words as split_words
 
 log = logging.getLogger("api")
 
@@ -173,8 +174,9 @@ def search_meetings(q: str, meeting_id: int | None = None, user: User = Depends(
     if not q.strip():
         return []
     rate_limit(("search", user.id), 60)
-    words = [w.strip(string.punctuation + "“”‘’…।") for w in q.casefold().split()]  # "quoted" or a question?
-    words = [w for w in words if len(w) > 2] or [w for w in words if w] or [q.casefold()]
+    terms = [w for w in split_words(q) if len(w) > 2] or split_words(q) or [q.lower()]  # no quotes or question marks
+    alike = {w: forms(w) for w in terms}  # "fixing" finds "fix"
+    has = lambda t, w: any(f in t for f in alike[w])
     out, seen = [], set()
     for h in search.search(db, user, q[:500], limit=20, meeting_id=meeting_id):
         if h["seg_from"] >= 0:  # a passage is several lines: the result opens the one with the words
@@ -186,17 +188,18 @@ def search_meetings(q: str, meeting_id: int | None = None, user: User = Depends(
                 continue  # being transcribed again: its lines are gone until then
             # Substrings, not \b: Indic vowel signs break word boundaries. A word in most lines ("the") says little, in any
             # language. No line has the words (found by meaning): the first
-            lines = [said(s).casefold() for s in segs]
-            weight = {w: 1 / n for w in words if (n := sum(w in t for t in lines))}
-            s = segs[max(range(len(segs)), key=lambda i: sum(v for w, v in weight.items() if w in lines[i]))]
+            lines = [unicodedata.normalize("NFC", said(s)).lower() for s in segs]  # as split_words has the query
+            weight = {w: 1 / n for w in alike if (n := sum(has(t, w) for t in lines))}
+            s = segs[max(range(len(segs)), key=lambda i: sum(v for w, v in weight.items() if has(lines[i], w)))]
             if (h["meeting_id"], s.idx) in seen:
                 continue  # neighbouring passages share a line
             seen.add((h["meeting_id"], s.idx))
-            key = max((w for w in weight if w in s.text.casefold()), key=weight.get, default="")
-            at = s.text.casefold().find(key) if key else 0
-            cut = s.text.rfind(" ", 0, at - 30) if at > 100 else -1  # a long turn: start near the words (2 lines show)
+            turn = unicodedata.normalize("NFC", s.text)
+            key = max((w for w in weight if has(turn.lower(), w)), key=weight.get, default=None)
+            at = min(p for f in alike[key] if (p := turn.lower().find(f)) >= 0) if key else 0
+            cut = turn.rfind(" ", 0, at - 30) if at > 100 else -1  # a long turn: start near the words (2 lines show)
             h |= {"line": s.idx, "line_start": s.start,
-                  "line_text": said(s) if cut <= 0 else f"{names.get(s.speaker, s.speaker)}: …{s.text[cut + 1:]}"}
+                  "line_text": said(s) if cut <= 0 else f"{names.get(s.speaker, s.speaker)}: …{turn[cut + 1:]}"}
         out.append(h)
     return out
 

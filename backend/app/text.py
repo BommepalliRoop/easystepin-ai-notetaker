@@ -14,3 +14,11 @@ _WORD = re.compile(f"{CHAR}+")
 
 def words(t: str) -> list[str]:
     return _WORD.findall(unicodedata.normalize("NFC", t).lower())
+
+
+def forms(word: str) -> set[str]:
+    """The word and its stems, so that "fixing" finds a line saying "fix". English endings only: other scripts as they are.
+    ponytail: strips s, es, ed and ing; a real stemmer if "tried" must find "try"."""
+    if not word.isascii():
+        return {word}
+    return {word} | {word[:-len(e)] for e in ("s", "es", "ed", "ing") if word.endswith(e) and len(word) - len(e) >= 3}

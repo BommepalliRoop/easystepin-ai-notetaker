@@ -11,7 +11,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from app import config, integrations, notes, pricing, stt
+from app import ai, config, integrations, models, notes, pricing, stt
 from app.stt import Seg
 
 
@@ -270,3 +270,44 @@ def test_every_test_named_in_the_scenario_list_exists():
     named = set(re.findall(r"`(test_\w+)`", (root / "docs/SCENARIOS.md").read_text()))
     assert len(named) > 40
     assert not named - set(re.findall(r"def (test_\w+)", "".join(f.read_text() for f in (root / "backend/tests").glob("test_*.py"))))
+
+
+def test_long_meeting_keeps_one_copy_of_what_several_parts_noted(db, monkeypatch):
+    models.init_db()  # the app does this when it starts
+    monkeypatch.setattr(config.settings(), "map_reduce_threshold_tokens", 1)  # every line is a part of its own
+    task = lambda text, owner, due=None: ("action_items", {"task": text, "owner": owner, "due": due, "due_text": None})
+    lines = [  # what was said, by whom, and what the part holding it notes
+        ("We will release on 3 May.", "S1", ("decisions", {"text": "Release on 3 May"})),
+        ("I'll fix the payment crash.", "S2", task("Fix the payment crash", "S2")),
+        ("Sounds good.", "S1", None),
+        ("So the release is on 3 May.", "S1", ("decisions", {"text": "Release is on 3 May"})),  # the same, kept once
+        ("Actually, the release is on 5 May.", "S1", ("decisions", {"text": "Release on 5 May"})),  # changed: both stay
+        ("I'll fix the payment crash by Friday.", "S2", task("Fix the payment crash", "S2", "2026-12-18")),
+        ("I'll fix the payment crash too, on the web.", "S1", task("Fix the payment crash too", "S1")),
+        ("We approve the Q1 marketing budget.", "S1", ("decisions", {"text": "Approve the Q1 marketing budget"})),
+        ("And we approve the Q1 hiring budget.", "S1", ("decisions", {"text": "Approve the Q1 hiring budget"})),
+        ("We will ship the export feature in the next release.", "S1", ("decisions", {"text": "Ship the export feature in the next release"})),
+        ("No, we will not ship the export feature in the next release.", "S1", ("decisions", {"text": "Do not ship the export feature in the next release"})),
+        ("Let's move the release to 27 December.", "S1", ("decisions", {"text": "Move the release to 27 December"})),
+        ("Sorry, move the release to 27 January.", "S1", ("decisions", {"text": "Move the release to 27 January"})),
+    ]
+    rows = [(i, who, i * 10.0, said) for i, (said, who, _) in enumerate(lines)]
+
+    def part(system, user, schema):  # part n holds line n
+        n = int(re.search(r"\(PART (\d+) OF", user)[1]) - 1
+        out = {k: [] for k in notes.LIST_KEYS} | {"title": "Release", "language": "en", "summary": lines[n][0], "speaker_names": []}
+        if lines[n][2]:
+            key, item = lines[n][2]
+            out[key] = [item | {"refs": [n]}]
+        return out
+    ai.fake_responder = part
+    out, meta = notes.extract(db, rows=rows, speaker_map={}, title="Release", when=datetime(2026, 12, 12, 10),
+                              participants=[], out_lang="auto")
+    assert meta["parts"] == len(lines) and not meta["escalated"]
+    assert [d["text"] for d in out["decisions"]] == [
+        "Release is on 3 May", "Release on 5 May", "Approve the Q1 marketing budget", "Approve the Q1 hiring budget",
+        "Ship the export feature in the next release", "Do not ship the export feature in the next release",
+        "Move the release to 27 December", "Move the release to 27 January"]
+    assert out["decisions"][0]["refs"] == [3, 0]  # both moments
+    assert [(a["task"], a["owner"], a["due"], a["refs"]) for a in out["action_items"]] == [
+        ("Fix the payment crash", "S2", "2026-12-18", [5, 1]), ("Fix the payment crash too", "S1", None, [6])]

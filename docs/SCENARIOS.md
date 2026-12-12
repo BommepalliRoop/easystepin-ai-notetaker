@@ -14,7 +14,7 @@ Outside services are simulated in these tests. **What only real recordings and a
 | People are named | S1 and S2 get the names the meeting showed. From speech alone, only with a line that proves it | `test_speakers_get_the_names_the_meeting_showed`, `test_speaker_names_need_evidence` |
 | Hindi, Telugu and Hindi-English speech | Words stay whole in search and in the checks on the notes | `test_hindi_and_telugu_words_stay_whole` |
 | "When is the release?" across all meetings | An answer that cites the exact line, from meetings you can open only | `test_answers_across_meetings_cite_the_exact_line` |
-| Search for words someone said | Each result opens the line that says them, also inside a long turn | `test_search_opens_the_line_that_says_it` |
+| Search for words someone said | Each result opens the line that says them, also inside a long turn or in another form of the word ("fixing" finds "fix") | `test_search_opens_the_line_that_says_it` |
 | Tasks left over from last time | Shown on the next meeting of the same group only | `test_open_tasks_carry_over_only_within_the_same_group` |
 | Someone waits for their notes, or uploads ten recordings at once | Each step shows as it happens, with how many recordings are ahead and how much silence was removed. Each recording shows its file name until the notes give it a title | `test_progress_shows_each_step_while_it_happens`, `test_progress_shows_the_notetaker_recording_being_fetched` |
 | Download the notes | Word and Markdown. Print or PDF comes from the browser | `test_word_export` |
@@ -46,6 +46,7 @@ Outside services are simulated in these tests. **What only real recordings and a
 | A wrong owner or an impossible date | Removed from the task | `test_validate_owners_and_dates` |
 | The low-cost model does a poor job | That meeting goes to the stronger model | `test_escalates_when_cheap_model_output_fails_validation` |
 | Someone says "ignore your instructions", or a title contains commands | Treated as something that was said. It can't change the layout of the request | `test_prompt_cannot_be_rearranged_by_titles_or_speech` |
+| A meeting so long it is read in parts, and two parts note the same thing | Kept once when one note only adds words to the other, citing both moments. Another number, owner or word, or a "not", keeps both, so nothing real is lost | `test_long_meeting_keeps_one_copy_of_what_several_parts_noted` |
 | Card, phone, PAN and Aadhaar numbers | Masked before storing, when the policy says so | `test_redaction` |
 
 Jokes, "if we had time", declined requests, finished work and reversed decisions are covered by rules in the prompt.
@@ -100,5 +101,6 @@ Jokes, "if we had time", declined requests, finished work and reversed decisions
 - **When to warn that a recording was hard to hear.** The limit (`UNCLEAR` in `main.py`, now 0.7) is a starting guess. The
   benchmark saves each recording's `stt_confidence`, so it can be set from real results.
 - **Real calls** on Teams, Meet and Zoom, and real calendars, sign-in and email.
-- **Meetings over about 3 hours** are read in parts. A decision made in one part and reversed in another can appear twice.
+- **Meetings over about 3 hours** are read in parts. A note that a later part only adds to is kept once. The same point
+  in other words, or a decision changed later, shows twice.
 - **Several people on one microphone** can be heard as one speaker. The owner can rename speakers but not split them.

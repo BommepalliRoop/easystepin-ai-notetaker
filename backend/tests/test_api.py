@@ -508,6 +508,7 @@ def test_search_opens_the_line_that_says_it(wav, db):
         {"speaker": "S1", "start": 0.0, "end": 4.0, "text": "Hi everyone, I'm Anita. Let's review the Q1 launch plan."},
         {"speaker": "S2", "start": 4.5, "end": 30.0, "text": long + "Then the payment crash came up again."},
         {"speaker": "S1", "start": 31.0, "end": 34.0, "text": "I'll email the vendor about the API keys by Friday."},
+        {"speaker": "S2", "start": 35.0, "end": 38.0, "text": "रिलीज़ अगले हफ्ते होगी"},
     ]
     ai.fake_responder = notes_responder
     a = login("sana@lines.com", "Sana")
@@ -522,6 +523,8 @@ def test_search_opens_the_line_that_says_it(wav, db):
         assert h["line"] == 1 and h["line_text"].startswith("S2: …") and h["line_text"].endswith("the payment crash came up again.")
     [h] = find("Anita")  # a name is in the line too
     assert h["line"] == 0
+    assert [h["line"] for h in find("Who emailed the vendors?")] == [2]  # other forms of the words
+    assert [h["line"] for h in find("रिलीज़ कब?")] == [3]
 
 
 def test_sign_in_trouble_comes_back_as_a_reason(monkeypatch, db):
