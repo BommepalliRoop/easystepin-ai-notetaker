@@ -450,6 +450,18 @@ def test_a_deadline_said_as_a_weekday_falls_on_that_weekday():
     assert report["bad_due"] == 5
 
 
+def test_tomorrow_and_a_bare_weekday_get_their_one_date():
+    # Qwen3-32B on Kaggle, Wednesday 9 Dec: "tomorrow" became 16 Dec (runs 09 and 13), "by Monday" 4 Jan 2027 (run 09)
+    seg = {0: "Yes, I'll book the venue for the team offsite tomorrow.", 1: "Yes, I'll send the invoice report by Monday."}
+    said = [("tomorrow", "2026-12-16", 0), ("by tomorrow", "2026-12-10", 0), ("Today.", "2026-12-10", 0),
+            ("by Monday", "2027-01-04", 1), ("next Monday", "2026-12-21", 1)]
+    raw = {"action_items": [{"task": f"Do task {i}", "owner": None, "due": due, "due_text": t, "refs": [r]}
+                            for i, (t, due, r) in enumerate(said)]}
+    out, report = notes.validate(raw, seg, set(), {}, [], date(2026, 12, 9), False)
+    assert [a["due"] for a in out["action_items"]] == ["2026-12-10", "2026-12-10", "2026-12-09", "2026-12-14", "2026-12-21"]
+    assert report["bad_due"] == 3
+
+
 def test_a_deadline_stated_for_the_team_makes_nobody_its_owner():
     # Qwen3-32B on Kaggle made Roop the owner of "complete the dashboard", because he said the team needs it by Friday
     lines = [("S1", "We need to complete the dashboard by Friday."), ("S2", "I will complete the backend APIs by Thursday."),

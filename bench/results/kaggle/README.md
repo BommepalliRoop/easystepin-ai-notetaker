@@ -14,6 +14,7 @@ Runs 08–11 used the same setup:
 - 11: several requests at once.
 - 12: fixes for what went wrong in run 09, tested on run 09's own replies.
 - 13: the fixes run live on the four long meetings, in a new session. The same replies were then sent through the old code.
+- 14: deadlines said as one day, worked out from the meeting date; checked on the replies of runs 08, 09 and 13.
 
 All meeting data is made up (`bench/make_text_cases.py`).
 
@@ -123,8 +124,8 @@ of the prompt the meetings share.
    the eighteenth" became 18 January.
    - The weekday rule added with these results fixed 4 of them.
    - It left "Friday the eighteenth" with no date, so the page shows the words as said.
-   - **One wrong date got through:** "tomorrow" became the meeting day (12-08 for a meeting on 12-08). No rule checks
-     "tomorrow" yet.
+   - **One wrong date got through:** "tomorrow" became the meeting day (12-08 for a meeting on 12-08). *Fixed, see
+     run 14: "tomorrow" is now the day after the meeting.*
 3. **The report's decision scores are too low.** It shows decision F1 of 1.0, 0.5 and 0.0. All 4 decisions were right
    by meaning, checked by hand against the references in `bench/samples`. The scorer matches by shared words (45% or more), and Qwen
    words decisions at length: "The mobile app release will be delayed to December 27th to allow more time for QA."
@@ -306,7 +307,7 @@ which is slow on Kaggle's CPU.
    - **So fixing the tag form alone would make things worse.** The 60-minute meeting would end with Roop and Ravi
      swapped, and every owner shown under the wrong name. The first part's names should win, or each part's pairing
      should need its evidence line.
-4. **Qwen's own dates were wrong for 18 of the 23 dated tasks in run 09.**
+4. **Qwen's own dates were wrong for 18 of the 23 dated tasks in run 09.** *Fixed for English, see run 14.*
    - The app's weekday check and its check against dates before the meeting fixed 16 of them (`bad_due` in the notes
      meta).
    - Two got through: in the 30-minute meeting "tomorrow" became 16 December, and in the 180-minute meeting "by
@@ -404,13 +405,38 @@ The names those tags stand for did not. Two things differed:
 The app sets no temperature, so Qwen samples, and each run is one sample.
 
 **Still wrong, as none of the four changes touch them:**
-- "Tomorrow" became 16 December in the 30-minute meeting, as in run 09. "By Monday" was right this time.
+- "Tomorrow" became 16 December in the 30-minute meeting, as in run 09. "By Monday" was right this time. *Fixed, see
+  run 14.*
 - Tasks were repeated as decisions: 1 in the 60-minute meeting and 4 in the 180-minute one. The 180-minute meeting also
   had 2 made-up decisions and the dashboard line as a decision.
 - Open questions are still made up; the cap only limits how many.
 - The grounding check is off when the notes language is fixed, so `low_support` is 0 throughout.
 
 Line references were not left in the text this time.
+
+## Dates worked out from the meeting date (run 14)
+
+A deadline said as one day has one right date, so the app now works it out instead of checking Qwen's. This is
+`_fix_due` in `backend/app/notes.py`, which replaces the weekday check:
+- **"Today" and "tomorrow"** become the meeting day and the day after.
+- **A bare weekday** ("Monday", "by Monday") becomes the first such day after the meeting. Before, any date on that
+  weekday was kept, so "by Monday" could become 4 January 2027.
+- **A longer weekday phrase** ("next Friday") still has to land on that weekday, or it gets no date and the page shows
+  the words as said.
+
+It was checked on every task date Qwen gave in runs 08, 09 and 13 that the answer keys have. The dashboard line is
+left out, as it has no key. Run `14_due_check.py`:
+
+| Replies | Dated tasks | Right as Qwen gave them | After the old check | After the new |
+|---|---|---|---|---|
+| Runs 08–09 | 29 | 9 | 26 | 28 |
+| Run 13 | 22 | 5 | 21 | 22 |
+
+Run 07's wrong date was also a "tomorrow" (the meeting day), which this now gives as the next day. That was not
+replayed.
+
+**Still wrong:** the Hindi "सोमवार तक" (by Monday) from run 08. Qwen gave 7 December, before the meeting, so the app
+drops it and shows the words as said. The check reads English words only.
 
 ## Window sizes (run 10)
 
@@ -524,8 +550,8 @@ This is an upper bound:
 - **Speech-to-text in Kaggle.** Every run used given transcripts.
 - **Other model sizes** (8B, 14B, R1-Distill). They need downloads, which the rules for this work ask to avoid.
 - **A 32,768 window with the 8-bit cache.** Run 11 showed that the cache setting works on T4.
-- **The rest of "What went wrong in the notes":** dates, repeats, made-up open questions, line references in the text,
-  and the grounding check for a fixed notes language.
+- **The rest of "What went wrong in the notes":** Hindi and Telugu deadline words, repeats, made-up open questions,
+  line references in the text, and the grounding check for a fixed notes language.
 - **Repeated live runs of the 180-minute meeting,** to see how often Qwen cites lines from other parts or makes the
   dashboard line a task. Run 13 is one sample, and it did neither.
 
@@ -554,3 +580,5 @@ This is an upper bound:
 - `13_old_code_replay_notes.json`: the old code's notes for those replies, as printed in the Kaggle console.
 - `13_model_replies_cache.json`: Qwen's 13 replies as the app cached them, with their cache keys. A later change to
   the notes code can be tested on these.
+- `14_due_check.py` and `.txt`: Qwen's task dates from runs 08, 09 and 13 through the old and new date checks, and its
+  output.

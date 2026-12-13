@@ -203,16 +203,18 @@ def _speaks_for_group(owner: str, refs: list[int], seg_text: dict, seg_speaker: 
 _DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 
-def _fix_weekday(due: date, said: str | None, meeting: date) -> date | None:
-    """A deadline said as a weekday must fall on one. A bare "Friday" is the first one after the meeting; anything
-    longer ("next Friday") gets no date, and the deadline shows as said. ponytail: English day names only."""
-    said = (said or "").strip(" .,!").lower()
+def _fix_due(due: date, said: str | None, meeting: date) -> date | None:
+    """A deadline said as one day has one date, so it is worked out here: "today", "tomorrow", and a bare "Friday" as the
+    first Friday after the meeting. Qwen3-32B turned "tomorrow" into a week later and "by Monday" into a Monday a month
+    on. A longer weekday phrase ("next Friday") must fall on that weekday, or it gets no date and shows as said.
+    ponytail: English words only."""
+    said = re.sub(r"^(by|on|this|before|until|till)\s+", "", (said or "").strip(" .,!").lower())
+    if said in ("today", "tomorrow"):
+        return meeting + timedelta(days=int(said == "tomorrow"))
+    if said in _DAYS:
+        return meeting + timedelta(days=(_DAYS.index(said) - meeting.weekday() - 1) % 7 + 1)
     named = [i for i, d in enumerate(_DAYS) if d in said]
-    if len(named) != 1 or due.weekday() == named[0]:
-        return due
-    if re.sub(r"^(by|on|this|before|until|till)\s+", "", said) == _DAYS[named[0]]:
-        return meeting + timedelta(days=(named[0] - meeting.weekday() - 1) % 7 + 1)
-    return None
+    return None if len(named) == 1 and due.weekday() != named[0] else due
 
 
 def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_map: dict,
@@ -248,7 +250,7 @@ def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_
                         ok = meeting_date - timedelta(days=1) <= d <= meeting_date + timedelta(days=400)
                     except ValueError:
                         ok = False
-                    if ok and (fixed := _fix_weekday(d, it.get("due_text"), meeting_date)) != d:
+                    if ok and (fixed := _fix_due(d,it.get("due_text"), meeting_date)) != d:
                         it["due"] = fixed.isoformat() if fixed else None
                         report["bad_due"] += 1
                     if not ok:
