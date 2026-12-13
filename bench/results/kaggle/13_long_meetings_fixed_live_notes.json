@@ -1,0 +1,1548 @@
+[
+ [
+  1,
+  "Operations review, 5 minutes",
+  {
+   "title": "Operations Review",
+   "summary": "The team reviewed daily usage and support metrics for key systems, noting trends and user feedback. Priya committed to sending the invoice report to finance by Monday, and Ravi agreed to update the onboarding emails by Friday. The quarterly review was moved to January 14.",
+   "language": "en",
+   "decisions": [
+    {
+     "refs": [
+      36,
+      37
+     ],
+     "text": "The quarterly review will be held on January 14.",
+     "confidence": "high"
+    }
+   ],
+   "key_points": [
+    {
+     "refs": [
+      6,
+      11
+     ],
+     "text": "41 people use search every day, with 678 support tickets this week, up from last week.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      12,
+      16
+     ],
+     "text": "The admin panel had 133 support tickets this week, about the same as last week.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      13
+     ],
+     "text": "Page load time for search is 3.7 seconds on average.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      18
+     ],
+     "text": "The dashboard needs to be completed by Friday.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      36
+     ],
+     "text": "The quarterly review will be moved to January 14.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      42
+     ],
+     "text": "677 people use onboarding every day now.",
+     "confidence": "high"
+    }
+   ],
+   "action_items": [
+    {
+     "due": "2026-12-14",
+     "refs": [
+      9,
+      10
+     ],
+     "task": "Send the invoice report to finance",
+     "owner": "S3",
+     "due_text": "by Monday",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-11",
+     "refs": [
+      26,
+      27
+     ],
+     "task": "Update the onboarding emails",
+     "owner": "S2",
+     "due_text": "by Friday",
+     "confidence": "high"
+    }
+   ],
+   "open_questions": [
+    {
+     "refs": [
+      11
+     ],
+     "text": "Why did support tickets for search increase this week?",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      40
+     ],
+     "text": "Why is the admin panel's page load time higher than others?",
+     "confidence": "high"
+    }
+   ]
+  },
+  {
+   "model": "openai:qwen3:32b-q4_K_M",
+   "parts": 1,
+   "escalated": false,
+   "validation": {
+    "items": 11,
+    "bad_due": 2,
+    "dropped": 0,
+    "low_support": 0,
+    "unknown_owner": 0
+   },
+   "speaker_names": {
+    "S1": "Roop",
+    "S2": "Ravi",
+    "S3": "Priya",
+    "S4": "Meena"
+   },
+   "prompt_version": "notes-v4",
+   "stt_confidence": null,
+   "input_tokens_est": 906
+  },
+  [
+   {
+    "task": "stt",
+    "in": 0,
+    "cr": 0,
+    "out": 0,
+    "ms": 0,
+    "hit": false
+   },
+   {
+    "task": "extract",
+    "in": 2173,
+    "cr": 0,
+    "out": 642,
+    "ms": 283701,
+    "hit": false
+   }
+  ]
+ ],
+ [
+  2,
+  "Operations review, 30 minutes",
+  {
+   "title": "Operations Review",
+   "summary": "The operations review covered page load times, user activity, and support ticket statistics across various features and platforms. Decisions included moving the quarterly review to January 14 and keeping current pricing for existing customers. Key action items were assigned for fixing a search timeout, updating onboarding emails, and sending an invoice report to finance.",
+   "language": "en",
+   "decisions": [
+    {
+     "refs": [
+      107
+     ],
+     "text": "The quarterly review will be moved to January 14.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      217
+     ],
+     "text": "The current pricing will be retained for existing customers.",
+     "confidence": "high"
+    }
+   ],
+   "key_points": [
+    {
+     "refs": [
+      14,
+      19,
+      28,
+      32
+     ],
+     "text": "Page load times vary across features, with the mobile app and notifications showing performance issues.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      8,
+      11,
+      16,
+      33
+     ],
+     "text": "User activity data shows fluctuations in feature usage, particularly in the admin panel, data export, and mobile app.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      17,
+      23,
+      36,
+      51
+     ],
+     "text": "Support tickets increased in some areas, such as the mobile app and search, but remained stable in others.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      13,
+      30,
+      34,
+      44
+     ],
+     "text": "Feedback from teams and users is generally positive, with common questions focusing on language settings and exporting data.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      107,
+      217
+     ],
+     "text": "Decisions were made to move the quarterly review to January 14 and retain the current pricing for existing customers.",
+     "confidence": "high"
+    }
+   ],
+   "action_items": [
+    {
+     "due": "2026-12-10",
+     "refs": [
+      38
+     ],
+     "task": "Fix the search timeout on the reports page.",
+     "owner": "Meena",
+     "due_text": "by Thursday",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-11",
+     "refs": [
+      146
+     ],
+     "task": "Update the onboarding emails.",
+     "owner": "Ravi",
+     "due_text": "by Friday",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-14",
+     "refs": [
+      70
+     ],
+     "task": "Send the invoice report to finance.",
+     "owner": "Priya",
+     "due_text": "by Monday",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-16",
+     "refs": [
+      255
+     ],
+     "task": "Book the venue for the team offsite.",
+     "owner": "Ravi",
+     "due_text": "tomorrow",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-11",
+     "refs": [
+      181
+     ],
+     "task": "Complete the dashboard.",
+     "owner": null,
+     "due_text": "by Friday",
+     "confidence": "high"
+    }
+   ],
+   "open_questions": [
+    {
+     "refs": [
+      19,
+      28,
+      120,
+      69
+     ],
+     "text": "What is causing the performance issues in the mobile app and notifications?",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      97,
+      191,
+      197,
+      249
+     ],
+     "text": "How can support ticket numbers be reduced in areas with increased volume?",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      13,
+      30,
+      34,
+      100
+     ],
+     "text": "What specific improvements are needed for features with high user questions about language and data export?",
+     "confidence": "high"
+    }
+   ]
+  },
+  {
+   "model": "openai:qwen3:32b-q4_K_M",
+   "parts": 1,
+   "escalated": false,
+   "validation": {
+    "items": 15,
+    "bad_due": 4,
+    "dropped": 0,
+    "low_support": 0,
+    "unknown_owner": 0
+   },
+   "speaker_names": {
+    "S1": "Roop",
+    "S2": "Ravi",
+    "S3": "Priya",
+    "S4": "Meena"
+   },
+   "prompt_version": "notes-v4",
+   "stt_confidence": null,
+   "input_tokens_est": 5126
+  },
+  [
+   {
+    "task": "stt",
+    "in": 0,
+    "cr": 0,
+    "out": 0,
+    "ms": 1,
+    "hit": false
+   },
+   {
+    "task": "extract",
+    "in": 7524,
+    "cr": 869,
+    "out": 1102,
+    "ms": 135591,
+    "hit": false
+   }
+  ]
+ ],
+ [
+  3,
+  "Operations review, 60 minutes",
+  {
+   "title": "Operations Review Meeting",
+   "summary": "The operations review meeting covered support ticket trends, page load times, and user activity across different features. Key decisions included finalizing the new design for the mobile app and rescheduling the quarterly review to January 14. Priya agreed to send the invoice report to finance by Monday. The meeting reviewed operational metrics for various features, including page load times, user activity, and support ticket trends. Feedback from the design and support teams was mostly positive. Action items included writing release notes, updating onboarding emails, and booking the venue for the team offsite. A decision was made to keep the current pricing for existing customers. The team reviewed operational metrics for various features including the mobile app, billing, onboarding, and the help center. Key findings included positive feedback for several features, consistent or improved support ticket trends, and page load times across the platform. Meena committed to fixing the search timeout on the reports page by Thursday. The meeting concluded with no further action items.",
+   "language": "en",
+   "decisions": [
+    {
+     "refs": [
+      156
+     ],
+     "text": "We will use the new design for the mobile app.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      205
+     ],
+     "text": "The quarterly review will be moved to the fourteenth of January.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      359,
+      360
+     ],
+     "text": "The current pricing for existing customers will be kept.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      505
+     ],
+     "text": "Meena will fix the search timeout on the reports page by Thursday.",
+     "confidence": "high"
+    }
+   ],
+   "key_points": [
+    {
+     "refs": [
+      4,
+      7,
+      15,
+      28
+     ],
+     "text": "Most questions across various features are about how to invite a colleague, download a receipt, or export a report.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      7,
+      17,
+      38,
+      44
+     ],
+     "text": "The design and support teams report mostly positive feedback on most features.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      12,
+      40,
+      56,
+      76
+     ],
+     "text": "Support ticket volumes varied, with notable increases in payments, data export, and onboarding.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      5,
+      22,
+      25,
+      26
+     ],
+     "text": "Page load times range between 1.1 and 4.8 seconds across different features.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      6,
+      63,
+      69,
+      90
+     ],
+     "text": "User activity varies across features, with the highest daily usage in notifications (up to 885 people) and the lowest in the mobile app (as low as 88 people).",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      249,
+      251,
+      261,
+      262
+     ],
+     "text": "Most user questions across multiple features focus on exporting reports and downloading receipts.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      250,
+      256,
+      275,
+      294
+     ],
+     "text": "Page load times vary across features, with the mobile app and reporting having the highest averages.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      252,
+      262,
+      282,
+      305
+     ],
+     "text": "User activity numbers show varying daily usage for different features, such as data export and billing.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      264,
+      284,
+      288,
+      312
+     ],
+     "text": "Support ticket counts for most features are down or stable, with notable exceptions like the mobile app and onboarding.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      253,
+      259,
+      277,
+      296
+     ],
+     "text": "Feedback from the support, design, and sales teams on most features is mostly positive.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      359,
+      360
+     ],
+     "text": "Pricing for existing customers will remain unchanged.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      477,
+      523,
+      555
+     ],
+     "text": "The mobile app has about 630 daily active users on average, with most support questions about changing the language.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      488,
+      508,
+      557
+     ],
+     "text": "The billing feature has about 595-621 daily active users, with mostly positive feedback and stable support tickets.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      491,
+      544,
+      546,
+      548
+     ],
+     "text": "The help center has 363-844 support tickets per week, with mostly positive feedback, though numbers increased for onboarding and search.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      482,
+      500,
+      508,
+      509
+     ],
+     "text": "Page load times for key features are within acceptable ranges, with averages of 2.0-4.8 seconds.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      505
+     ],
+     "text": "Meena was assigned to fix the search timeout on the reports page by Thursday.",
+     "confidence": "high"
+    }
+   ],
+   "action_items": [
+    {
+     "due": "2026-12-14",
+     "refs": [
+      52,
+      53
+     ],
+     "task": "Send the invoice report to finance by Monday.",
+     "owner": "S3",
+     "due_text": "by Monday",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-14",
+     "refs": [
+      259,
+      260
+     ],
+     "task": "Write the release notes for version four by Monday.",
+     "owner": "S4",
+     "due_text": "by Monday",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-11",
+     "refs": [
+      311,
+      312
+     ],
+     "task": "Review the data export permissions by Friday.",
+     "owner": "S3",
+     "due_text": "by Friday",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-11",
+     "refs": [
+      408,
+      409
+     ],
+     "task": "Update the onboarding emails by Friday.",
+     "owner": "S2",
+     "due_text": "by Friday",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-10",
+     "refs": [
+      456,
+      457
+     ],
+     "task": "Book the venue for the team offsite tomorrow.",
+     "owner": "S2",
+     "due_text": "tomorrow",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-10",
+     "refs": [
+      505
+     ],
+     "task": "Fix the search timeout on the reports page",
+     "owner": "S4",
+     "due_text": "by Thursday",
+     "confidence": "high"
+    }
+   ],
+   "open_questions": [
+    {
+     "refs": [
+      315,
+      356,
+      358,
+      370
+     ],
+     "text": "Why are support ticket counts for the mobile app and onboarding increasing?",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      249,
+      251,
+      261,
+      262
+     ],
+     "text": "What can be done to reduce the number of questions about exporting reports and downloading receipts?",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      250,
+      256,
+      275,
+      294
+     ],
+     "text": "Why are page load times higher for the mobile app and reporting compared to other features?",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      531,
+      543
+     ],
+     "text": "What is the root cause of the increased support tickets for onboarding and search?",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      477,
+      501,
+      523
+     ],
+     "text": "Why are most language-related questions recurring across notifications, mobile app, and reporting?",
+     "confidence": "high"
+    }
+   ]
+  },
+  {
+   "model": "openai:qwen3:32b-q4_K_M",
+   "parts": 3,
+   "escalated": false,
+   "validation": {
+    "items": 31,
+    "bad_due": 5,
+    "dropped": 0,
+    "low_support": 0,
+    "unknown_owner": 0
+   },
+   "speaker_names": {
+    "S1": "Roop",
+    "S2": "Ravi",
+    "S3": "Priya",
+    "S4": "Meena"
+   },
+   "prompt_version": "notes-v4",
+   "stt_confidence": null,
+   "input_tokens_est": 9906
+  },
+  [
+   {
+    "task": "stt",
+    "in": 0,
+    "cr": 0,
+    "out": 0,
+    "ms": 2,
+    "hit": false
+   },
+   {
+    "task": "extract",
+    "in": 6213,
+    "cr": 869,
+    "out": 1021,
+    "ms": 123988,
+    "hit": false
+   },
+   {
+    "task": "extract",
+    "in": 5978,
+    "cr": 926,
+    "out": 1356,
+    "ms": 154529,
+    "hit": false
+   },
+   {
+    "task": "extract",
+    "in": 2463,
+    "cr": 926,
+    "out": 718,
+    "ms": 79352,
+    "hit": false
+   }
+  ]
+ ],
+ [
+  4,
+  "Operations review, 180 minutes",
+  {
+   "title": "Operations Review",
+   "summary": "The operations review meeting covered performance metrics for various system features, including page load times, support tickets, and user activity. Key issues included recurring questions about inviting colleagues and downloading receipts. Ravi agreed to share the customer survey results by tomorrow, and Meena committed to writing the release notes for version four by Monday. The operations review focused on support ticket volumes, user activity, and page load times across features. The team noted trends such as a slight increase in support tickets for billing and the mobile app, and consistent user activity for onboarding and reporting. A decision was made to keep current pricing for existing customers. Action items included updating onboarding emails by Friday. The meeting reviewed operations metrics across the product suite, including support tickets, user engagement, page load times, and feedback. Several action items were assigned, including booking the team offsite and preparing a hiring plan for the support team. The group also noted trends in user behavior and support issues, with many positive feedback reports across features. The meeting focused on reviewing key operations metrics including daily active users, support tickets, and page load times for various features and services. Several action items were assigned, including fixing a search timeout and addressing failed refunds. The team also noted trends in user questions and feedback, with a focus on how to improve support and user experience. The meeting reviewed performance metrics, user activity, and feedback for various app features and panels. Key points included page load times, user counts, and support ticket trends. Action items were assigned for reviewing data export permissions and checking backup restore on a staging server. The group concluded with a plan to finalize the dashboard by Friday. The meeting covered key operational metrics across various features including support tickets, user activity, and user feedback. Several features, such as payments and mobile app, showed changes in support ticket volume. Page load times were reviewed for performance tracking. Decisions were made to move the quarterly review to January 14 and to replace the weekly status email with the dashboard. The operations review covered user activity metrics, support ticket trends, page load times, and user feedback for various product features. Key decisions included finalizing the new mobile app design. Action items included sending an invoice report to finance. Open questions focused on trends in user support and performance metrics. The meeting focused on reviewing user activity, support tickets, and page load times across several key features of the platform, including onboarding, admin panel, data export, and payments. The team noted consistent user numbers and support ticket trends, with some improvements in load times and user feedback. A few discrepancies in page load times were highlighted for further investigation.",
+   "language": "en",
+   "decisions": [
+    {
+     "refs": [
+      94,
+      95
+     ],
+     "text": "Ravi will share the customer survey results by tomorrow.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      191,
+      192
+     ],
+     "text": "Meena will write the release notes for version four by Monday.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      301,
+      302
+     ],
+     "text": "The team decided to keep the current pricing for existing customers.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      507,
+      508
+     ],
+     "text": "Ravi will book the team offsite venue.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      511,
+      512
+     ],
+     "text": "Priya will prepare the hiring plan for the support team by Friday.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      682,
+      684,
+      689
+     ],
+     "text": "The team agreed to continue monitoring the admin panel and mobile app metrics for further insights.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      684,
+      691,
+      709
+     ],
+     "text": "The team concluded that support tickets and user questions remain stable or in line with expectations for most features.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1134
+     ],
+     "text": "The dashboard needs to be completed by Friday.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1199,
+      1240
+     ],
+     "text": "The quarterly review will be moved to January 14.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1334,
+      1335
+     ],
+     "text": "The weekly status email will be replaced with the dashboard.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1536,
+      1537
+     ],
+     "text": "The new design for the mobile app was approved for implementation.",
+     "confidence": "high"
+    }
+   ],
+   "key_points": [
+    {
+     "refs": [
+      22,
+      106,
+      152,
+      211
+     ],
+     "text": "Page load times varied across features, with billing at 1.6 seconds and the admin panel at 1.0 seconds.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      40,
+      51,
+      89,
+      118
+     ],
+     "text": "Support tickets increased for billing (up from last week) and data export (up from last week), but decreased for onboarding and notifications.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      5,
+      18,
+      27,
+      144
+     ],
+     "text": "Most user questions were about how to invite a colleague, particularly for the help center, onboarding, and notifications.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      94,
+      95
+     ],
+     "text": "Ravi will share the customer survey results by tomorrow.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      191,
+      192
+     ],
+     "text": "Meena will write the release notes for version four by Monday.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      57,
+      72,
+      112
+     ],
+     "text": "Feedback from the design and support teams was mostly positive for reporting, onboarding, and the admin panel.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      224,
+      374,
+      380,
+      396
+     ],
+     "text": "Support ticket volumes were mostly stable, with some increases in billing and the mobile app.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      230,
+      231,
+      339,
+      393
+     ],
+     "text": "User activity for onboarding and reporting remained steady, with over 700 daily users.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      225,
+      241,
+      294,
+      318
+     ],
+     "text": "Page load times varied, with billing at 3.5 seconds and the mobile app at 1.5 seconds.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      226,
+      242,
+      250,
+      259
+     ],
+     "text": "Most user questions were about exporting reports, changing language settings, and inviting colleagues.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      227,
+      238,
+      272,
+      284
+     ],
+     "text": "Feedback on most features was mostly positive according to the sales and design teams.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      301,
+      302
+     ],
+     "text": "A decision was made to keep the current pricing for existing customers.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      466
+     ],
+     "text": "The mobile app had 867 support tickets this week, up from last week.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      468,
+      471,
+      473,
+      474
+     ],
+     "text": "User engagement numbers were reported across all product features, including help center, notifications, payments, and onboarding.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      483,
+      487,
+      489,
+      490
+     ],
+     "text": "Support tickets increased for the mobile app, data export, and onboarding, while search and notifications saw a decrease.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      489,
+      493,
+      499,
+      503
+     ],
+     "text": "Page load times varied across features, with some features exceeding 4 seconds.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      474,
+      490,
+      493,
+      501
+     ],
+     "text": "Most user questions were about changing language settings, exporting reports, or inviting colleagues.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      475,
+      480,
+      505,
+      511
+     ],
+     "text": "Positive feedback was reported for several features including data export, billing, notifications, and the admin panel.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      507,
+      508,
+      511,
+      512
+     ],
+     "text": "Ravi committed to booking the team offsite venue, and Priya agreed to prepare the hiring plan for the support team.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      715,
+      743,
+      810
+     ],
+     "text": "The mobile app has seen increased daily active users, reaching 852 users per day.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      694,
+      734,
+      784
+     ],
+     "text": "The admin panel had 761 support tickets this week, stable compared to last week.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      744,
+      748,
+      780
+     ],
+     "text": "Page load times vary significantly across features, with the admin panel averaging 3.7 seconds.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      692,
+      703,
+      787
+     ],
+     "text": "Support questions are frequently about downloading receipts and inviting colleagues.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      700,
+      773,
+      790
+     ],
+     "text": "The design and sales teams report mostly positive feedback on several features, including data export and the admin panel.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      709,
+      715,
+      781
+     ],
+     "text": "Several action items were assigned, including fixing the search timeout and addressing failed refunds.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      906,
+      907,
+      911,
+      991
+     ],
+     "text": "Page load times vary across features, with the mobile app averaging 1.1 seconds and billing at 4.6 seconds.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      898,
+      899,
+      929,
+      939
+     ],
+     "text": "User activity for admin panel usage is around 444 to 707 people daily.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      901,
+      937
+     ],
+     "text": "Most user questions about onboarding are about inviting colleagues or changing language settings.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      913,
+      916,
+      940,
+      945
+     ],
+     "text": "Feedback for most modules is largely positive, especially from the design and sales teams.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      914,
+      919,
+      921,
+      935
+     ],
+     "text": "Support ticket numbers fluctuate slightly for most features, with billing and data export showing notable increases.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1137
+     ],
+     "text": "Payments had 418 support tickets this week, up from last week.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1139
+     ],
+     "text": "Onboarding had 404 support tickets this week, about the same as last week.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1164
+     ],
+     "text": "About 884 people use reporting every day now.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1245
+     ],
+     "text": "Page load time for reporting is 1.6 seconds on average.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1168,
+      1178
+     ],
+     "text": "The sales team says feedback on the mobile app is mostly positive.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1160,
+      1191,
+      1247,
+      1274
+     ],
+     "text": "Support and sales teams reported mostly positive feedback on several features including billing, help center, and admin panel.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1147,
+      1234
+     ],
+     "text": "Most questions about the help center are about how to download a receipt.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1156,
+      1170,
+      1175
+     ],
+     "text": "Most questions about search are about how to change the language or download a receipt.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1166
+     ],
+     "text": "The mobile app had 855 support tickets this week, down from last week.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1334
+     ],
+     "text": "The weekly status email will be replaced with the dashboard.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1355,
+      1361,
+      1389,
+      1394
+     ],
+     "text": "User activity metrics across the mobile app, help center, billing, and other modules were reviewed.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1362,
+      1378,
+      1385,
+      1406
+     ],
+     "text": "Support ticket trends showed mixed changes, with some modules seeing increases and others decreases.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1362,
+      1374,
+      1376,
+      1383
+     ],
+     "text": "Page load times were reported for all modules, with some modules exceeding expected performance thresholds.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1356,
+      1358,
+      1368,
+      1375
+     ],
+     "text": "User feedback on features like the admin panel, billing, and data export was generally positive.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1354,
+      1359,
+      1360,
+      1386
+     ],
+     "text": "Common user questions were about exporting reports, downloading receipts, and changing language settings.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1536,
+      1537
+     ],
+     "text": "A decision was made to adopt the new design for the mobile app.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1578
+     ],
+     "text": "About 891 people use reporting every day now.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1579
+     ],
+     "text": "Most questions about onboarding are about how to change the language.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1579
+     ],
+     "text": "About 68 people use data export every day now.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1585
+     ],
+     "text": "Page load time for onboarding is 1.5 seconds on average.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1587
+     ],
+     "text": "The admin panel had 107 support tickets this week, about the same as last week.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1594
+     ],
+     "text": "Page load time for search is 3.4 seconds on average.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1600
+     ],
+     "text": "The admin panel had 74 support tickets this week, down from last week.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1601
+     ],
+     "text": "Page load time for payments is 1.0 seconds on average.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1606
+     ],
+     "text": "About 795 people use the admin panel every day now.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1612
+     ],
+     "text": "Onboarding had 360 support tickets this week, down from last week.",
+     "confidence": "high"
+    }
+   ],
+   "action_items": [
+    {
+     "due": "2026-12-10",
+     "refs": [
+      94,
+      95
+     ],
+     "task": "Share the customer survey results",
+     "owner": "Ravi",
+     "due_text": "tomorrow",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-14",
+     "refs": [
+      191,
+      192
+     ],
+     "task": "Write the release notes for version four",
+     "owner": "Meena",
+     "due_text": "by Monday",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-11",
+     "refs": [
+      408,
+      409
+     ],
+     "task": "Update the onboarding emails by Friday.",
+     "owner": "S2",
+     "due_text": "by Friday",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-10",
+     "refs": [
+      507,
+      508
+     ],
+     "task": "Book the venue for the team offsite.",
+     "owner": "S2",
+     "due_text": "tomorrow",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-11",
+     "refs": [
+      511,
+      512
+     ],
+     "task": "Prepare the hiring plan for the support team.",
+     "owner": "S3",
+     "due_text": "by Friday",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-10",
+     "refs": [
+      709,
+      710
+     ],
+     "task": "Fix the search timeout on the reports page",
+     "owner": "S4",
+     "due_text": "by Thursday",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-10",
+     "refs": [
+      715,
+      716
+     ],
+     "task": "Call the payment gateway about failed refunds",
+     "owner": "S2",
+     "due_text": "by Thursday",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-11",
+     "refs": [
+      917,
+      918
+     ],
+     "task": "Review data export permissions",
+     "owner": "S3",
+     "due_text": "by Friday",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-14",
+     "refs": [
+      1028,
+      1029
+     ],
+     "task": "Check the backup restore on the staging server",
+     "owner": "S4",
+     "due_text": "by Monday",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-14",
+     "refs": [
+      1394
+     ],
+     "task": "Send the invoice report to finance",
+     "owner": "S3",
+     "due_text": "by Monday",
+     "confidence": "high"
+    }
+   ],
+   "open_questions": [
+    {
+     "refs": [
+      1484,
+      1500,
+      1512,
+      1494
+     ],
+     "text": "What is the root cause of the increase in support tickets for notifications and data export?",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1570
+     ],
+     "text": "How can the mobile app's usability be improved to address export-related questions?",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1596,
+      1597,
+      1630
+     ],
+     "text": "Discrepancies in page load times for data export and admin panel need to be investigated.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1600
+     ],
+     "text": "Reason for the drop in admin panel support tickets needs to be explored.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      1624,
+      1641
+     ],
+     "text": "Whether the feedback on search and data export is aligned with the observed support tickets.",
+     "confidence": "high"
+    }
+   ]
+  },
+  {
+   "model": "openai:qwen3:32b-q4_K_M",
+   "parts": 8,
+   "escalated": false,
+   "validation": {
+    "items": 82,
+    "bad_due": 6,
+    "dropped": 2,
+    "low_support": 0,
+    "unknown_owner": 0
+   },
+   "speaker_names": {
+    "S1": "Roop",
+    "S2": "Ravi",
+    "S3": "Priya",
+    "S4": "Meena"
+   },
+   "prompt_version": "notes-v4",
+   "stt_confidence": null,
+   "input_tokens_est": 29926
+  },
+  [
+   {
+    "task": "stt",
+    "in": 0,
+    "cr": 0,
+    "out": 0,
+    "ms": 5,
+    "hit": false
+   },
+   {
+    "task": "extract",
+    "in": 5984,
+    "cr": 869,
+    "out": 802,
+    "ms": 101642,
+    "hit": false
+   },
+   {
+    "task": "extract",
+    "in": 6182,
+    "cr": 927,
+    "out": 822,
+    "ms": 101562,
+    "hit": false
+   },
+   {
+    "task": "extract",
+    "in": 6131,
+    "cr": 927,
+    "out": 1339,
+    "ms": 154162,
+    "hit": false
+   },
+   {
+    "task": "extract",
+    "in": 6290,
+    "cr": 927,
+    "out": 949,
+    "ms": 114852,
+    "hit": false
+   },
+   {
+    "task": "extract",
+    "in": 6697,
+    "cr": 927,
+    "out": 906,
+    "ms": 112409,
+    "hit": false
+   },
+   {
+    "task": "extract",
+    "in": 6409,
+    "cr": 927,
+    "out": 717,
+    "ms": 91439,
+    "hit": false
+   },
+   {
+    "task": "extract",
+    "in": 6540,
+    "cr": 927,
+    "out": 1468,
+    "ms": 169279,
+    "hit": false
+   },
+   {
+    "task": "extract",
+    "in": 1826,
+    "cr": 927,
+    "out": 785,
+    "ms": 84614,
+    "hit": false
+   }
+  ]
+ ]
+]

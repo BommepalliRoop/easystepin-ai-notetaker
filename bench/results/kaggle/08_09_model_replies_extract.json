@@ -1,0 +1,695 @@
+{
+ "about": "Qwen3-32B's own replies (llm_cache) for meetings 9-15, one entry per notes call, before the app's checks. Meetings 9-11 are run 08 (languages), 12-15 run 09 (5/30/60/180 min).",
+ "calls": [
+  {
+   "meeting_id": 9,
+   "speaker_names": [
+    {
+     "tag": "S1",
+     "name": "Rajesh",
+     "evidence_ref": 0
+    },
+    {
+     "tag": "S2",
+     "name": "Pooja",
+     "evidence_ref": 1
+    },
+    {
+     "tag": "S3",
+     "name": "Imran",
+     "evidence_ref": 2
+    }
+   ],
+   "actions": [
+    [
+     "Imran",
+     "Reduce the size of images for the website by Thursday",
+     "2026-12-10",
+     "गुरुवार तक"
+    ],
+    [
+     "Pooja",
+     "Send email to clients with updated website launch date",
+     "2026-12-10",
+     "कल"
+    ],
+    [
+     "Pooja",
+     "Prepare testing checklist by Monday",
+     "2026-12-07",
+     "सोमवार तक"
+    ]
+   ],
+   "decisions": [
+    "Website will be launched on December 22, not December 15, due to incomplete testing (ref: 6).",
+    "Old blog posts will not be migrated to the new site immediately; decision to be made next month (ref: 8, 9)."
+   ],
+   "open_questions": 1,
+   "key_points": 5
+  },
+  {
+   "meeting_id": 10,
+   "speaker_names": [
+    {
+     "tag": "S1",
+     "name": "Srinivas",
+     "evidence_ref": 0
+    },
+    {
+     "tag": "S2",
+     "name": "Lakshmi",
+     "evidence_ref": 1
+    },
+    {
+     "tag": "S3",
+     "name": "Kiran",
+     "evidence_ref": 2
+    }
+   ],
+   "actions": [
+    [
+     "S2=Lakshmi",
+     "Send updated price list to all dealers.",
+     "2026-12-10",
+     "tomorrow"
+    ],
+    [
+     "S2=Lakshmi",
+     "Prepare December sales report and send it.",
+     "2026-12-12",
+     "Monday"
+    ],
+    [
+     "S3=Kiran",
+     "Contact Vijayawada distributor to clarify the stock delivery issue.",
+     "2026-12-16",
+     "Friday"
+    ]
+   ],
+   "decisions": [
+    "New pricing to be implemented starting January 1, 2027.",
+    "The team decided not to participate in the trade fair due to budget constraints."
+   ],
+   "open_questions": 0,
+   "key_points": 5
+  },
+  {
+   "meeting_id": 11,
+   "speaker_names": [
+    {
+     "tag": "S1",
+     "name": "Anil",
+     "evidence_ref": 0
+    },
+    {
+     "tag": "S2",
+     "name": "Divya",
+     "evidence_ref": 1
+    },
+    {
+     "tag": "S3",
+     "name": "Ravi",
+     "evidence_ref": 2
+    }
+   ],
+   "actions": [
+    [
+     "S3",
+     "Fix login bug by Thursday",
+     "2026-12-15",
+     "Thursday"
+    ],
+    [
+     "S2",
+     "Update release notes by tomorrow",
+     "2026-12-10",
+     "tomorrow"
+    ],
+    [
+     "S2",
+     "Prepare test cases by Monday",
+     "2026-12-12",
+     "Monday"
+    ]
+   ],
+   "decisions": [
+    "Release is moved to next Tuesday to allow additional testing time.",
+    "Dashboard redesign will be deferred until client feedback is received."
+   ],
+   "open_questions": 1,
+   "key_points": 5
+  },
+  {
+   "meeting_id": 12,
+   "speaker_names": [
+    {
+     "tag": "S1=Roop",
+     "name": "Roop",
+     "evidence_ref": 0
+    },
+    {
+     "tag": "S2=Ravi",
+     "name": "Ravi",
+     "evidence_ref": 1
+    },
+    {
+     "tag": "S3=Priya",
+     "name": "Priya",
+     "evidence_ref": 2
+    },
+    {
+     "tag": "S4=Meena",
+     "name": "Meena",
+     "evidence_ref": 3
+    }
+   ],
+   "actions": [
+    [
+     "S3=Priya",
+     "Send the invoice report to finance",
+     "2026-12-12",
+     "by Monday"
+    ],
+    [
+     "S2=Ravi",
+     "Update the onboarding emails",
+     "2026-12-09",
+     "by Friday"
+    ],
+    [
+     null,
+     "Complete the dashboard",
+     "2026-12-09",
+     "by Friday"
+    ]
+   ],
+   "decisions": [
+    "Move the quarterly review to January 14, 2027."
+   ],
+   "open_questions": 2,
+   "key_points": 6
+  },
+  {
+   "meeting_id": 13,
+   "speaker_names": [
+    {
+     "tag": "S1=Roop",
+     "name": "Roop",
+     "evidence_ref": 0
+    },
+    {
+     "tag": "S2=Ravi",
+     "name": "Ravi",
+     "evidence_ref": 1
+    },
+    {
+     "tag": "S3=Priya",
+     "name": "Priya",
+     "evidence_ref": 2
+    },
+    {
+     "tag": "S4=Meena",
+     "name": "Meena",
+     "evidence_ref": 3
+    }
+   ],
+   "actions": [
+    [
+     "S4=Meena",
+     "Fix the search timeout on the reports page.",
+     "2026-12-14",
+     "by Thursday"
+    ],
+    [
+     "S2=Ravi",
+     "Update the onboarding emails.",
+     "2026-12-15",
+     "by Friday"
+    ],
+    [
+     "S2=Ravi",
+     "Book the venue for the team offsite.",
+     "2026-12-16",
+     "tomorrow"
+    ]
+   ],
+   "decisions": [
+    "The quarterly review will be moved to January 14.",
+    "The current pricing will remain unchanged for existing customers."
+   ],
+   "open_questions": 5,
+   "key_points": 6
+  },
+  {
+   "meeting_id": 14,
+   "speaker_names": [
+    {
+     "tag": "S1",
+     "name": "Roop",
+     "evidence_ref": 0
+    },
+    {
+     "tag": "S2",
+     "name": "Ravi",
+     "evidence_ref": 1
+    },
+    {
+     "tag": "S3",
+     "name": "Priya",
+     "evidence_ref": 2
+    },
+    {
+     "tag": "S4",
+     "name": "Meena",
+     "evidence_ref": 3
+    }
+   ],
+   "actions": [
+    [
+     "S3=Priya",
+     "Send the invoice report to finance by Monday.",
+     "2026-12-14",
+     "by Monday"
+    ]
+   ],
+   "decisions": [
+    "The team decided to use the new design for the mobile app.",
+    "The quarterly review was moved to January 14."
+   ],
+   "open_questions": 1,
+   "key_points": 5
+  },
+  {
+   "meeting_id": 14,
+   "speaker_names": [
+    {
+     "tag": "S2",
+     "name": "Roop",
+     "evidence_ref": 259
+    },
+    {
+     "tag": "S4",
+     "name": "Meena",
+     "evidence_ref": 260
+    },
+    {
+     "tag": "S3",
+     "name": "Priya",
+     "evidence_ref": 312
+    },
+    {
+     "tag": "S2",
+     "name": "Ravi",
+     "evidence_ref": 408
+    }
+   ],
+   "actions": [
+    [
+     "Meena",
+     "Write the release notes for version four by Monday.",
+     "2026-12-13",
+     "by Monday"
+    ],
+    [
+     "Priya",
+     "Review the data export permissions by Friday.",
+     "2026-12-10",
+     "by Friday"
+    ],
+    [
+     "Ravi",
+     "Update the onboarding emails by Friday.",
+     "2026-12-10",
+     "by Friday"
+    ],
+    [
+     "Ravi",
+     "Book the venue for the team offsite tomorrow.",
+     "2026-12-10",
+     "tomorrow"
+    ]
+   ],
+   "decisions": [
+    "The team decided to keep the current pricing for existing customers."
+   ],
+   "open_questions": 0,
+   "key_points": 6
+  },
+  {
+   "meeting_id": 14,
+   "speaker_names": [
+    {
+     "tag": "S1=Ravi",
+     "name": "Ravi",
+     "evidence_ref": 474
+    },
+    {
+     "tag": "S2=Roop",
+     "name": "Roop",
+     "evidence_ref": 476
+    },
+    {
+     "tag": "S3=Priya",
+     "name": "Priya",
+     "evidence_ref": 475
+    },
+    {
+     "tag": "S4=Meena",
+     "name": "Meena",
+     "evidence_ref": 505
+    }
+   ],
+   "actions": [
+    [
+     "S4=Meena",
+     "Fix the search timeout on the reports page",
+     "2026-12-16",
+     "by Thursday"
+    ]
+   ],
+   "decisions": [
+    "Meena will fix the search timeout on the reports page by Thursday."
+   ],
+   "open_questions": 1,
+   "key_points": 5
+  },
+  {
+   "meeting_id": 15,
+   "speaker_names": [
+    {
+     "tag": "S1",
+     "name": "Roop",
+     "evidence_ref": 0
+    },
+    {
+     "tag": "S2",
+     "name": "Ravi",
+     "evidence_ref": 1
+    },
+    {
+     "tag": "S3",
+     "name": "Priya",
+     "evidence_ref": 2
+    },
+    {
+     "tag": "S4",
+     "name": "Meena",
+     "evidence_ref": 3
+    }
+   ],
+   "actions": [
+    [
+     "S2=Ravi",
+     "Share customer survey results",
+     "2026-12-10",
+     "tomorrow"
+    ],
+    [
+     "S4=Meena",
+     "Write release notes for version four",
+     "2026-12-13",
+     "by Monday"
+    ]
+   ],
+   "decisions": [],
+   "open_questions": 2,
+   "key_points": 5
+  },
+  {
+   "meeting_id": 15,
+   "speaker_names": [
+    {
+     "tag": "S1",
+     "name": "Roop",
+     "evidence_ref": 301
+    },
+    {
+     "tag": "S2",
+     "name": "Ravi",
+     "evidence_ref": 408
+    },
+    {
+     "tag": "S3",
+     "name": "Priya",
+     "evidence_ref": 226
+    },
+    {
+     "tag": "S4",
+     "name": "Meena",
+     "evidence_ref": 227
+    }
+   ],
+   "actions": [
+    [
+     "Ravi",
+     "Update the onboarding emails.",
+     "2026-12-11",
+     "by Friday"
+    ]
+   ],
+   "decisions": [
+    "The meeting decided to retain the current pricing for existing customers."
+   ],
+   "open_questions": 5,
+   "key_points": 10
+  },
+  {
+   "meeting_id": 15,
+   "speaker_names": [
+    {
+     "tag": "S1",
+     "name": "Roop",
+     "evidence_ref": 507
+    },
+    {
+     "tag": "S2",
+     "name": "Ravi",
+     "evidence_ref": 508
+    },
+    {
+     "tag": "S3",
+     "name": "Priya",
+     "evidence_ref": 1162
+    },
+    {
+     "tag": "S4",
+     "name": "Meena",
+     "evidence_ref": 509
+    }
+   ],
+   "actions": [
+    [
+     "Ravi",
+     "Book the venue for the team offsite.",
+     "2026-12-10",
+     "tomorrow"
+    ],
+    [
+     "Priya",
+     "Prepare the hiring plan for the support team.",
+     "2026-12-12",
+     "by Friday"
+    ]
+   ],
+   "decisions": [],
+   "open_questions": 5,
+   "key_points": 10
+  },
+  {
+   "meeting_id": 15,
+   "speaker_names": [
+    {
+     "tag": "S1=Roop",
+     "name": "Roop",
+     "evidence_ref": 682
+    },
+    {
+     "tag": "S2=Ravi",
+     "name": "Ravi",
+     "evidence_ref": 683
+    },
+    {
+     "tag": "S3=Meena",
+     "name": "Meena",
+     "evidence_ref": 684
+    },
+    {
+     "tag": "S4=Priya",
+     "name": "Priya",
+     "evidence_ref": 685
+    }
+   ],
+   "actions": [
+    [
+     "S4=Meena",
+     "Fix the search timeout on the reports page",
+     "2026-12-13",
+     "Thursday"
+    ],
+    [
+     "S2=Ravi",
+     "Call the payment gateway about failed refunds",
+     "2026-12-13",
+     "Thursday"
+    ]
+   ],
+   "decisions": [
+    "Meena will fix the search timeout on the reports page by Thursday.",
+    "Ravi will call the payment gateway about failed refunds by Thursday."
+   ],
+   "open_questions": 3,
+   "key_points": 6
+  },
+  {
+   "meeting_id": 15,
+   "speaker_names": [
+    {
+     "tag": "S1",
+     "name": "Roop",
+     "evidence_ref": 897
+    },
+    {
+     "tag": "S2",
+     "name": "Ravi",
+     "evidence_ref": 898
+    },
+    {
+     "tag": "S3",
+     "name": "Priya",
+     "evidence_ref": 901
+    },
+    {
+     "tag": "S4",
+     "name": "Meena",
+     "evidence_ref": 904
+    }
+   ],
+   "actions": [
+    [
+     "S3",
+     "Review data export permissions",
+     "2026-12-12",
+     "by Friday"
+    ],
+    [
+     "S4",
+     "Check backup restore on the staging server",
+     "2026-12-15",
+     "by Monday"
+    ],
+    [
+     "S1",
+     "Complete the dashboard",
+     "2026-12-12",
+     "by Friday"
+    ]
+   ],
+   "decisions": [
+    "Priya will review the data export permissions by Friday.",
+    "Meena will check the backup restore on the staging server by Monday.",
+    "The dashboard needs to be completed by Friday."
+   ],
+   "open_questions": 5,
+   "key_points": 9
+  },
+  {
+   "meeting_id": 15,
+   "speaker_names": [
+    {
+     "tag": "S1",
+     "name": "Ravi",
+     "evidence_ref": 1343
+    },
+    {
+     "tag": "S2",
+     "name": "Roop",
+     "evidence_ref": 1343
+    },
+    {
+     "tag": "S3",
+     "name": "Priya",
+     "evidence_ref": 1343
+    },
+    {
+     "tag": "S4",
+     "name": "Meena",
+     "evidence_ref": 1343
+    }
+   ],
+   "actions": [],
+   "decisions": [
+    "We will move the quarterly review to the fourteenth of January (1239).",
+    "We will stop the weekly status email and use the dashboard instead (1343)."
+   ],
+   "open_questions": 0,
+   "key_points": 10
+  },
+  {
+   "meeting_id": 15,
+   "speaker_names": [
+    {
+     "tag": "S1",
+     "name": "Ravi",
+     "evidence_ref": 1355
+    },
+    {
+     "tag": "S2",
+     "name": "Roop",
+     "evidence_ref": 1359
+    },
+    {
+     "tag": "S3",
+     "name": "Priya",
+     "evidence_ref": 1439
+    },
+    {
+     "tag": "S4",
+     "name": "Meena",
+     "evidence_ref": 1369
+    }
+   ],
+   "actions": [
+    [
+     "S3",
+     "Send the invoice report to finance",
+     "2027-01-04",
+     "by Monday"
+    ]
+   ],
+   "decisions": [
+    "We will use the new design for the mobile app."
+   ],
+   "open_questions": 5,
+   "key_points": 10
+  },
+  {
+   "meeting_id": 15,
+   "speaker_names": [
+    {
+     "tag": "S1",
+     "name": "Roop",
+     "evidence_ref": 1622
+    },
+    {
+     "tag": "S2",
+     "name": "Ravi",
+     "evidence_ref": 1627
+    },
+    {
+     "tag": "S3",
+     "name": "Priya",
+     "evidence_ref": 1640
+    },
+    {
+     "tag": "S4",
+     "name": "Meena",
+     "evidence_ref": 1616
+    }
+   ],
+   "actions": [],
+   "decisions": [],
+   "open_questions": 0,
+   "key_points": 10
+  }
+ ]
+}

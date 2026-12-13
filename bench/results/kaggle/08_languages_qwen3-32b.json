@@ -1,0 +1,188 @@
+{
+  "when": "20261213-095115",
+  "dry_run": false,
+  "stt_provider": "fake",
+  "llm_extract": "openai:qwen3:32b-q4_K_M",
+  "llm_escalate": "openai:qwen3:32b-q4_K_M",
+  "trim_silence": true,
+  "noise_db": null,
+  "cases": [
+    {
+      "case": "hindi.ogg",
+      "duration_min": 1.31,
+      "billed_audio_min": 1.31,
+      "processing_s": 127.6,
+      "status": "ready",
+      "stt_confidence": null,
+      "wer": null,
+      "speaker_accuracy": null,
+      "speaker_names": {
+        "S1": "Rajesh",
+        "S2": "Pooja",
+        "S3": "Imran"
+      },
+      "validation": {
+        "items": 11,
+        "bad_due": 1,
+        "dropped": 0,
+        "low_support": 0,
+        "unknown_owner": 0
+      },
+      "escalated": false,
+      "optimised": {
+        "action_items": {
+          "precision": 0.333,
+          "recall": 0.333,
+          "f1": 0.333,
+          "pred": 3,
+          "ref": 3
+        },
+        "owner_accuracy": 1.0,
+        "due_accuracy": 1.0,
+        "decisions": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "pred": 2,
+          "ref": 1
+        }
+      },
+      "stt": {
+        "input": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "output": 0,
+        "cost_usd": 0.006803,
+        "calls": 1
+      },
+      "llm": {
+        "input": 1726,
+        "cache_read": 0,
+        "cache_write": 0,
+        "output": 733,
+        "cost_usd": 0.0,
+        "calls": 1
+      },
+      "cost_usd": 0.006803,
+      "cost_per_meeting_hour": 0.312
+    },
+    {
+      "case": "telugu.ogg",
+      "duration_min": 1.31,
+      "billed_audio_min": 1.31,
+      "processing_s": 70.7,
+      "status": "ready",
+      "stt_confidence": null,
+      "wer": null,
+      "speaker_accuracy": null,
+      "speaker_names": {
+        "S1": "Srinivas",
+        "S2": "Lakshmi",
+        "S3": "Kiran"
+      },
+      "validation": {
+        "items": 10,
+        "bad_due": 2,
+        "dropped": 0,
+        "low_support": 0,
+        "unknown_owner": 0
+      },
+      "escalated": false,
+      "optimised": {
+        "action_items": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "pred": 3,
+          "ref": 3
+        },
+        "owner_accuracy": 1.0,
+        "due_accuracy": 1.0,
+        "decisions": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "pred": 2,
+          "ref": 2
+        }
+      },
+      "stt": {
+        "input": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "output": 0,
+        "cost_usd": 0.006803,
+        "calls": 1
+      },
+      "llm": {
+        "input": 1375,
+        "cache_read": 865,
+        "cache_write": 0,
+        "output": 682,
+        "cost_usd": 0.0,
+        "calls": 1
+      },
+      "cost_usd": 0.006803,
+      "cost_per_meeting_hour": 0.312
+    },
+    {
+      "case": "telugu_english.ogg",
+      "duration_min": 1.31,
+      "billed_audio_min": 1.31,
+      "processing_s": 66.0,
+      "status": "ready",
+      "stt_confidence": null,
+      "wer": null,
+      "speaker_accuracy": null,
+      "speaker_names": {
+        "S1": "Anil",
+        "S2": "Divya",
+        "S3": "Ravi"
+      },
+      "validation": {
+        "items": 11,
+        "bad_due": 2,
+        "dropped": 0,
+        "low_support": 0,
+        "unknown_owner": 0
+      },
+      "escalated": false,
+      "optimised": {
+        "action_items": {
+          "precision": 0.667,
+          "recall": 0.667,
+          "f1": 0.667,
+          "pred": 3,
+          "ref": 3
+        },
+        "owner_accuracy": 1.0,
+        "due_accuracy": 1.0,
+        "decisions": {
+          "precision": 0.5,
+          "recall": 1.0,
+          "f1": 0.667,
+          "pred": 2,
+          "ref": 1
+        }
+      },
+      "stt": {
+        "input": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "output": 0,
+        "cost_usd": 0.006803,
+        "calls": 1
+      },
+      "llm": {
+        "input": 689,
+        "cache_read": 865,
+        "cache_write": 0,
+        "output": 644,
+        "cost_usd": 0.0,
+        "calls": 1
+      },
+      "cost_usd": 0.006803,
+      "cost_per_meeting_hour": 0.312
+    }
+  ]
+}

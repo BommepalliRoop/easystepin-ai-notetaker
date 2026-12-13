@@ -1,0 +1,380 @@
+{
+ "what": "Run 12: the four long meetings replayed through the first version of the fixes (refs outside a part dropped), with Qwen's replies from run 09 served by the app's cache. Printed in the Kaggle console; the session stopped before the report files could be copied back.",
+ "extract_calls_cache_hits_of_total": [
+  13,
+  13
+ ],
+ "meetings_columns": [
+  "id",
+  "title end",
+  "speaker map",
+  "validation",
+  "open questions",
+  "decisions",
+  "action items: task (first 28 chars), owner, due"
+ ],
+ "meetings": [
+  [
+   16,
+   ", 5 minutes",
+   {
+    "S1": "Roop",
+    "S2": "Ravi",
+    "S3": "Priya",
+    "S4": "Meena"
+   },
+   {
+    "items": 12,
+    "bad_due": 3,
+    "dropped": 0,
+    "low_support": 0,
+    "unknown_owner": 0
+   },
+   2,
+   1,
+   [
+    [
+     "Send the invoice report to f",
+     "S3",
+     "2026-12-14"
+    ],
+    [
+     "Update the onboarding emails",
+     "S2",
+     "2026-12-11"
+    ],
+    [
+     "Complete the dashboard",
+     null,
+     "2026-12-11"
+    ]
+   ]
+  ],
+  [
+   17,
+   " 30 minutes",
+   {
+    "S1": "Roop",
+    "S2": "Ravi",
+    "S3": "Priya",
+    "S4": "Meena"
+   },
+   {
+    "items": 16,
+    "bad_due": 2,
+    "dropped": 0,
+    "low_support": 0,
+    "unknown_owner": 0
+   },
+   5,
+   2,
+   [
+    [
+     "Fix the search timeout on th",
+     "S4",
+     "2026-12-10"
+    ],
+    [
+     "Update the onboarding emails",
+     "S2",
+     "2026-12-11"
+    ],
+    [
+     "Book the venue for the team ",
+     "S2",
+     "2026-12-16"
+    ]
+   ]
+  ],
+  [
+   18,
+   " 60 minutes",
+   {
+    "S1": "Roop",
+    "S2": "Ravi",
+    "S3": "Priya",
+    "S4": "Meena"
+   },
+   {
+    "items": 26,
+    "bad_due": 4,
+    "dropped": 2,
+    "low_support": 0,
+    "unknown_owner": 0
+   },
+   1,
+   4,
+   [
+    [
+     "Send the invoice report to f",
+     "S3",
+     "2026-12-14"
+    ],
+    [
+     "Write the release notes for ",
+     "Meena",
+     "2026-12-14"
+    ],
+    [
+     "Review the data export permi",
+     "Priya",
+     "2026-12-11"
+    ],
+    [
+     "Update the onboarding emails",
+     "Ravi",
+     "2026-12-11"
+    ],
+    [
+     "Fix the search timeout on th",
+     "S4",
+     "2026-12-10"
+    ]
+   ]
+  ],
+  [
+   19,
+   "180 minutes",
+   {
+    "S1": "Roop",
+    "S2": "Ravi",
+    "S3": "Priya",
+    "S4": "Meena"
+   },
+   {
+    "items": 85,
+    "bad_due": 3,
+    "dropped": 8,
+    "low_support": 0,
+    "unknown_owner": 0
+   },
+   5,
+   6,
+   [
+    [
+     "Share customer survey result",
+     "S2",
+     "2026-12-10"
+    ],
+    [
+     "Write release notes for vers",
+     "S4",
+     "2026-12-14"
+    ],
+    [
+     "Update the onboarding emails",
+     "Ravi",
+     "2026-12-11"
+    ],
+    [
+     "Book the venue for the team ",
+     "Ravi",
+     "2026-12-10"
+    ],
+    [
+     "Fix the search timeout on th",
+     "S4",
+     "2026-12-10"
+    ],
+    [
+     "Call the payment gateway abo",
+     "S2",
+     "2026-12-10"
+    ],
+    [
+     "Send the invoice report to f",
+     "S3",
+     "2027-01-04"
+    ]
+   ]
+  ]
+ ],
+ "cited_lines_columns": [
+  "reply summary start",
+  "task",
+  "owner",
+  "refs",
+  "per ref: line, speaker in the 180-min meeting, its text there, the line's text in the 60-min meeting"
+ ],
+ "cited_lines": [
+  [
+   "The team reviewed perform",
+   "Complete the dashboard",
+   null,
+   [
+    18
+   ],
+   [
+    [
+     18,
+     "S3",
+     "Most questions about onboarding are about how to c",
+     "Right, let's continue."
+    ]
+   ]
+  ],
+  [
+   "The operations review cov",
+   "Book the venue for the team offs",
+   "S2=Ravi",
+   [
+    254,
+    255
+   ],
+   [
+    [
+     254,
+     "S1",
+     "Okay, thanks. Good to know.",
+     "Okay, thanks."
+    ],
+    [
+     255,
+     "S2",
+     "Good to know.",
+     "Okay, thanks. I looked at the billing numbers, not"
+    ]
+   ]
+  ],
+  [
+   "The meeting reviewed oper",
+   "Review the data export permissio",
+   "Priya",
+   [
+    311,
+    312
+   ],
+   [
+    [
+     311,
+     "S1",
+     "I looked at the reporting numbers, nothing unusual",
+     "Priya, can you review the data export permissions?"
+    ],
+    [
+     312,
+     "S3",
+     "The support team says feedback on the admin panel ",
+     "Yes, I'll review the data export permissions by Fr"
+    ]
+   ]
+  ],
+  [
+   "The meeting reviewed oper",
+   "Book the venue for the team offs",
+   "Ravi",
+   [
+    506,
+    507
+   ],
+   [
+    [
+     506,
+     "S3",
+     "Right, let's continue.",
+     "The sales team says feedback on reporting is mostl"
+    ],
+    [
+     507,
+     "S1",
+     "Ravi, can you book the venue for the team offsite?",
+     "I looked at the billing numbers, nothing unusual t"
+    ]
+   ]
+  ],
+  [
+   "The team reviewed operati",
+   "Book the venue for the team offs",
+   "Ravi",
+   [
+    508
+   ],
+   [
+    [
+     508,
+     "S2",
+     "Yes, I'll book the venue for the team offsite tomo",
+     "Page load time for billing is 2.6 seconds on avera"
+    ]
+   ]
+  ],
+  [
+   "The team reviewed operati",
+   "Prepare the hiring plan for the ",
+   "Priya",
+   [
+    1162
+   ],
+   [
+    [
+     1162,
+     "S3",
+     "Most questions about payments are about how to dow",
+     ""
+    ]
+   ]
+  ],
+  [
+   "The meeting covered perfo",
+   "Review data export permissions",
+   "S3",
+   [
+    178,
+    179
+   ],
+   [
+    [
+     178,
+     "S4",
+     "Good to know.",
+     "Most questions about payments are about how to dow"
+    ],
+    [
+     179,
+     "S1",
+     "Most questions about data export are about how to ",
+     "Most questions about payments are about how to exp"
+    ]
+   ]
+  ],
+  [
+   "The meeting covered perfo",
+   "Check backup restore on the stag",
+   "S4",
+   [
+    280,
+    281
+   ],
+   [
+    [
+     280,
+     "S4",
+     "Most questions about the mobile app are about how ",
+     "Right, let's continue."
+    ],
+    [
+     281,
+     "S1",
+     "Right, let's continue.",
+     "onboarding had 543 support tickets this week, down"
+    ]
+   ]
+  ],
+  [
+   "The meeting covered perfo",
+   "Complete the dashboard",
+   "S1",
+   [
+    344
+   ],
+   [
+    [
+     344,
+     "S4",
+     "Right, let's continue. reporting had 576 support t",
+     "About 546 people use the admin panel every day now"
+    ]
+   ]
+  ]
+ ]
+}

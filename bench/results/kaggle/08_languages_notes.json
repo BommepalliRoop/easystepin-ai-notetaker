@@ -1,0 +1,443 @@
+[
+ {
+  "meeting_id": 9,
+  "title": "Website relaunch",
+  "notes_saved": {
+   "title": "Website relaunch",
+   "summary": "The team discussed the new website design and confirmed the launch date as December 22. Key actions include optimizing images for mobile, sending an email to clients about the updated launch date, and preparing a testing checklist by Monday.",
+   "language": "en",
+   "decisions": [
+    {
+     "refs": [
+      6
+     ],
+     "text": "Website will be launched on December 22, not December 15, due to incomplete testing (ref: 6).",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      8,
+      9
+     ],
+     "text": "Old blog posts will not be migrated to the new site immediately; decision to be made next month (ref: 8, 9).",
+     "confidence": "high"
+    }
+   ],
+   "key_points": [
+    {
+     "refs": [
+      1,
+      2
+     ],
+     "text": "New home page is almost ready but images load slowly on mobile (ref: 1, 2).",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      2,
+      3,
+      4
+     ],
+     "text": "Images must be compressed for better performance (ref: 2, 3, 4).",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      5,
+      6
+     ],
+     "text": "Website launch date changed from December 15 to December 22 due to incomplete testing (ref: 5, 6).",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      7
+     ],
+     "text": "Client email about new launch date will be sent tomorrow (ref: 7).",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      9,
+      10
+     ],
+     "text": "Testing checklist to be prepared by Monday (ref: 9, 10).",
+     "confidence": "high"
+    }
+   ],
+   "action_items": [
+    {
+     "due": "2026-12-10",
+     "refs": [
+      3,
+      4
+     ],
+     "task": "Reduce the size of images for the website by Thursday",
+     "owner": "Imran",
+     "due_text": "गुरुवार तक",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-10",
+     "refs": [
+      7
+     ],
+     "task": "Send email to clients with updated website launch date",
+     "owner": "Pooja",
+     "due_text": "कल",
+     "confidence": "high"
+    },
+    {
+     "due": null,
+     "refs": [
+      9,
+      10
+     ],
+     "task": "Prepare testing checklist by Monday",
+     "owner": "Pooja",
+     "due_text": "सोमवार तक",
+     "confidence": "high"
+    }
+   ],
+   "open_questions": [
+    {
+     "refs": [
+      8,
+      9
+     ],
+     "text": "Will old blog posts be migrated to the new website? Decision deferred to next month (ref: 8, 9).",
+     "confidence": "high"
+    }
+   ]
+  },
+  "notes_meta": {
+   "model": "openai:qwen3:32b-q4_K_M",
+   "parts": 1,
+   "escalated": false,
+   "validation": {
+    "items": 11,
+    "bad_due": 1,
+    "dropped": 0,
+    "low_support": 0,
+    "unknown_owner": 0
+   },
+   "speaker_names": {
+    "S1": "Rajesh",
+    "S2": "Pooja",
+    "S3": "Imran"
+   },
+   "prompt_version": "notes-v4",
+   "stt_confidence": null,
+   "input_tokens_est": 1256
+  },
+  "calls": [
+   {
+    "task": "stt",
+    "model": "fake",
+    "in": 0,
+    "out": 0,
+    "ms": 0
+   },
+   {
+    "task": "extract",
+    "model": "qwen3:32b-q4_K_M",
+    "in": 1726,
+    "out": 733,
+    "ms": 124579
+   }
+  ]
+ },
+ {
+  "meeting_id": 10,
+  "title": "December sales review",
+  "notes_saved": {
+   "title": "December sales review",
+   "summary": "The team reviewed December sales performance, noting a 10% increase in Hyderabad but a decrease in Vijayawada due to delayed stock delivery. A decision was made to implement new pricing from January 1, and Lakshmi committed to sending the updated price list and sales report by Monday. Kiran will investigate the Vijayawada distributor issue by Friday.",
+   "language": "en",
+   "decisions": [
+    {
+     "refs": [
+      5,
+      6
+     ],
+     "text": "New pricing to be implemented starting January 1, 2027.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      8,
+      9
+     ],
+     "text": "The team decided not to participate in the trade fair due to budget constraints.",
+     "confidence": "high"
+    }
+   ],
+   "key_points": [
+    {
+     "refs": [
+      1,
+      2
+     ],
+     "text": "Hyderabad sales increased by 10%, but Vijayawada sales declined due to delayed stock delivery.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      5,
+      6
+     ],
+     "text": "New pricing will be effective from January 1, 2027.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      7,
+      9,
+      10
+     ],
+     "text": "Lakshmi will send updated price lists to all dealers and prepare the December sales report by Monday.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      3,
+      4,
+      8
+     ],
+     "text": "Kiran will contact the Vijayawada distributor to clarify the stock delivery issue by Friday.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      8,
+      9
+     ],
+     "text": "The team decided not to participate in the trade fair due to budget constraints.",
+     "confidence": "high"
+    }
+   ],
+   "action_items": [
+    {
+     "due": "2026-12-10",
+     "refs": [
+      7
+     ],
+     "task": "Send updated price list to all dealers.",
+     "owner": "S2",
+     "due_text": "tomorrow",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-14",
+     "refs": [
+      9,
+      10
+     ],
+     "task": "Prepare December sales report and send it.",
+     "owner": "S2",
+     "due_text": "Monday",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-11",
+     "refs": [
+      4,
+      8
+     ],
+     "task": "Contact Vijayawada distributor to clarify the stock delivery issue.",
+     "owner": "S3",
+     "due_text": "Friday",
+     "confidence": "high"
+    }
+   ],
+   "open_questions": []
+  },
+  "notes_meta": {
+   "model": "openai:qwen3:32b-q4_K_M",
+   "parts": 1,
+   "escalated": false,
+   "validation": {
+    "items": 10,
+    "bad_due": 2,
+    "dropped": 0,
+    "low_support": 0,
+    "unknown_owner": 0
+   },
+   "speaker_names": {
+    "S1": "Srinivas",
+    "S2": "Lakshmi",
+    "S3": "Kiran"
+   },
+   "prompt_version": "notes-v4",
+   "stt_confidence": null,
+   "input_tokens_est": 1509
+  },
+  "calls": [
+   {
+    "task": "stt",
+    "model": "fake",
+    "in": 0,
+    "out": 0,
+    "ms": 0
+   },
+   {
+    "task": "extract",
+    "model": "qwen3:32b-q4_K_M",
+    "in": 1375,
+    "out": 682,
+    "ms": 67594
+   }
+  ]
+ },
+ {
+  "meeting_id": 11,
+  "title": "Sprint planning",
+  "notes_saved": {
+   "title": "Sprint Planning Meeting",
+   "summary": "The team held a sprint planning meeting to address the login page bug, finalize the release date, and assign tasks. Ravi will fix the login bug by Thursday, Divya will update release notes and prepare test cases by Monday, and the release was moved to next Tuesday to allow more testing. Dashboard redesign remains pending until client feedback is received.",
+   "language": "en",
+   "decisions": [
+    {
+     "refs": [
+      5,
+      7
+     ],
+     "text": "Release is moved to next Tuesday to allow additional testing time.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      9,
+      10
+     ],
+     "text": "Dashboard redesign will be deferred until client feedback is received.",
+     "confidence": "high"
+    }
+   ],
+   "key_points": [
+    {
+     "refs": [
+      1,
+      2
+     ],
+     "text": "Login page bug is causing user complaints due to session timeout.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      3,
+      4,
+      6
+     ],
+     "text": "Ravi will fix the login bug by Thursday.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      5,
+      7
+     ],
+     "text": "Release was postponed to next Tuesday to allow more testing time.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      8,
+      10
+     ],
+     "text": "Divya will update release notes and prepare test cases by Monday.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      9,
+      10
+     ],
+     "text": "Dashboard redesign will be revisited after client feedback is received.",
+     "confidence": "high"
+    }
+   ],
+   "action_items": [
+    {
+     "due": "2026-12-10",
+     "refs": [
+      3,
+      4,
+      6
+     ],
+     "task": "Fix login bug by Thursday",
+     "owner": "S3",
+     "due_text": "Thursday",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-10",
+     "refs": [
+      7
+     ],
+     "task": "Update release notes by tomorrow",
+     "owner": "S2",
+     "due_text": "tomorrow",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-14",
+     "refs": [
+      9,
+      10
+     ],
+     "task": "Prepare test cases by Monday",
+     "owner": "S2",
+     "due_text": "Monday",
+     "confidence": "high"
+    }
+   ],
+   "open_questions": [
+    {
+     "refs": [
+      9,
+      10
+     ],
+     "text": "When will the dashboard redesign be revisited?",
+     "confidence": "high"
+    }
+   ]
+  },
+  "notes_meta": {
+   "model": "openai:qwen3:32b-q4_K_M",
+   "parts": 1,
+   "escalated": false,
+   "validation": {
+    "items": 11,
+    "bad_due": 2,
+    "dropped": 0,
+    "low_support": 0,
+    "unknown_owner": 0
+   },
+   "speaker_names": {
+    "S1": "Anil",
+    "S2": "Divya",
+    "S3": "Ravi"
+   },
+   "prompt_version": "notes-v4",
+   "stt_confidence": null,
+   "input_tokens_est": 657
+  },
+  "calls": [
+   {
+    "task": "stt",
+    "model": "fake",
+    "in": 0,
+    "out": 0,
+    "ms": 0
+   },
+   {
+    "task": "extract",
+    "model": "qwen3:32b-q4_K_M",
+    "in": 689,
+    "out": 644,
+    "ms": 63617
+   }
+  ]
+ }
+]

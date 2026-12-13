@@ -1,0 +1,251 @@
+{
+  "when": "20261213-142213",
+  "dry_run": false,
+  "stt_provider": "fake",
+  "llm_extract": "openai:qwen3:32b-q4_K_M",
+  "llm_escalate": "openai:qwen3:32b-q4_K_M",
+  "trim_silence": true,
+  "noise_db": null,
+  "cases": [
+    {
+      "case": "meeting_005_min.ogg",
+      "duration_min": 5.67,
+      "billed_audio_min": 5.67,
+      "processing_s": 7.0,
+      "status": "ready",
+      "stt_confidence": null,
+      "wer": null,
+      "speaker_accuracy": null,
+      "speaker_names": {
+        "S1": "Roop",
+        "S2": "Ravi",
+        "S3": "Priya",
+        "S4": "Meena"
+      },
+      "validation": {
+        "items": 11,
+        "bad_due": 2,
+        "dropped": 0,
+        "low_support": 0,
+        "unknown_owner": 0
+      },
+      "escalated": false,
+      "optimised": {
+        "action_items": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "pred": 2,
+          "ref": 2
+        },
+        "owner_accuracy": 1.0,
+        "due_accuracy": 1.0,
+        "decisions": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "pred": 1,
+          "ref": 1
+        }
+      },
+      "stt": {
+        "input": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "output": 0,
+        "cost_usd": 0.02951,
+        "calls": 1
+      },
+      "llm": {
+        "input": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "output": 0,
+        "cost_usd": 0.0,
+        "calls": 1
+      },
+      "cost_usd": 0.02951,
+      "cost_per_meeting_hour": 0.312
+    },
+    {
+      "case": "meeting_030_min.ogg",
+      "duration_min": 31.17,
+      "billed_audio_min": 31.17,
+      "processing_s": 33.6,
+      "status": "ready",
+      "stt_confidence": null,
+      "wer": null,
+      "speaker_accuracy": null,
+      "speaker_names": {
+        "S1": "Roop",
+        "S2": "Ravi",
+        "S3": "Priya",
+        "S4": "Meena"
+      },
+      "validation": {
+        "items": 15,
+        "bad_due": 4,
+        "dropped": 0,
+        "low_support": 0,
+        "unknown_owner": 0
+      },
+      "escalated": false,
+      "optimised": {
+        "action_items": {
+          "precision": 0.8,
+          "recall": 1.0,
+          "f1": 0.889,
+          "pred": 5,
+          "ref": 4
+        },
+        "owner_accuracy": 1.0,
+        "due_accuracy": 0.75,
+        "decisions": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "pred": 2,
+          "ref": 2
+        }
+      },
+      "stt": {
+        "input": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "output": 0,
+        "cost_usd": 0.16211,
+        "calls": 1
+      },
+      "llm": {
+        "input": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "output": 0,
+        "cost_usd": 0.0,
+        "calls": 1
+      },
+      "cost_usd": 0.16211,
+      "cost_per_meeting_hour": 0.312
+    },
+    {
+      "case": "meeting_060_min.ogg",
+      "duration_min": 61.67,
+      "billed_audio_min": 61.67,
+      "processing_s": 65.6,
+      "status": "ready",
+      "stt_confidence": null,
+      "wer": null,
+      "speaker_accuracy": null,
+      "speaker_names": {
+        "S1": "Roop",
+        "S2": "Ravi",
+        "S3": "Priya",
+        "S4": "Meena"
+      },
+      "validation": {
+        "items": 33,
+        "bad_due": 5,
+        "dropped": 0,
+        "low_support": 0,
+        "unknown_owner": 0
+      },
+      "escalated": false,
+      "optimised": {
+        "action_items": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "pred": 6,
+          "ref": 6
+        },
+        "owner_accuracy": 1.0,
+        "due_accuracy": 1.0,
+        "decisions": {
+          "precision": 0.75,
+          "recall": 1.0,
+          "f1": 0.857,
+          "pred": 4,
+          "ref": 3
+        }
+      },
+      "stt": {
+        "input": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "output": 0,
+        "cost_usd": 0.32071,
+        "calls": 1
+      },
+      "llm": {
+        "input": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "output": 0,
+        "cost_usd": 0.0,
+        "calls": 3
+      },
+      "cost_usd": 0.32071,
+      "cost_per_meeting_hour": 0.312
+    },
+    {
+      "case": "meeting_180_min.ogg",
+      "duration_min": 182.51,
+      "billed_audio_min": 182.51,
+      "processing_s": 194.5,
+      "status": "ready",
+      "stt_confidence": null,
+      "wer": null,
+      "speaker_accuracy": null,
+      "speaker_names": {
+        "S1": "Ravi",
+        "S2": "Priya",
+        "S3": "Meena",
+        "S4": "Roop"
+      },
+      "validation": {
+        "items": 103,
+        "bad_due": 6,
+        "dropped": 2,
+        "low_support": 0,
+        "unknown_owner": 0
+      },
+      "escalated": false,
+      "optimised": {
+        "action_items": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "pred": 10,
+          "ref": 10
+        },
+        "owner_accuracy": 0.2,
+        "due_accuracy": 1.0,
+        "decisions": {
+          "precision": 0.364,
+          "recall": 1.0,
+          "f1": 0.533,
+          "pred": 11,
+          "ref": 4
+        }
+      },
+      "stt": {
+        "input": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "output": 0,
+        "cost_usd": 0.949043,
+        "calls": 1
+      },
+      "llm": {
+        "input": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "output": 0,
+        "cost_usd": 0.0,
+        "calls": 8
+      },
+      "cost_usd": 0.949043,
+      "cost_per_meeting_hour": 0.312
+    }
+  ]
+}

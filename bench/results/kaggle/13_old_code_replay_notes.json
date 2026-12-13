@@ -1,0 +1,315 @@
+{
+ "what": "Run 13: the fixed run's cached replies sent through the old code (b7872ad's notes.py), as printed in the Kaggle console",
+ "meetings": [
+  {
+   "meeting_id": 5,
+   "notes_calls_from_cache (incl. the fake STT row, never cached)": "1/2",
+   "speaker_names": {
+    "S1": "Roop",
+    "S2": "Ravi",
+    "S3": "Priya",
+    "S4": "Meena"
+   },
+   "validation": {
+    "items": 11,
+    "bad_due": 2,
+    "dropped": 0,
+    "low_support": 0,
+    "unknown_owner": 0
+   },
+   "open_questions": 2,
+   "decisions": 1,
+   "decision_starts": [
+    "The quarterly review will be h"
+   ],
+   "action_items: task start, owner, due (MM-DD), refs": [
+    [
+     "Send the invoice",
+     "S3",
+     "12-14",
+     [
+      9,
+      10
+     ]
+    ],
+    [
+     "Update the onboa",
+     "S2",
+     "12-11",
+     [
+      26,
+      27
+     ]
+    ]
+   ]
+  },
+  {
+   "meeting_id": 6,
+   "notes_calls_from_cache (incl. the fake STT row, never cached)": "1/2",
+   "speaker_names": {
+    "S1": "Roop",
+    "S2": "Ravi",
+    "S3": "Priya",
+    "S4": "Meena"
+   },
+   "validation": {
+    "items": 15,
+    "bad_due": 4,
+    "dropped": 0,
+    "low_support": 0,
+    "unknown_owner": 0
+   },
+   "open_questions": 3,
+   "decisions": 2,
+   "decision_starts": [
+    "The quarterly review will be m",
+    "The current pricing will be re"
+   ],
+   "action_items: task start, owner, due (MM-DD), refs": [
+    [
+     "Fix the search t",
+     "Meena",
+     "12-10",
+     [
+      38
+     ]
+    ],
+    [
+     "Update the onboa",
+     "Ravi",
+     "12-11",
+     [
+      146
+     ]
+    ],
+    [
+     "Send the invoice",
+     "Priya",
+     "12-14",
+     [
+      70
+     ]
+    ],
+    [
+     "Book the venue f",
+     "Ravi",
+     "12-16",
+     [
+      255
+     ]
+    ],
+    [
+     "Complete the das",
+     null,
+     "12-11",
+     [
+      181
+     ]
+    ]
+   ]
+  },
+  {
+   "meeting_id": 7,
+   "notes_calls_from_cache (incl. the fake STT row, never cached)": "3/4",
+   "speaker_names": {
+    "S1": "Roop",
+    "S2": "Ravi",
+    "S3": "Priya",
+    "S4": "Meena"
+   },
+   "validation": {
+    "items": 33,
+    "bad_due": 5,
+    "dropped": 0,
+    "low_support": 0,
+    "unknown_owner": 0
+   },
+   "open_questions": 7,
+   "decisions": 4,
+   "decision_starts": [
+    "We will use the new design for",
+    "The quarterly review will be m",
+    "The current pricing for existi",
+    "Meena will fix the search time"
+   ],
+   "action_items: task start, owner, due (MM-DD), refs": [
+    [
+     "Send the invoice",
+     "S3",
+     "12-14",
+     [
+      52,
+      53
+     ]
+    ],
+    [
+     "Write the releas",
+     "S4",
+     "12-14",
+     [
+      259,
+      260
+     ]
+    ],
+    [
+     "Review the data ",
+     "S3",
+     "12-11",
+     [
+      311,
+      312
+     ]
+    ],
+    [
+     "Update the onboa",
+     "S2",
+     "12-11",
+     [
+      408,
+      409
+     ]
+    ],
+    [
+     "Book the venue f",
+     "S2",
+     "12-10",
+     [
+      456,
+      457
+     ]
+    ],
+    [
+     "Fix the search t",
+     "S4",
+     "12-10",
+     [
+      505
+     ]
+    ]
+   ]
+  },
+  {
+   "meeting_id": 8,
+   "notes_calls_from_cache (incl. the fake STT row, never cached)": "8/9",
+   "speaker_names": {
+    "S1": "Ravi",
+    "S2": "Priya",
+    "S3": "Meena",
+    "S4": "Roop"
+   },
+   "validation": {
+    "items": 103,
+    "bad_due": 6,
+    "dropped": 2,
+    "low_support": 0,
+    "unknown_owner": 0
+   },
+   "open_questions": 26,
+   "decisions": 11,
+   "decision_starts": [
+    "Ravi will share the customer s",
+    "Meena will write the release n",
+    "The team decided to keep the c",
+    "Ravi will book the team offsit",
+    "Priya will prepare the hiring ",
+    "The team agreed to continue mo",
+    "The team concluded that suppor",
+    "The dashboard needs to be comp",
+    "The quarterly review will be m",
+    "The weekly status email will b",
+    "The new design for the mobile "
+   ],
+   "action_items: task start, owner, due (MM-DD), refs": [
+    [
+     "Share the custom",
+     "Ravi",
+     "12-10",
+     [
+      94,
+      95
+     ]
+    ],
+    [
+     "Write the releas",
+     "Meena",
+     "12-14",
+     [
+      191,
+      192
+     ]
+    ],
+    [
+     "Update the onboa",
+     "S2",
+     "12-11",
+     [
+      408,
+      409
+     ]
+    ],
+    [
+     "Book the venue f",
+     "S2",
+     "12-10",
+     [
+      507,
+      508
+     ]
+    ],
+    [
+     "Prepare the hiri",
+     "S3",
+     "12-11",
+     [
+      511,
+      512
+     ]
+    ],
+    [
+     "Fix the search t",
+     "S4",
+     "12-10",
+     [
+      709,
+      710
+     ]
+    ],
+    [
+     "Call the payment",
+     "S2",
+     "12-10",
+     [
+      715,
+      716
+     ]
+    ],
+    [
+     "Review data expo",
+     "S3",
+     "12-11",
+     [
+      917,
+      918
+     ]
+    ],
+    [
+     "Check the backup",
+     "S4",
+     "12-14",
+     [
+      1028,
+      1029
+     ]
+    ],
+    [
+     "Send the invoice",
+     "S3",
+     "12-14",
+     [
+      1394
+     ]
+    ]
+   ]
+  }
+ ]
+}

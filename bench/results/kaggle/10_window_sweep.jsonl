@@ -1,0 +1,4 @@
+{"ctx": 4096, "planned_tokens": 1569, "prompt_tokens": 1944, "load_s": 46.6, "read_tok_s": 380.7, "write_tok_s": 10.89, "output_tokens": 256, "wall_s": 75.3, "gpu_mib": [10387, 10337], "on_gpu": 1.0, "model_mib": 20408, "ps_context": 4096}
+{"ctx": 8192, "planned_tokens": 3202, "prompt_tokens": 4565, "load_s": 49.5, "read_tok_s": 386.3, "write_tok_s": 10.46, "output_tokens": 256, "wall_s": 85.8, "gpu_mib": [11277, 11105], "on_gpu": 1.0, "model_mib": 22039, "ps_context": 8192}
+{"ctx": 16384, "planned_tokens": 6384, "prompt_tokens": 9689, "load_s": 51.8, "read_tok_s": 385.9, "write_tok_s": 9.74, "output_tokens": 256, "wall_s": 103.3, "gpu_mib": [12397, 12161], "on_gpu": 1.0, "model_mib": 24215, "ps_context": 16384}
+{"ctx": 32768, "planned_tokens": 12915, "prompt_tokens": 20290, "load_s": 43.6, "read_tok_s": 183.1, "write_tok_s": 3.4, "output_tokens": 256, "wall_s": 229.8, "gpu_mib": [13629, 13785], "on_gpu": 0.967, "model_mib": 28015, "ps_context": 32768}
