@@ -316,6 +316,34 @@ def test_long_meeting_keeps_one_copy_of_what_several_parts_noted(db, monkeypatch
         ("Fix the payment crash", "S2", "2026-12-18", [5, 1]), ("Fix the payment crash too", "S1", None, [6])]
 
 
+def test_long_meeting_parts_cannot_cite_rename_or_ask_beyond_their_bounds(db, monkeypatch):
+    """What Qwen3-32B did with a 3-hour meeting in 8 parts (bench/results/kaggle, run 09)."""
+    models.init_db()
+    monkeypatch.setattr(config.settings(), "map_reduce_threshold_tokens", 1)  # every line is a part of its own
+    rows = [(0, "S1", 0.0, "Hi all, I'm Roop."), (1, "S2", 10.0, "Ravi here. I'll send the invoice report to finance."),
+            (2, "S1", 20.0, "We need to complete the dashboard by Friday.")]
+    task = lambda text, owner, ref: {"task": text, "owner": owner, "due": None, "due_text": None, "refs": [ref]}  # noqa: E731
+
+    def part(system, user, schema):  # each part cites a line of another part, as Qwen did
+        n = int(re.search(r"\(PART (\d+) OF", user)[1]) - 1
+        out = {k: [] for k in notes.LIST_KEYS} | {"title": "Ops", "language": "en", "summary": "",
+               "open_questions": [{"text": f"Will the invoice report reach finance by {n}{k}?", "refs": [n]} for k in range(4)],
+               "speaker_names": [{"tag": "S1=Roop", "name": "Roop", "evidence_ref": 0}, {"tag": "S2", "name": "Ravi", "evidence_ref": 1}]
+               if n == 0 else [{"tag": "S1", "name": "Ravi", "evidence_ref": n}, {"tag": "S2", "name": "Roop", "evidence_ref": n}]}
+        out["action_items"] = {1: [task("Send the invoice report to finance", "S2", 0)],
+                               2: [task("Complete the dashboard", "S1", 1)]}.get(n, [])  # Ravi's line: the "we" check missed it
+        return out
+    ai.fake_responder = part
+    out, meta = notes.extract(db, rows=rows, speaker_map={}, title="Ops", when=datetime(2026, 12, 9, 10),
+                              participants=[{"name": "Roop"}, {"name": "Ravi"}], out_lang="auto")
+    assert meta["parts"] == 3 and not meta["escalated"]
+    assert [(a["task"], a["owner"], a["refs"]) for a in out["action_items"]] == [
+        ("Send the invoice report to finance", "S2", [1]), ("Complete the dashboard", None, [2])]
+    assert meta["speaker_names"] == {"S1": "Roop", "S2": "Ravi"}  # from the introductions; later parts guessed
+    assert [q["text"] for q in out["open_questions"]] == [f"Will the invoice report reach finance by {n}?"
+                                                         for n in (13, 20, 21, 22, 23)]
+
+
 def test_each_provider_gets_its_address_key_limit_and_reply_format(db, monkeypatch):
     models.init_db()
     s = config.settings()

@@ -255,6 +255,8 @@ def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_
                         it["due"] = None
                         report["bad_due"] += 1
             kept.append(it)
+        if key == "open_questions":  # the prompt's limit, for the whole meeting: 8 parts gave 24. Later ones are
+            kept = kept[-5:]         # likelier to be still open at the end.
         out[key] = kept
         report["items"] += len(kept)
     return out, report
@@ -267,12 +269,13 @@ def needs_escalation(report: dict) -> bool:
 
 def accept_speaker_names(notes: dict, seg_text: dict[int, str], speakers: set[str], participants: list[dict],
                          current: dict) -> dict:
-    """Only take a name the evidence segment actually contains (or a listed participant's name)."""
+    """Only take a name the evidence segment actually contains (or a listed participant's name). The first name given
+    for a tag wins: each part of a long meeting names the speakers again, and parts after the introductions guess."""
     names = {_norm(p.get("name")) for p in participants if p.get("name")}
     new = {}
     for s in notes.get("speaker_names") or []:
-        tag, name = s.get("tag", "").upper(), (s.get("name") or "").strip()
-        if tag not in speakers or tag in current or not name:
+        tag, name = s.get("tag", "").split("=")[0].strip().upper(), (s.get("name") or "").strip()  # "S1=Roop" too
+        if tag not in speakers or tag in current or tag in new or name in new.values() or not name:
             continue
         ev = seg_text.get(s.get("evidence_ref"), "").lower()
         if _norm(name) in names or name.split()[0].lower() in ev:
@@ -320,6 +323,21 @@ def _adds_to(a: dict, b: dict, key: str) -> bool:
     return (bool(wa) and wa <= wb and not (wb - wa) & _NOT
             and sorted(re.findall(r"\d+", x)) == sorted(re.findall(r"\d+", y))
             and (key != "action_items" or _norm(a.get("owner")) == _norm(b.get("owner"))))
+
+
+def _own_refs(out: dict, part: dict[int, str]) -> dict:
+    """A part may cite only the lines it was shown. Qwen3-32B cited other parts' lines for items it noted right (178
+    from lines 897-1136), and the owner check then read someone else's words. Such refs become the part's lines that
+    best match the item; an item matching none is dropped by validate.
+    ponytail: word match, so notes in another language than the meeting match nothing and lose such items."""
+    def own(it: dict, key: str) -> dict:
+        refs = [r for r in it.get("refs") or [] if r in part]
+        if not refs and it.get("refs") and _words(said := _said(it, key)):
+            score = {i: support(said, t) for i, t in part.items()}
+            best = max(score.values())
+            refs = [i for i, s in score.items() if s == best][:4] if best >= 0.5 else []
+        return it | {"refs": refs}
+    return out | {k: [own(it, k) for it in out.get(k) or []] for k in LIST_KEYS}
 
 
 def _merge_parts(parts: list[dict]) -> dict:
@@ -372,8 +390,9 @@ def extract(db, *, rows, speaker_map, title, when: datetime, participants, out_l
                 cur = []
         parts += [cur] if cur else []
         meta["parts"] = len(parts)
-        outs = [_call(db, model_key, head + f"(PART {n + 1} OF {len(parts)})\n" + "\n".join(p), task,
-                      org_id, meeting_id).data for n, p in enumerate(parts)]
+        outs = [_own_refs(_call(db, model_key, head + f"(PART {n + 1} OF {len(parts)})\n" + "\n".join(p), task,
+                                org_id, meeting_id).data, {i: seg_text[i] for i in (int(ln.split("|", 1)[0]) for ln in p)})
+                for n, p in enumerate(parts)]
         return _merge_parts(outs)
 
     same_lang = out_lang in ("auto", "")
