@@ -7,7 +7,7 @@ That setup handles a few hundred employees. Scaling notes are at the end.
 
 | What | Where | Put in `.env` |
 |---|---|---|
-| Anthropic API | console.anthropic.com → API keys | `ANTHROPIC_API_KEY` |
+| AI for the notes | Anthropic (console.anthropic.com → API keys) by default, or OpenAI, Google Gemini, DeepSeek, Alibaba Qwen, Mistral, Groq or OpenRouter: set `LLM_EXTRACT`, `LLM_ESCALATE` and `LLM_QA` to `<provider>:<model>` (examples in `.env.example`). Each company's admin can also enter its own key under Admin, AI provider, which needs `FERNET_KEY` | `ANTHROPIC_API_KEY`, or that provider's `<PROVIDER>_API_KEY` |
 | Speech-to-text | AssemblyAI, Deepgram or Sarvam dashboard. For Sarvam, **first** set Settings → Workspace → Data policy → Model APIs to **No retention**: it keeps data indefinitely until you do, and the change does not reach older data | `STT_PROVIDER`, and `ASSEMBLYAI_API_KEY`, `DEEPGRAM_API_KEY` or `SARVAM_API_KEY` |
 | Meeting bot | Recall.ai dashboard, API keys page: create an API key **and** a verification secret (`whsec_...`; it can be shown only once). Then add a webhook endpoint `https://<domain>/webhooks/recall` and subscribe it to the bot status events. Accounts from before 2025-12-15 use the endpoint's own signing secret | `RECALL_API_KEY`, `RECALL_REGION`, `RECALL_WEBHOOK_SECRET` |
 | Email | Any SMTP relay (Microsoft 365, Google Workspace, SES, SendGrid) | `SMTP_*` |
@@ -63,6 +63,14 @@ Then check every key with one free call each. Nothing is bought or sent, and no 
 ```bash
 .venv/bin/python scripts/check_keys.py
 ```
+
+**A model on your own GPU.** These settings were tested with Ollama 0.40.22 and Qwen3-32B:
+- `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `LLM_EXTRACT`, `LLM_ESCALATE` and `LLM_QA`, as shown in `.env.example`.
+- `OPENAI_EXTRA_BODY={"reasoning_effort": "none"}`. Without it Qwen3 thinks first and may write no notes.
+- A window of 16384 tokens or more (`OLLAMA_CONTEXT_LENGTH`), with `MAP_REDUCE_THRESHOLD_TOKENS` set to half of it.
+- Keep Ollama on `127.0.0.1` or a private network: it has no sign-in.
+
+Measured speed and accuracy are in `bench/results/kaggle/README.md`.
 
 ## 3. Start
 

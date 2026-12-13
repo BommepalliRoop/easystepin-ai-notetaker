@@ -12,7 +12,15 @@ Sources:
                rate for detecting the language, which the pricing page doesn't mention). Checked 2026-12-11 at
                Rs 92.78 to the dollar (frankfurter.dev, 2026-12-10).
   Groq       - groq.com/pricing (whisper-large-v3-turbo $0.04/h, 10 s minimum per request).
-  OpenAI     - developers.openai.com/api/docs/pricing (gpt-4o-mini-transcribe $0.003/min).
+  OpenAI     - developers.openai.com/api/docs/pricing (gpt-4o-mini-transcribe $0.003/min; GPT models checked
+               2026-12-13, prices above 272K prompt tokens from the same page).
+  Google     - ai.google.dev/gemini-api/docs/pricing (now aistudio.google.com/docs) and model pages, 2026-12-13.
+  DeepSeek   - api-docs.deepseek.com/quick_start/pricing, 2026-12-13.
+  Alibaba    - alibabacloud.com/help/en/model-studio/qwen4-max (Singapore), 2026-12-13. No published prices found
+               for Qwen Plus and Flash, so they are unpriced.
+  Mistral    - docs.mistral.ai/inference/pricing (Mistral Small 4), 2026-12-13.
+  Groq       - console.groq.com/docs/models, 2026-12-13.
+  OpenRouter - a different price per model: unpriced.
   Recall.ai  - recall.ai/pricing ($0.50 per recording hour, pay-as-you-go 2026).
 Models missing here are costed at $0 and flagged `unpriced` in logs - add them before benchmarking.
 """
@@ -27,6 +35,25 @@ LLM = {
     "anthropic:claude-sonnet-5-5": dict(input=2.00, output=10.00, cache_read=0.10, cache_write=2.50),
     "anthropic:claude-opus-5-5": dict(input=4.00, output=20.00, cache_read=0.20, cache_write=5.00),
     "anthropic:claude-haiku-4-5": dict(input=1.00, output=5.00, cache_read=0.10, cache_write=1.25),
+    # Services in OpenAI's format bill no cache writes. Where no cached price is published, cached input is billed
+    # as input.
+    "openai:gpt-6-luna": dict(input=0.10, output=0.50, cache_read=0.01, cache_write=0.0,
+                              long_from=272_000, long_input=0.20, long_output=0.75),
+    "openai:gpt-5.4-nano": dict(input=0.20, output=1.25, cache_read=0.02, cache_write=0.0),
+    "openai:gpt-5.4-mini": dict(input=0.75, output=4.50, cache_read=0.075, cache_write=0.0),
+    "openai:gpt-6.3-astra": dict(input=8.00, output=40.00, cache_read=0.40, cache_write=0.0,
+                                 long_from=272_000, long_input=16.00, long_output=60.00),
+    "gemini:gemini-3.5-flash-lite": dict(input=0.30, output=2.50, cache_read=0.03, cache_write=0.0),
+    # until 2026-12-31; from 2027-01-01 $1.50 / $7.50, cached $0.15
+    "gemini:gemini-3.8-flash": dict(input=0.75, output=3.75, cache_read=0.075, cache_write=0.0),
+    "gemini:gemini-4-carbon": dict(input=4.00, output=20.00, cache_read=0.20, cache_write=0.0),
+    # Peak rates: weekdays 01:00-04:00 and 06:00-10:00 UTC, which covers much of the Indian office day; half otherwise.
+    "deepseek:deepseek-flash": dict(input=0.30, output=1.20, cache_read=0.006, cache_write=0.0),
+    "deepseek:deepseek-v4-pro": dict(input=1.32, output=3.96, cache_read=0.044, cache_write=0.0),
+    "qwen:qwen4-max": dict(input=1.50, output=4.50, cache_read=1.50, cache_write=0.0),
+    "mistral:mistral-small-latest": dict(input=0.15, output=0.60, cache_read=0.15, cache_write=0.0),  # Small 4
+    "groq:openai/gpt-oss-20b": dict(input=0.17, output=0.36, cache_read=0.17, cache_write=0.0),
+    "groq:openai/gpt-oss-120b": dict(input=0.33, output=0.71, cache_read=0.33, cache_write=0.0),
     "fake:fake": dict(input=0.10, output=0.50, cache_read=0.01, cache_write=0.125),
 }
 

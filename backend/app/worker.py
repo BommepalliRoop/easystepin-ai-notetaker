@@ -239,12 +239,13 @@ def _process(db, meeting_id: int, fresh: bool):
     s = settings()
     step(db, m, "notes")
     prompt = notes.build_prompt(rows, m.speaker_map or {}, m.title, m.started_at, m.participants or [], org.pol("summary_language"), org.pol("terms"))
-    if (org.pol("processing_mode") == "batch" and s.llm_extract.startswith("anthropic:")
+    model = ai.models(db, m.org_id)["extract"]
+    if (org.pol("processing_mode") == "batch" and model.startswith("anthropic:")  # the half-price batch is Claude's
             and notes.est_tokens(prompt) <= s.map_reduce_threshold_tokens):
         m.progress = {**m.progress, "economy": True}
-        bid = ai.batch_submit([{"custom_id": f"m{m.id}", "model_key": s.llm_extract, "system": notes.SYSTEM,
-                                "user": prompt, "schema": notes.SCHEMA}])
-        enqueue(db, "poll_batch", delay_s=120, meeting_id=m.id, batch_id=bid, polls=0)
+        bid = ai.batch_submit(db, [{"custom_id": f"m{m.id}", "model_key": model, "system": notes.SYSTEM,
+                                    "user": prompt, "schema": notes.SCHEMA}], org_id=m.org_id)
+        enqueue(db, "poll_batch", delay_s=120, meeting_id=m.id, batch_id=bid, polls=0, model=model)
         db.commit()
         return
     run_notes(db, m, org)
@@ -267,15 +268,15 @@ def reindex(db, meeting_id: int):
             db.commit()
 
 
-def poll_batch(db, meeting_id: int, batch_id: str, polls: int):
+def poll_batch(db, meeting_id: int, batch_id: str, polls: int, model: str = ""):
     m = db.get(Meeting, meeting_id)
     org = db.get(Org, m.org_id)
-    res = ai.batch_results(db, batch_id, settings().llm_extract, "extract", org_id=m.org_id, meeting_id=m.id)
+    res = ai.batch_results(db, batch_id, model or settings().llm_extract, "extract", org_id=m.org_id, meeting_id=m.id)
     if res is None:
         if polls > 200:  # ~24 h: the Batch API's own expiry; fall back to a normal call
             return run_notes(db, m, org)
         enqueue(db, "poll_batch", delay_s=min(600, 120 + polls * 60), meeting_id=m.id, batch_id=batch_id,
-                polls=polls + 1)
+                polls=polls + 1, model=model)
         db.commit()
         return
     run_notes(db, m, org, precomputed=res.get(f"m{m.id}"))  # None -> normal call

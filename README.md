@@ -29,6 +29,7 @@ anything the transcript doesn't support is removed before anyone sees it.
 | Calendar integration and scheduling | Microsoft Graph and Google Calendar sync; pick meetings to record; schedule Teams/Meet meetings |
 | SSO, RBAC, admin | Microsoft Entra ID and Google OIDC; org admin/member; meeting owner/editor/viewer; admin console |
 | Retention and privacy | Per-org audio and transcript retention, PII masking, external-sharing switch, audit log |
+| Hybrid and self-hosted models, provider independence | Claude, GPT, Gemini, DeepSeek, Qwen, Mistral, Groq, OpenRouter or a model you host, chosen in `.env`. Each company's admin can also use its own provider and key (Admin, AI provider), checked when saved and stored encrypted (`ai.py`) |
 | Token optimisation, routing, caching, batch, observability | See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#ai-engineering) |
 | EasyStepIn branding | Official logo, colours and font in the app, emails, Word export and print; works on phones |
 | Cost analysis | [docs/COST_ANALYSIS.md](docs/COST_ANALYSIS.md) |
@@ -111,6 +112,6 @@ docs/          scenarios, architecture, security, cost analysis, deployment, res
 ## Status
 
 Verified offline: the whole pipeline, API, permissions and UI (tests plus the demo). Verified live: one Sarvam call on the
-made-up Hindi-English sample (docs/RESEARCH.md). **Not yet run live**, because that needs your keys: Anthropic, AssemblyAI,
+made-up Hindi-English sample (docs/RESEARCH.md). **Not yet run live**, because that needs your keys: an AI provider (Anthropic by default), AssemblyAI,
 Deepgram, Recall.ai, Microsoft Graph, Google Calendar and SMTP. Those adapters follow each provider's documented API; run the
 benchmark and one real meeting per platform before the finale.

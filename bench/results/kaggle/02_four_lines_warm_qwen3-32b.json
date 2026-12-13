@@ -1,0 +1,10 @@
+{"what": "Same request as 01, sent again right after (model already loaded)", "when": "2026-12-13", "model": "qwen3:32b-q4_K_M",
+ "cold_start": false, "seconds_total": 37.7,
+ "usage": {"prompt_tokens": 1006, "cached_tokens": 1005, "completion_tokens": 419, "total_tokens": 1425},
+ "content": {"title": "Dashboard planning", "language": "en",
+  "summary": "The team discussed the timeline and responsibilities for completing the dashboard project. Key commitments include backend APIs being completed by Thursday and the application tested by Friday. A release date of Monday was agreed upon.",
+  "key_points": [{"text": "The dashboard needs to be completed by Friday.", "refs": [0]}, {"text": "The backend APIs will be completed by Thursday.", "refs": [1]}, {"text": "The application will be tested on Friday.", "refs": [2]}, {"text": "The team agreed to release the dashboard on Monday.", "refs": [3]}],
+  "decisions": [{"text": "The dashboard will be released on Monday.", "refs": [3]}],
+  "action_items": [{"task": "Complete the backend APIs by Thursday.", "owner": "Ravi", "due": "2026-12-08", "due_text": "Thursday", "refs": [1]}, {"task": "Test the application on Friday.", "owner": "Priya", "due": "2026-12-09", "due_text": "Friday", "refs": [2]}],
+  "open_questions": [],
+  "speaker_names": [{"tag": "S1", "name": "Roop", "evidence_ref": 0}, {"tag": "S2", "name": "Ravi", "evidence_ref": 1}, {"tag": "S3", "name": "Priya", "evidence_ref": 2}]}}

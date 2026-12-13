@@ -7,11 +7,13 @@ import unicodedata
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Annotated, Literal
 
 import httpx
+from cryptography.fernet import InvalidToken
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -19,7 +21,7 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator
 from sqlalchemy import case, delete, func, select, text
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai, export, integrations, notes as notes_mod, search, stt, worker
+from . import ai, export, integrations, notes as notes_mod, pricing, search, security, stt, worker
 from .config import WEB, settings
 from .models import (DEFAULT_POLICY, AIUsage, AuditLog, CalendarEvent, Job, LLMCache, Meeting, MeetingAccess, Org, Segment,
                      User, audit, get_db, init_db, now)
@@ -752,6 +754,76 @@ def put_policy(body: Policy, request: Request, admin: User = Depends(require_adm
     return org.policy
 
 
+# ------------------------------------------------------------------ the organisation's own AI provider
+
+Model = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100, pattern=r"^\S*$")]
+
+
+class AIChoice(BaseModel):
+    provider: str
+    model: Annotated[Model, StringConstraints(min_length=1)]
+    strong_model: Model = ""  # for notes that fail the fact check; empty = the same model
+    url: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
+    key: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""  # empty = keep the saved one
+
+
+def _ai_view(db, org: Org) -> dict:
+    """Never the key: only its last four characters."""
+    own = org.ai or {}
+    return {"providers": [{"id": p, "name": n, "models": [k.split(":", 1)[1] for k in pricing.LLM if k.startswith(p + ":")],
+                           "address": bool(ai.PROVIDERS.get(p, {}).get("hosts"))} for p, n in ai.NAMES.items()],
+            "own": {k: own.get(k, "") for k in ("provider", "model", "strong_model", "url", "hint")} if own else None,
+            "server": ai.models(db, None)}
+
+
+@app.get("/api/admin/ai")
+def get_ai(admin: User = Depends(require_admin), db=Depends(get_db)):
+    return _ai_view(db, db.get(Org, admin.org_id))
+
+
+@app.put("/api/admin/ai")
+def put_ai(body: AIChoice, request: Request, admin: User = Depends(require_admin), db=Depends(get_db)):
+    """Try the key and models with one small call each, then keep them, the key encrypted."""
+    rate_limit(("ai_key", admin.id), 10)  # each save makes real calls
+    org = db.get(Org, admin.org_id)
+    old, name = org.ai or {}, ai.NAMES.get(body.provider)
+    if not name:
+        raise HTTPException(422, "Pick one of the listed AI providers")
+    hosts = ai.PROVIDERS.get(body.provider, {}).get("hosts")
+    at = urlsplit(body.url)
+    # Only the provider's own domain: any address would let an admin make the server call machines inside its network
+    if body.url and not (hosts and at.scheme == "https" and (at.hostname or "").endswith(hosts)):
+        raise HTTPException(422, f"The address must start with https:// and end in {hosts}" if hosts else f"{name} takes no address")
+    try:
+        saved = security.decrypt(old["key"]) if old.get("provider") == body.provider else None
+    except InvalidToken:  # the server's FERNET_KEY changed
+        saved = None
+    key = body.key or saved
+    if not key:
+        raise HTTPException(422, f"Enter your {name} API key")
+    sealed = security.encrypt(key)
+    if not sealed:
+        raise HTTPException(409, "The server can't store keys safely: whoever runs it must set FERNET_KEY first")
+    choice = {"provider": body.provider, "model": body.model, "strong_model": body.strong_model, "url": body.url}
+    try:
+        ai.check(choice, key)
+    except ai.LLMError as e:
+        raise HTTPException(400, f"{name} didn't accept this: {e}") from None
+    org.ai = choice | {"key": sealed, "hint": key[-4:]}
+    audit(db, admin, "ai_provider_update", f"org:{org.id}", ip=ip(request), **choice, key_changed=bool(body.key))
+    db.commit()
+    return _ai_view(db, org)
+
+
+@app.delete("/api/admin/ai")
+def delete_ai(request: Request, admin: User = Depends(require_admin), db=Depends(get_db)):
+    org = db.get(Org, admin.org_id)
+    org.ai = None
+    audit(db, admin, "ai_provider_remove", f"org:{org.id}", ip=ip(request))
+    db.commit()
+    return _ai_view(db, org)
+
+
 @app.get("/api/admin/users")
 def users(admin: User = Depends(require_admin), db=Depends(get_db)):
     return [{"id": u.id, "email": u.email, "name": u.name, "role": u.role, "active": u.active,
@@ -807,7 +879,9 @@ def usage(days: int = Query(30, ge=1), admin: User = Depends(require_admin), db=
         "by_model": [{"task": r[0], "provider": r[1], "model": r[2], "calls": r[3], "input_tokens": r[4] or 0,
                       "cache_read_tokens": r[5] or 0, "cache_write_tokens": r[6] or 0, "output_tokens": r[7] or 0,
                       "audio_minutes": round((r[8] or 0) / 60, 1), "cost_usd": round(float(r[9] or 0), 4),
-                      "avg_latency_ms": int(r[10] or 0), "local_cache_hits": r[11] or 0} for r in by],
+                      "avg_latency_ms": int(r[10] or 0), "local_cache_hits": r[11] or 0,
+                      # $0 from calls the price table has no price for is not free: say so
+                      "priced": r[11] == r[3] or f"{r[1]}:{r[2]}" in pricing.LLM | pricing.STT} for r in by],
         # every day of the period, so quiet days show as gaps in the chart. The connection's time zone is the office's
         "daily": [{"day": d.isoformat(), "cost_usd": round(spent.get(d, 0.0), 4)}
                   for d in (today - timedelta(days=i) for i in range(days - 1, -1, -1))],

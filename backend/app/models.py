@@ -49,6 +49,8 @@ class Org(Base):
     name: Mapped[str] = mapped_column(String(200))
     domain: Mapped[str] = mapped_column(String(200), unique=True)
     policy: Mapped[dict] = mapped_column(JSONType, default=lambda: dict(DEFAULT_POLICY))
+    # Its own AI provider, None = the server's: {provider, model, strong_model, url, key (Fernet-encrypted), hint}
+    ai: Mapped[dict | None] = mapped_column(JSONType)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
     def pol(self, key: str):

@@ -1,0 +1,6 @@
+{"what": "Request 01 without reasoning_effort and with max_tokens 200, to see whether Ollama honours max_tokens and whether reasoning_effort is what turns Qwen3's thinking off",
+ "when": "2026-12-13", "model": "qwen3:32b-q4_K_M", "seconds_total": 19.9, "finish_reason": "length",
+ "usage": {"prompt_tokens": 1000, "cached_tokens": 994, "completion_tokens": 200, "total_tokens": 1200},
+ "message_keys": ["role", "content", "reasoning"], "content": "",
+ "reasoning_starts": "Okay, let's start by going through the user's query and the provided transcript. The meeting is about dashboard planning, and the participants are Roop, Ravi, and Priya. ...",
+ "conclusion": "max_tokens is honoured (stopped at exactly 200). Thinking is on by default: without reasoning_effort none the whole budget went to thinking and no notes were written. Runs 01-03 with reasoning_effort none had no reasoning field."}

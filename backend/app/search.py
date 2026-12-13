@@ -89,7 +89,7 @@ def ask(db, user, question: str, meeting_id: int | None = None) -> dict:
             raise PermissionError("meeting not found")
         segs = db.scalars(select(Segment).where(Segment.meeting_id == m.id).order_by(Segment.idx)).all()
         body = compact([(s.idx, s.speaker, s.start, s.text) for s in segs], m.speaker_map or {})
-        if est_tokens(body) <= FULL_CONTEXT_TOKENS:
+        if est_tokens(body) <= min(FULL_CONTEXT_TOKENS, settings().map_reduce_threshold_tokens):  # fits one call
             # Whole transcript as a cached block: follow-up questions read it at ~10% of the input price.
             lines = [f"[m{m.id}:{ln.split('|', 1)[0]}] {ln.split('|', 1)[1]}" for ln in body.split("\n") if ln]
             context = f"MEETING m{m.id}: {m.title} ({m.started_at.date()})\n" + "\n".join(lines)
@@ -113,7 +113,7 @@ def ask(db, user, question: str, meeting_id: int | None = None) -> dict:
             if lines:
                 parts.append(f"MEETING m{mid}: {h['title']} ({h['date']})\n" + "\n".join(f"[{k}] {t}" for k, t in lines))
         context = "\n".join(parts)
-    r = ai.complete(db, "qa", settings().llm_qa, QA_SYSTEM, f"QUESTION: {question}", schema=QA_SCHEMA,
+    r = ai.complete(db, "qa", ai.models(db, user.org_id)["qa"], QA_SYSTEM, f"QUESTION: {question}", schema=QA_SCHEMA,
                     context=context, max_tokens=2000, org_id=user.org_id, meeting_id=meeting_id)
     # Keep only citations that were really in the context; strip invented ones from the text too.
     cited = [c.strip("[]") for c in r.data.get("citations", [])]

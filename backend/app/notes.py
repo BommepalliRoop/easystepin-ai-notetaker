@@ -142,7 +142,10 @@ def header(title: str, when: datetime, participants: list[dict], out_lang: str, 
 
 
 def est_tokens(s: str) -> int:
-    return len(s.encode()) // 4 + 1  # bytes: Indic scripts need far more tokens per character than English
+    """A token count to plan with. Qwen3 counted Telugu at up to 0.65 tokens a byte and Hindi at 0.45, far over bytes/4,
+    and English prose at bytes/4. ponytail: every script outside ASCII at 0.7 a byte, above the worst measured."""
+    a = len(s.encode("ascii", "ignore"))
+    return a // 4 + (len(s.encode()) - a) * 7 // 10 + 1
 
 
 # ------------------------------------------------------------------ grounding validation
@@ -181,8 +184,40 @@ def resolve_owner(owner: str | None, speakers: set[str], speaker_map: dict, part
     return hits[0] if len(hits) == 1 else o if hits else None  # two Rahuls: keep what was said, don't pick one
 
 
+_I = {"i", "me", "my", "myself", "mine", "main", "mai", "maine", "mujhe", "mera", "meri", "mere", "nenu", "naaku", "naku",
+      "nannu", "मैं", "मैंने", "मुझे", "मेरा", "मेरी", "मेरे", "నేను", "నాకు", "నన్ను", "నా"}
+_WE = {"we", "us", "our", "ours", "lets", "hum", "hame", "hamein", "humein", "hamara", "hamari", "hamare", "chalo",
+       "manam", "memu", "mana", "हम", "हमें", "हमारा", "हमारी", "हमारे", "चलो", "మనం", "మేము", "మన"}
+
+
+def _speaks_for_group(owner: str, refs: list[int], seg_text: dict, seg_speaker: dict, speaker_map: dict) -> bool:
+    """Every cited line is the owner's own and says "we", never "I": stating the team's deadline doesn't make it yours.
+    ponytail: pronoun lists for English, Hindi and Telugu; other languages keep the owner the model gave."""
+    tags = {sp for sp in seg_speaker.values() if (speaker_map.get(sp) or sp) == owner}
+    if not tags or any(seg_speaker.get(r) not in tags for r in refs):
+        return False
+    said = [set(words(re.sub(r"\blet['’]s\b", "lets", seg_text[r], flags=re.I))) for r in refs]
+    return not any(w & _I for w in said) and any(w & _WE for w in said)
+
+
+_DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+def _fix_weekday(due: date, said: str | None, meeting: date) -> date | None:
+    """A deadline said as a weekday must fall on one. A bare "Friday" is the first one after the meeting; anything
+    longer ("next Friday") gets no date, and the deadline shows as said. ponytail: English day names only."""
+    said = (said or "").strip(" .,!").lower()
+    named = [i for i, d in enumerate(_DAYS) if d in said]
+    if len(named) != 1 or due.weekday() == named[0]:
+        return due
+    if re.sub(r"^(by|on|this|before|until|till)\s+", "", said) == _DAYS[named[0]]:
+        return meeting + timedelta(days=(named[0] - meeting.weekday() - 1) % 7 + 1)
+    return None
+
+
 def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_map: dict,
-             participants: list[dict], meeting_date: date, same_language: bool = True) -> tuple[dict, dict]:
+             participants: list[dict], meeting_date: date, same_language: bool = True,
+             seg_speaker: dict[int, str] | None = None) -> tuple[dict, dict]:
     report = {"dropped": 0, "low_support": 0, "unknown_owner": 0, "bad_due": 0, "items": 0}
     out = dict(notes)
     for key in LIST_KEYS:
@@ -203,6 +238,8 @@ def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_
             if key == "action_items":
                 raw_owner = it.get("owner")
                 it["owner"] = resolve_owner(raw_owner, speakers, speaker_map, participants)
+                if it["owner"] and seg_speaker and _speaks_for_group(it["owner"], refs, seg_text, seg_speaker, speaker_map):
+                    it["owner"] = None
                 if raw_owner and not it["owner"]:
                     report["unknown_owner"] += 1
                 if it.get("due"):
@@ -211,6 +248,9 @@ def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_
                         ok = meeting_date - timedelta(days=1) <= d <= meeting_date + timedelta(days=400)
                     except ValueError:
                         ok = False
+                    if ok and (fixed := _fix_weekday(d, it.get("due_text"), meeting_date)) != d:
+                        it["due"] = fixed.isoformat() if fixed else None
+                        report["bad_due"] += 1
                     if not ok:
                         it["due"] = None
                         report["bad_due"] += 1
@@ -312,12 +352,12 @@ def extract(db, *, rows, speaker_map, title, when: datetime, participants, out_l
             org_id=None, meeting_id=None, precomputed: dict | None = None, terms: list[str] = ()) -> tuple[dict, dict]:
     """rows: [(id, speaker, start, text)]. Returns (notes, meta).
     `precomputed`: first-pass output already obtained via the Batch API; validation/escalation still apply."""
-    s = settings()
-    seg_text = {i: t for i, _, _, t in rows}
+    s, use = settings(), ai.models(db, org_id)
+    seg_text, seg_speaker = {i: t for i, _, _, t in rows}, {i: sp for i, sp, _, _ in rows}
     speakers = {spk for _, spk, _, _ in rows}
     head = header(title, when, participants, out_lang, terms)
     body = compact(rows, speaker_map)
-    meta = {"prompt_version": PROMPT_VERSION, "model": s.llm_extract, "escalated": False,
+    meta = {"prompt_version": PROMPT_VERSION, "model": use["extract"], "escalated": False,
             "input_tokens_est": est_tokens(head + body), "parts": 1}
 
     def run(model_key, task):
@@ -338,14 +378,14 @@ def extract(db, *, rows, speaker_map, title, when: datetime, participants, out_l
 
     same_lang = out_lang in ("auto", "")
     try:
-        raw = precomputed if precomputed is not None else run(s.llm_extract, "extract")
-        notes, report = validate(raw, seg_text, speakers, speaker_map, participants, when.date(), same_lang)
+        raw = precomputed if precomputed is not None else run(use["extract"], "extract")
+        notes, report = validate(raw, seg_text, speakers, speaker_map, participants, when.date(), same_lang, seg_speaker)
     except ai.LLMError as e:
         raw, notes, report = None, None, {"error": str(e)}
     if notes is None or needs_escalation(report):
-        meta.update(escalated=True, model=s.llm_escalate, first_report=report)
-        raw = run(s.llm_escalate, "extract_escalate")
-        notes, report = validate(raw, seg_text, speakers, speaker_map, participants, when.date(), same_lang)
+        meta.update(escalated=True, model=use["escalate"], first_report=report)
+        raw = run(use["escalate"], "extract_escalate")
+        notes, report = validate(raw, seg_text, speakers, speaker_map, participants, when.date(), same_lang, seg_speaker)
     meta["validation"] = report
     meta["speaker_names"] = accept_speaker_names(raw, seg_text, speakers, participants, speaker_map)
     notes.pop("speaker_names", None)
@@ -373,7 +413,7 @@ def translate(db, notes: dict, lang: str, org_id=None, meeting_id=None) -> dict:
     """Small call on the notes JSON (not the transcript); cached, so each language is paid for once."""
     import json
     payload = {k: notes.get(k) for k in NOTES_SCHEMA["properties"]}
-    r = ai.complete(db, "translate", settings().llm_qa, TRANSLATE_SYSTEM,
+    r = ai.complete(db, "translate", ai.models(db, org_id)["qa"], TRANSLATE_SYSTEM,
                     f"TARGET LANGUAGE: {lang}\n{json.dumps(payload, ensure_ascii=False, sort_keys=True)}",
                     schema=NOTES_SCHEMA, org_id=org_id, meeting_id=meeting_id)
     return r.data

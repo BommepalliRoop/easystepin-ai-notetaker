@@ -1,0 +1,12 @@
+{"what": "Same prompt and schema as 01, sent to Ollama's native /api/chat with think:false, format=<schema>, num_ctx 4096, num_predict 8000, to read Ollama's own timings",
+ "when": "2026-12-13", "model": "qwen3:32b-q4_K_M", "cold_start": false, "seconds_total_client": 40.9,
+ "ollama": {"total_duration_ns": 40910529684, "load_duration_ns": 1347176, "prompt_eval_count": 1006, "prompt_eval_duration_ns": 113984000,
+            "eval_count": 452, "eval_duration_ns": 40785885000},
+ "derived": {"generation_tokens_per_second": 11.08, "note": "prompt_eval_duration is short because the prompt was already in Ollama's cache from run 02; cold prompt speed not measured here"},
+ "content": {"title": "Dashboard Planning", "language": "en",
+  "summary": "The team discussed the completion and release timeline for the dashboard. Roop emphasized finishing by Friday, Ravi and Priya confirmed their tasks for Thursday and Friday, respectively. The team agreed to a release on Monday.",
+  "key_points": [{"text": "Dashboard needs to be completed by Friday.", "refs": [0]}, {"text": "Ravi will complete the backend APIs by Thursday.", "refs": [1]}, {"text": "Priya will test the application on Friday.", "refs": [2]}, {"text": "The team agreed to release the dashboard on Monday.", "refs": [3]}],
+  "decisions": [{"text": "The dashboard will be released on Monday.", "refs": [3]}],
+  "action_items": [{"task": "Complete the backend APIs for the dashboard.", "owner": "Ravi", "due": "2026-12-15", "due_text": "Thursday", "refs": [1]}, {"task": "Test the dashboard application.", "owner": "Priya", "due": "2026-12-16", "due_text": "Friday", "refs": [2]}],
+  "open_questions": [{"text": "What is the exact release time on Monday?", "refs": [3]}],
+  "speaker_names": [{"tag": "S1", "name": "Roop", "evidence_ref": 0}, {"tag": "S2", "name": "Ravi", "evidence_ref": 1}, {"tag": "S3", "name": "Priya", "evidence_ref": 2}]}}

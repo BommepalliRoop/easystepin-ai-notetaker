@@ -52,6 +52,7 @@ results, AI answers and administrators.
 | Audio | Deleted after N days (default 7; 0 deletes it as soon as notes are ready). Never sent to the LLM. Files without a meeting record, left by a crash or an unfinished upload, are deleted after a day. The compressed copy for STT is removed right after the STT call, even when that call fails. |
 | Transcripts | Deleted after N days (default 365); notes and summary are kept. Optional masking of emails, phone numbers, PAN, Aadhaar-shaped and card numbers before storage. |
 | OAuth refresh tokens | Encrypted with Fernet (AES-128-CBC + HMAC) using `FERNET_KEY`. |
+| AI keys an admin enters | Encrypted the same way. Never sent back: the page shows only the last four characters, and the audit log records that the key changed, not the key. Refused when `FERNET_KEY` isn't set. |
 | LLM response cache | Contains meeting-derived text, so it is purged after 30 days. |
 | Sharing | External email addresses are blocked unless policy allows them. |
 | Links to recordings | They carry their own access token, so they are kept out of our logs and error messages. |
@@ -72,6 +73,11 @@ Checked against the vendors' documentation on 2026-12-11, not yet against live a
 **Sub-processors** receive audio (STT provider) and transcript text (LLM provider). Use providers with
 zero-retention / no-training terms, or point `LLM_*` at a self-hosted model and self-host Whisper to keep all
 content in your network.
+
+**An organisation's own AI provider.** Its admin can choose one of the listed providers and enter the company's key.
+Its meetings, questions and translations then go to that provider only. If the key stops working, the meeting says so;
+nothing falls back to the server's key. Admins can't type an address, except a Qwen workspace address on
+`aliyuncs.com` over HTTPS, so the server can't be pointed at machines inside its own network.
 
 ## Web and API hardening
 

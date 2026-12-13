@@ -11,7 +11,7 @@ flowchart LR
   W[Workers, N replicas] -->|SKIP LOCKED claim| PG
   W --> FF[ffmpeg: transcode + trim silence]
   FF --> STT[STT: AssemblyAI / Deepgram / Sarvam / Whisper-compatible]
-  W --> GW[LLM gateway: Anthropic / OpenAI-compatible / self-hosted]
+  W --> GW[LLM gateway: Claude, GPT, Gemini, DeepSeek, Qwen, Mistral, Groq, OpenRouter, self-hosted]
   W --> EMB[Local multilingual embeddings]
   W --> SMTP[Email sharing]
   API --> GW
@@ -90,8 +90,8 @@ call, because a single pass sees cross-references that chunking would lose.
 | Local response cache | Exact-match cache (sha256 of the full request) for re-runs, reprocessing and translations; purged after 30 days | Repeat work costs $0 |
 | Context optimisation | Q&A on one meeting sends the full transcript (under 30K tokens); across meetings it sends the 8 best passages from access-filtered hybrid search, with every line labelled so a source link opens the exact line | Small prompts that still contain the answer |
 | Effort control | `effort: low` for extraction | Fewer thinking tokens |
-| Batch processing | Org policy "Economy": notes go through the Anthropic Message Batches API at 50% off; a poll job finishes them | Half price for non-urgent meetings |
-| Hybrid and self-hosted | Every model is a `provider:model` string. `openai:` works with any OpenAI-compatible server (vLLM, Ollama, Groq, Gemini). Embeddings run locally. Whisper-compatible STT can be self-hosted | No lock-in; data can stay in-house |
+| Batch processing | Org policy "Economy": notes go through the Anthropic Message Batches API at 50% off; a poll job finishes them. Claude only: with another provider, notes are written at once at the normal price | Half price for non-urgent meetings |
+| Hybrid, self-hosted, any provider | Every model is a `provider:model` setting: Claude, OpenAI, Gemini, DeepSeek, Qwen, Mistral, Groq or OpenRouter, each with its own key, or `openai:` with a server of your own (vLLM, Ollama). Each organisation's admin can choose a provider and enter its own key (Admin, AI provider); it is checked with a small call before it is kept, encrypted. Services differ in what they accept, so a refused JSON schema or output-limit name is tried once the other way, and every reply is bent into the expected shape. Embeddings run locally. Whisper-compatible STT can be self-hosted | No lock-in; each company can pay its own AI bill and choose where its transcripts go |
 | Observability | Every AI call (LLM, STT, cache hit) is written to `ai_usage` with tokens, cache reads and writes, latency, cost, task and meeting. Shown on the admin page and used by the benchmark | Cost per meeting-hour is measured, not guessed |
 
 ## Search and Q&A
