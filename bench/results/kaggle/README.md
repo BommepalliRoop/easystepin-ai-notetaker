@@ -15,6 +15,7 @@ Runs 08–11 used the same setup:
 - 12: fixes for what went wrong in run 09, tested on run 09's own replies.
 - 13: the fixes run live on the four long meetings, in a new session. The same replies were then sent through the old code.
 - 14: deadlines said as one day, worked out from the meeting date; checked on the replies of runs 08, 09 and 13.
+- 15: decisions that repeat a task, dropped; checked on the saved notes of runs 07, 08, 09 and 13.
 
 All meeting data is made up (`bench/make_text_cases.py`).
 
@@ -314,7 +315,7 @@ which is slow on Kaggle's CPU.
      Monday" became 4 January 2027. That is a Monday, so the weekday check lets it through.
    - After the checks, 2 of the 21 real tasks' dates are wrong; the other 2 of the 23 are the dashboard items.
    - "Tomorrow" was right 3 times out of 4.
-5. **Tasks were repeated as decisions:** once in the 60-minute meeting and four times in the 180-minute meeting, e.g.
+5. **Tasks were repeated as decisions:** *Fixed, see run 15.* once in the 60-minute meeting and four times in the 180-minute meeting, e.g.
    "Meena will fix the search timeout…".
 6. **Line references were left in the text,** e.g. "(ref: 6)" and "(1239)".
 7. **One task was missed:** the invoice report in the 30-minute meeting.
@@ -407,8 +408,8 @@ The app sets no temperature, so Qwen samples, and each run is one sample.
 **Still wrong, as none of the four changes touch them:**
 - "Tomorrow" became 16 December in the 30-minute meeting, as in run 09. "By Monday" was right this time. *Fixed, see
   run 14.*
-- Tasks were repeated as decisions: 1 in the 60-minute meeting and 4 in the 180-minute one. The 180-minute meeting also
-  had 2 made-up decisions and the dashboard line as a decision.
+- Tasks were repeated as decisions: 1 in the 60-minute meeting and 4 in the 180-minute one. *Fixed, see run 15.* The
+  180-minute meeting also had 2 made-up decisions and the dashboard line as a decision.
 - Open questions are still made up; the cap only limits how many.
 - The grounding check is off when the notes language is fixed, so `low_support` is 0 throughout.
 
@@ -437,6 +438,33 @@ replayed.
 
 **Still wrong:** the Hindi "सोमवार तक" (by Monday) from run 08. Qwen gave 7 December, before the meeting, so the app
 drops it and shows the words as said. The check reads English words only.
+
+## Decisions that repeat a task, dropped (run 15)
+
+Qwen sometimes noted a task twice: as a task ("Fix the search timeout on the reports page", Meena, Thursday) and as a
+decision ("Meena will fix the search timeout on the reports page by Thursday."). The app now drops such a decision when
+both of these hold:
+- it holds at least 80% of a task's words;
+- it cites a line the task also cites.
+
+The task keeps the owner and the date. The notes meta counts these as `repeats`, apart from `dropped`, so they do not
+count toward asking the stronger model again.
+
+**Choosing the rule.** In the saved notes, every repeat held all of its task's words and shared a line with it. No real
+decision held more than half of a task's words. The one real decision on a task's line ("Release is moved to next
+Tuesday…", beside "Update the release notes") held a quarter.
+
+**Checked on the saved notes of runs 07, 08, 09 and 13** (run `15_decision_repeats_check.py`). 44 decisions became 34:
+- All 10 dropped were repeats: 1 in each 60-minute meeting, and 4 in each 180-minute one.
+- None of the 10 is in the answer keys.
+
+The 180-minute meetings now have 5 decisions (run 09) and 7 (run 13) against 4 real ones.
+
+**Still wrong:**
+- The dashboard line as a decision, in both 180-minute meetings. It was not a task in run 13, so there was nothing for
+  it to repeat.
+- Run 13's 2 made-up decisions ("The team agreed to continue monitoring…").
+- A repeat that cites other lines than its task is kept. None was seen.
 
 ## Window sizes (run 10)
 
@@ -550,8 +578,9 @@ This is an upper bound:
 - **Speech-to-text in Kaggle.** Every run used given transcripts.
 - **Other model sizes** (8B, 14B, R1-Distill). They need downloads, which the rules for this work ask to avoid.
 - **A 32,768 window with the 8-bit cache.** Run 11 showed that the cache setting works on T4.
-- **The rest of "What went wrong in the notes":** Hindi and Telugu deadline words, repeats, made-up open questions,
-  line references in the text, and the grounding check for a fixed notes language.
+- **The rest of "What went wrong in the notes":** Hindi and Telugu deadline words, made-up decisions
+  and open questions, the dashboard line as a decision, line references in the text, and the grounding check for a
+  fixed notes language.
 - **Repeated live runs of the 180-minute meeting,** to see how often Qwen cites lines from other parts or makes the
   dashboard line a task. Run 13 is one sample, and it did neither.
 
@@ -582,3 +611,5 @@ This is an upper bound:
   the notes code can be tested on these.
 - `14_due_check.py` and `.txt`: Qwen's task dates from runs 08, 09 and 13 through the old and new date checks, and its
   output.
+- `15_decision_repeats_check.py` and `.txt`: the saved notes of runs 07, 08, 09 and 13 with repeated tasks dropped from
+  the decisions, and its output.

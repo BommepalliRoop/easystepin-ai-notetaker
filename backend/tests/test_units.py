@@ -151,7 +151,7 @@ def test_validate_owners_and_dates():
         {"task": "Send pricing deck", "owner": "Zed Unknown", "due": "not a date", "due_text": None, "refs": [3]}]})
     a = out["action_items"]
     assert [(x["owner"], x["due"]) for x in a] == [("Rahul Mehta", "2026-12-10"), ("Priya Nair", None), (None, None)]
-    assert rep == {"dropped": 1, "low_support": 0, "unknown_owner": 1, "bad_due": 2, "items": 3}
+    assert rep == {"dropped": 1, "low_support": 0, "unknown_owner": 1, "bad_due": 2, "repeats": 0, "items": 3}
 
 
 def test_escalation_rule():
@@ -460,6 +460,22 @@ def test_tomorrow_and_a_bare_weekday_get_their_one_date():
     out, report = notes.validate(raw, seg, set(), {}, [], date(2026, 12, 9), False)
     assert [a["due"] for a in out["action_items"]] == ["2026-12-10", "2026-12-10", "2026-12-09", "2026-12-14", "2026-12-21"]
     assert report["bad_due"] == 3
+
+
+def test_a_decision_that_repeats_a_task_is_dropped():
+    # Qwen3-32B on Kaggle noted "Meena will fix the search timeout…" as a task and again as a decision, on the same line
+    seg = {5: "Yes, I'll fix the search timeout on the reports page by Thursday.", 7: "Let's release next Tuesday, and "
+           "Divya updates the release notes.", 9: "We stop the weekly status email and use the dashboard instead.",
+           10: "Can you complete the dashboard?", 20: "Meena, the search timeout on the reports page is still open."}
+    raw = {"action_items": [{"task": "Fix the search timeout on the reports page", "refs": [5]},
+                            {"task": "Update the release notes", "refs": [7]}, {"task": "Complete the dashboard", "refs": [10]}],
+           "decisions": [{"text": "Meena will fix the search timeout on the reports page by Thursday.", "refs": [5]},
+                         {"text": "The release moves to next Tuesday.", "refs": [7]},  # a real decision on a task's line
+                         {"text": "The weekly status email is replaced by the dashboard.", "refs": [9]},
+                         {"text": "Meena will fix the search timeout on the reports page.", "refs": [20]}]}  # another moment
+    out, report = notes.validate(raw, seg, set(), {}, [], date(2026, 12, 9), False)
+    assert [d["text"][:20] for d in out["decisions"]] == ["The release moves to", "The weekly status em", "Meena will fix the s"]
+    assert (report["repeats"], report["items"], report["dropped"]) == (1, 6, 0)
 
 
 def test_a_deadline_stated_for_the_team_makes_nobody_its_owner():

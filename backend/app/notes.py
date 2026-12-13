@@ -220,7 +220,7 @@ def _fix_due(due: date, said: str | None, meeting: date) -> date | None:
 def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_map: dict,
              participants: list[dict], meeting_date: date, same_language: bool = True,
              seg_speaker: dict[int, str] | None = None) -> tuple[dict, dict]:
-    report = {"dropped": 0, "low_support": 0, "unknown_owner": 0, "bad_due": 0, "items": 0}
+    report = {"dropped": 0, "low_support": 0, "unknown_owner": 0, "bad_due": 0, "repeats": 0, "items": 0}
     out = dict(notes)
     for key in LIST_KEYS:
         kept, seen = [], set()
@@ -261,6 +261,13 @@ def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_
             kept = kept[-5:]         # likelier to be still open at the end.
         out[key] = kept
         report["items"] += len(kept)
+    # A decision that says a task again ("Meena will fix the search timeout…") on the task's own line is dropped: the
+    # task keeps its owner and date. Qwen3-32B did this 10 times in runs 09 and 13; no real decision held 80% of a task.
+    decisions = [d for d in out["decisions"] if not any(
+        support(a["task"], d["text"]) >= 0.8 and set(a["refs"]) & set(d["refs"]) for a in out["action_items"])]
+    report["repeats"] = len(out["decisions"]) - len(decisions)
+    report["items"] -= report["repeats"]
+    out["decisions"] = decisions
     return out, report
 
 
