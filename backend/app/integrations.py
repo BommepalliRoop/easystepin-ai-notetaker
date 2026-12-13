@@ -149,8 +149,10 @@ def create_bot(meeting_url: str, consent_message: str, join_at: datetime | None 
     return _recall("POST", "/bot/", json=body)["id"]
 
 
-def move_bot(bot_id: str, meeting_url: str, consent_message: str, join_at: datetime) -> str:
+def move_bot(bot_id: str | None, meeting_url: str, consent_message: str, join_at: datetime) -> str | None:
     """Move a bot that has not joined yet. Returns the id of the bot that will join."""
+    if not bot_id:  # no bot: Teams records the meeting itself
+        return None
     try:
         _recall("PATCH", f"/bot/{bot_id}/", json={"meeting_url": meeting_url,
                                                  "join_at": join_at.astimezone(timezone.utc).isoformat()})
@@ -163,8 +165,10 @@ def move_bot(bot_id: str, meeting_url: str, consent_message: str, join_at: datet
     return create_bot(meeting_url, consent_message, join_at)
 
 
-def cancel_bot(bot_id: str):
+def cancel_bot(bot_id: str | None):
     """Remove a bot that has not joined yet."""
+    if not bot_id:  # no bot: Teams records the meeting itself
+        return
     try:
         _recall("DELETE", f"/bot/{bot_id}/")
     except httpx.HTTPStatusError as e:
@@ -284,8 +288,9 @@ def verify_svix(secret: str, headers, body: bytes, tolerance_s: int = 300) -> bo
     return any(hmac.compare_digest(expected, s.split(",", 1)[-1]) for s in sigs.split())
 
 
-def download(url: str, dest) -> None:
-    with httpx.stream("GET", url, timeout=600, follow_redirects=True) as r:
+def download(url: str, dest, access: str | None = None) -> None:
+    auth = {"Authorization": f"Bearer {access}"} if access else {}  # httpx drops it if the download is sent elsewhere
+    with httpx.stream("GET", url, headers=auth, timeout=600, follow_redirects=True) as r:
         if not r.is_success:  # not raise_for_status: it quotes the URL, which is signed, and this text is logged and shown
             raise RuntimeError(f"the recording could not be downloaded ({r.status_code})")
         with open(dest, "wb") as f:
@@ -293,10 +298,59 @@ def download(url: str, dest) -> None:
                 f.write(chunk)
 
 
+# ------------------------------------------------------------------ Teams' own recordings (no bot)
+# Someone in the call presses Record, or the meeting records automatically; afterwards it is fetched through Graph.
+# Teams lets only the meeting's organiser download a recording (delegated access), so only organisers book one.
+
+TEAMS_SCOPES = "OnlineMeetings.Read OnlineMeetingRecording.Read.All OnlineMeetingTranscript.Read.All"
+_MEETINGS = "https://graph.microsoft.com/v1.0/me/onlineMeetings"
+
+
+def _graph(access: str, path: str = "", **params) -> httpx.Response:
+    r = httpx.get(_MEETINGS + path, params=params, timeout=60, headers={"Authorization": f"Bearer {access}"})
+    r.raise_for_status()
+    return r
+
+
+def teams_recording(access: str, join_url: str, start: datetime) -> dict | None:
+    """Teams' recording of the call that started at `start`, or None while there is none. A recurring series is one
+    Teams meeting with one link, so the recordings of its other calls are left out."""
+    # The link as Graph gave it: already percent-encoded, and encoded once more as a parameter, as Graph's docs show.
+    found = _graph(access, **{"$filter": "JoinWebUrl eq '%s'" % join_url.replace("'", "''")}).json()["value"]
+    if not found:
+        return None
+    recs = [r for r in _graph(access, f"/{found[0]['id']}/recordings").json()["value"]
+            if start - timedelta(minutes=15) <= _parse(r["createdDateTime"]) < start + timedelta(hours=12)]
+    # ponytail: the longest recording only; join them with ffmpeg if people often stop and restart recording in a call
+    return max(recs, key=lambda r: _parse(r["endDateTime"]) - _parse(r["createdDateTime"]), default=None)
+
+
+def teams_content_url(rec: dict) -> str:
+    return f"{_MEETINGS}/{rec['meetingId']}/recordings/{rec['id']}/content"  # an .mp4, with the organiser's token
+
+
+_CUE = re.compile(r"((?:\d+:)?\d+:\d+\.\d+) --> ((?:\d+:)?\d+:\d+\.\d+)[^\n]*\n<v ([^>]+)>")
+
+
+def _secs(t: str) -> float:
+    return sum(float(x) * 60 ** i for i, x in enumerate(reversed(t.split(":"))))
+
+
+def teams_speaker_timeline(access: str, rec: dict) -> list[tuple[str, float, float]]:
+    """Who Teams' transcript of that recording shows speaking, in seconds from the start of the recording."""
+    path = f"/{rec['meetingId']}/transcripts"
+    t = next((t for t in _graph(access, path).json()["value"] if t["contentCorrelationId"] == rec["contentCorrelationId"]), None)
+    if not t:
+        return []
+    shift = (_parse(t["createdDateTime"]) - _parse(rec["createdDateTime"])).total_seconds()  # transcribing can start first
+    vtt = _graph(access, f"{path}/{t['id']}/content").text  # WebVTT, each line tagged <v Speaker Name>
+    return [(n, _secs(a) + shift, _secs(b) + shift) for a, b, v in _CUE.findall(vtt) if (n := " ".join(html.unescape(v).split())[:100])]
+
+
 # ------------------------------------------------------------------ calendars
 
-def _token(provider: str, refresh_token: str) -> tuple[str, str | None]:
-    """Returns (access_token, rotated_refresh_token_or_None)."""
+def _token(provider: str, refresh_token: str, scope: str = "offline_access Calendars.ReadWrite") -> tuple[str, str | None]:
+    """Returns (access_token, rotated_refresh_token_or_None). `scope` is Microsoft's: one sign-in, a token per use."""
     s = settings()
     if provider == "google":
         r = httpx.post("https://oauth2.googleapis.com/token", timeout=30, data={
@@ -306,7 +360,7 @@ def _token(provider: str, refresh_token: str) -> tuple[str, str | None]:
         r = httpx.post(f"https://login.microsoftonline.com/{s.microsoft_tenant}/oauth2/v2.0/token", timeout=30, data={
             "client_id": s.microsoft_client_id, "client_secret": s.microsoft_client_secret,
             "refresh_token": refresh_token, "grant_type": "refresh_token",
-            "scope": "offline_access Calendars.ReadWrite"})
+            "scope": scope})
     r.raise_for_status()
     j = r.json()
     return j["access_token"], j.get("refresh_token")
@@ -357,7 +411,8 @@ def list_events(provider: str, access: str, days: int = 7) -> list[dict]:
                         "start": _parse(ev["start"]["dateTime"] + "Z"), "end": _parse(ev["end"]["dateTime"] + "Z"),
                         "join_url": url,
                         "attendees": [{"name": a["emailAddress"].get("name", ""),
-                                       "email": a["emailAddress"].get("address", "")}
+                                       "email": a["emailAddress"].get("address", ""),
+                                       **({"organizer": True} if a is ev.get("organizer") else {})}
                                       for a in [*ev.get("attendees", []), ev.get("organizer") or {}]
                                       if a.get("emailAddress")]})
     return out

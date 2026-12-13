@@ -143,7 +143,8 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
   };
   const manage = (
     <section className="small muted noprint">
-      <p>Consent: {m.consent?.method === "bot_chat_announcement" ? "the notetaker announced the recording in the meeting chat" : `confirmed by ${m.consent?.by ?? "the uploader"} at upload`}.</p>
+      <p>Consent: {m.consent?.method === "bot_chat_announcement" ? "the notetaker announced the recording in the meeting chat"
+        : m.consent?.method === "teams_recording" ? "Teams told everyone in the meeting that it was being recorded" : `confirmed by ${m.consent?.by ?? "the uploader"} at upload`}.</p>
       {m.role === "owner" && m.has_audio && !m.transcript_purged && (
         <form className="row" style={{ marginBottom: 12 }} onSubmit={(e) => { e.preventDefault(); again(String(new FormData(e.currentTarget).get("language"))); }}>
           <label htmlFor="al" style={{ margin: 0 }}>Wrong language or speakers?</label>

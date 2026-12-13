@@ -198,10 +198,14 @@ def transcribe_meeting(db, m: Meeting, org: Org, fresh: bool = False):
 
 def name_speakers(db, m: Meeting):
     """The meeting platform knows who was speaking when, so S1 and S2 can get real names without guessing."""
-    if not m.bot_id:
+    if m.source != "bot":
         return
     try:
-        turns = integrations.speaker_timeline(integrations.bot_details(m.bot_id))  # asked for again: its links expire
+        if m.bot_id:
+            turns = integrations.speaker_timeline(integrations.bot_details(m.bot_id))  # asked for again: its links expire
+        else:  # Teams' transcript, when the meeting was transcribed as well as recorded
+            access = teams_token(db, m)
+            turns = integrations.teams_speaker_timeline(access, integrations.teams_recording(access, m.meeting_url, m.started_at))
     except Exception:  # noqa: BLE001 - nice to have; the notes still work with S1, S2
         log.exception("speaker timeline unavailable for meeting %s", m.id)
         return
@@ -497,6 +501,9 @@ def book_notetaker(db, u: User, org: Org, ev: CalendarEvent) -> bool:
         ev.meeting_id = m.id
     elif ev.record and settings().recall_api_key:  # no key yet: the first sync after it's added books the bot
         schedule_bot(db, u, org, ev)
+    elif ev.record and ev.platform == "teams" and u.idp == "microsoft" and any(
+            a.get("organizer") and a["email"].lower() == u.email for a in ev.attendees or []):
+        schedule_bot(db, u, org, ev)  # no bot: Teams' own recording, which only the organiser may download
     db.flush()
     return True
 
@@ -550,18 +557,20 @@ def release_bot(db, row: CalendarEvent):
 
 
 def schedule_bot(db, u: User, org: Org, ev: CalendarEvent):
+    teams = not settings().recall_api_key  # no bot: Teams records the meeting, and tells everyone in it so
     m = Meeting(org_id=org.id, owner_id=u.id, title=ev.title or "Meeting", source="bot", platform=ev.platform,
                 meeting_url=ev.join_url, started_at=ev.start, status="scheduled",
                 participants=ev.attendees or [],
-                consent={"method": "bot_chat_announcement", "text": org.pol("consent_message"),
-                         "by": u.email, "at": now().isoformat()})
+                consent={"method": "teams_recording" if teams else "bot_chat_announcement",
+                         "text": "" if teams else org.pol("consent_message"), "by": u.email, "at": now().isoformat()})
     db.add(m)
     db.flush()
     grant(db, m, u.email, "owner")
     for a in ev.attendees or []:
         if a.get("email"):
             grant(db, m, a["email"], "viewer")
-    m.bot_id = integrations.create_bot(ev.join_url, org.pol("consent_message"), join_at=ev.start)
+    if not teams:
+        m.bot_id = integrations.create_bot(ev.join_url, org.pol("consent_message"), join_at=ev.start)
     ev.meeting_id = m.id
     audit(db, u, "bot_scheduled", f"meeting:{m.id}", platform=ev.platform)
 
@@ -587,9 +596,16 @@ def fetch_bot_recording(db, meeting_id: int):
 
 
 def check_bots(db):
-    """Safety net for lost webhooks: without it a meeting would say "Recording in progress" for ever."""
-    for m in db.scalars(select(Meeting).where(Meeting.source == "bot", Meeting.status.in_(WITH_BOT), Meeting.bot_id.is_not(None),
+    """Safety net for lost webhooks: without it a meeting would say "Recording in progress" for ever. Teams' own
+    recordings send nothing at all, so this is how they are found."""
+    for m in db.scalars(select(Meeting).where(Meeting.source == "bot", Meeting.status.in_(WITH_BOT),
                                               Meeting.started_at < now() - timedelta(minutes=15))).all():
+        if not m.bot_id:
+            ended = db.scalar(select(func.max(CalendarEvent.end)).where(CalendarEvent.meeting_id == m.id)) or m.started_at
+            if ended < now():  # during the call, a recording stopped and started again would be taken half made
+                enqueue(db, "fetch_bot_recording", meeting_id=m.id)
+                db.commit()
+            continue
         try:
             bot = integrations.bot_details(m.bot_id)
             settled = integrations.bot_recording_url(bot) or integrations.why_no_recording(bot)
@@ -603,7 +619,44 @@ def check_bots(db):
         db.commit()
 
 
+def teams_token(db, m: Meeting) -> str:
+    """The organiser's, as only they book Teams' recording. A request of its own, so that a missing admin approval
+    can't disconnect anyone's calendar."""
+    u = db.get(User, m.owner_id)
+    access, rotated = integrations._token("microsoft", decrypt(u.refresh_token_enc), integrations.TEAMS_SCOPES)
+    if rotated:
+        u.refresh_token_enc = encrypt(rotated)
+    return access
+
+
+def _fetch_teams(db, m: Meeting):
+    m.status = "recording"  # the call is over: Teams has the recording, if anyone made one
+    step(db, m, "fetching")
+    try:
+        access = teams_token(db, m)
+        rec = integrations.teams_recording(access, m.meeting_url, m.started_at)
+    except integrations.httpx.HTTPStatusError as e:
+        if e.response.status_code not in (400, 401, 403):
+            raise  # Microsoft having a bad moment: tried again
+        m.status, m.error = "failed", ("Teams didn't let EasyStepIn Notes fetch this meeting's recording. An administrator "
+                                       "may need to approve its access to Teams recordings, or the organiser may need to sign in again.")
+        db.commit()
+        return
+    if not rec:
+        if m.started_at < now() - timedelta(hours=12):  # "Process again" looks again
+            m.status, m.error = "failed", "Nobody recorded this meeting in Teams."
+        db.commit()
+        return
+    dest = storage() / f"{m.id}_{uuid.uuid4().hex}.mp4"
+    integrations.download(integrations.teams_content_url(rec), dest, access)
+    m.audio_path, m.audio_sha256, m.status = str(dest), stt.sha256_file(dest), "queued"
+    enqueue(db, "process_meeting", meeting_id=m.id)
+    db.commit()
+
+
 def _fetch(db, m: Meeting):
+    if not m.bot_id:
+        return _fetch_teams(db, m)
     step(db, m, "fetching")
     bot = integrations.bot_details(m.bot_id)
     url = integrations.bot_recording_url(bot)

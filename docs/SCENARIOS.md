@@ -63,6 +63,7 @@ Jokes, "if we had time", declined requests, finished work and reversed decisions
 | Nobody lets it in, the host removes it, the link is wrong, sign-in is required | The meeting says which of these happened | `test_bot_that_never_recorded_says_why` |
 | Everyone leaves, or the call goes silent | It leaves by itself, so nobody pays for an empty room | `test_bot_records_audio_only_and_leaves_an_empty_call` |
 | No notetaker is free | The person is told, and the calendar is tried again after 30 seconds | `test_no_free_notetaker_is_explained_and_tried_again` |
+| No Recall.ai key, and a Teams meeting someone signed in here organises | Teams' own recording is fetched after the call and gets the speakers' names from Teams' transcript. Nobody recorded, or the admin didn't approve access: the meeting says so | `test_teams_meeting_is_fetched_from_teams_without_a_bot`, `test_teams_meeting_nobody_recorded_or_teams_refused_says_why` |
 | The "recording is ready" message never arrives, or arrives twice | It is found anyway, and paid for once | `test_lost_webhook_is_recovered_and_no_show_is_reported`, `test_repeated_and_late_webhooks_bill_once` |
 | Calendar access is withdrawn | The person sees a message asking them to connect it again | `test_revoked_calendar_is_reported_instead_of_silently_never_joining` |
 | Someone joins without an invite | The owner is told. The guest gets no access | `test_uninvited_guest_is_pointed_out_but_gets_no_access` |

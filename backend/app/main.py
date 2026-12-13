@@ -491,7 +491,7 @@ def reprocess(mid: int, body: Reprocess | None = None, user: User = Depends(curr
     if m.audio_path or has_text:
         m.status, m.notes = "queued", None
         worker.enqueue(db, "process_meeting", meeting_id=m.id)
-    elif m.bot_id:  # the download failed: try again
+    elif m.source == "bot":  # the download failed, or Teams' recording turned up late: try again
         m.status = "recording"
         worker.enqueue(db, "fetch_bot_recording", meeting_id=m.id)
     else:

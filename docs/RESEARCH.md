@@ -99,13 +99,42 @@ clip: it shows the integration works, not how Sarvam does on real meetings.
 | Meeting BaaS | from $0.35 / h | third-party figure |
 | Vexa.ai | $0.30 / h | third-party figure |
 | Unipile | €0.30 / h | third-party figure |
-| Native platform recordings (Graph, Zoom cloud recording, Meet in Drive) | $0 extra if licences include cloud recording | Not built yet; the biggest cost lever |
+| Native platform recordings (Graph, Zoom cloud recording, Meet in Drive) | $0 extra if licences include cloud recording | Built for Teams (below); Zoom and Meet not yet. The biggest cost lever |
 
 Sources: [Recall.ai pricing](https://recall.ai/pricing), [Recall.ai 2026 pricing post](https://recall.ai/blog/new-recall-ai-pricing-for-2026),
 [Recall.ai usage docs](https://docs.recall.ai/docs/bot-usage), [Unipile comparison](https://www.unipile.com/meeting-bot-api-pricing/),
 [Recall vs Meeting BaaS vs Vexa calculator](https://apicostcalc.com/recall-ai-vs-meetingbaas-vs-vexa-cost-calculator.html).
 
 **Conclusion:** at 1,000 employees the bot is about 52% of the monthly bill. That is more than all AI combined.
+
+### Teams' own recordings through Microsoft Graph (checked 2026-12-13)
+
+What the Graph v1.0 reference pages say, used for meetings without a bot:
+
+- **Find the meeting:** `GET /me/onlineMeetings?$filter=JoinWebUrl eq '{joinWebUrl}'`, with the join URL encoded.
+  It returns a `value` list holding the one meeting. Delegated permission: `OnlineMeetings.Read`.
+- **Recordings:** `GET /me/onlineMeetings/{id}/recordings` lists `id`, `meetingId`, `createdDateTime`, `endDateTime` and
+  `contentCorrelationId`. `GET …/recordings/{id}/content` returns the `video/mp4`. Delegated permission:
+  `OnlineMeetingRecording.Read.All`. The catch: with delegated permissions, **only the meeting's organiser may download
+  the content**, unless the tenant admin allows participants. Invitees can only list the recordings.
+- **Transcripts:** `GET /me/onlineMeetings/{id}/transcripts` and `…/transcripts/{id}/content`, WebVTT by default, with
+  each line tagged `<v Speaker Name>`. A recording and its transcript share `contentCorrelationId`. Delegated
+  permission: `OnlineMeetingTranscript.Read.All`. Admins can turn off Graph access to transcripts, or speaker
+  names in them; the request then gets a 403.
+- **Limits:** every meeting type except live events. Meetings made with the create-onlineMeeting API that have no
+  calendar event are not supported. Nothing is returned once the meeting has expired. A recurring series is one
+  meeting with one link, so its recordings list holds every call in the series.
+- **Cost:** "Starting August 25, 2025, the Teams APIs listed in this article are no longer metered, and no billing
+  configuration is required". Licences were **not verified**: the licensing page didn't load. Cloud recording
+  comes with the usual Microsoft 365 business plans, but check the tenant.
+- **Timing:** no delay is documented. The worker looks every 10 minutes after the call.
+
+Sources: [get onlineMeeting](https://learn.microsoft.com/en-us/graph/api/onlinemeeting-get?view=graph-rest-1.0),
+[list recordings](https://learn.microsoft.com/en-us/graph/api/onlinemeeting-list-recordings?view=graph-rest-1.0),
+[get callRecording](https://learn.microsoft.com/en-us/graph/api/callrecording-get?view=graph-rest-1.0),
+[list transcripts](https://learn.microsoft.com/en-us/graph/api/onlinemeeting-list-transcripts?view=graph-rest-1.0),
+[get callTranscript](https://learn.microsoft.com/en-us/graph/api/calltranscript-get?view=graph-rest-1.0),
+[transcripts and recordings overview](https://learn.microsoft.com/en-us/microsoftteams/platform/graph-api/meeting-transcripts/overview-transcripts).
 
 ## 4. LLM pricing
 
@@ -149,8 +178,8 @@ Sources: [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing), [V
 ## 6. Open questions for the team
 
 - Which STT is more accurate on Indian-English and Hindi-English audio? Benchmark AssemblyAI, Deepgram and Sarvam.
-- Does EasyStepIn's Microsoft 365 licence include Teams cloud recording? If so, pulling recordings through
-  Graph removes the bot fee for Teams meetings.
+- Does EasyStepIn's Microsoft 365 licence include Teams cloud recording? Fetching Teams' own recordings through
+  Graph is built, and removes the bot fee for Teams meetings that someone records.
 - ~~Brand assets~~ Settled 2026-12-11: logo, colours (sapphire `#0F52BA`, lime `#ACDC04`, coral `#FF6B4A`) and the Outfit font
   taken from easystepin.com and used in the app, emails, Word export and print.
 - Reference recordings for the benchmark: own meetings (with consent) or a public corpus such as AMI.

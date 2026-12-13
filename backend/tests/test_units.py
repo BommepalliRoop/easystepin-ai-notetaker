@@ -4,17 +4,21 @@ import hashlib
 import hmac
 import json
 import re
+import shutil
 import subprocess
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import httpx
 import pytest
+from sqlalchemy import select
 
-from app import ai, config, integrations, models, notes, pricing, search, stt
+from app import ai, config, integrations, models, notes, pricing, search, stt, worker
+from app.models import CalendarEvent, Meeting, Org, SessionLocal, User, now
+from app.security import encrypt
 from app.stt import Seg
-from conftest import chat, fake_service
+from conftest import chat, fake_service, login
 
 
 def test_silence_trim_and_timestamp_mapping(wav, tmp):
@@ -252,6 +256,7 @@ def test_key_checker_tells_right_from_wrong_and_prints_no_key(monkeypatch, capsy
     monkeypatch.setattr(check_keys.httpx, "request", reply)
     monkeypatch.setattr(check_keys.httpx, "post", lambda url, **kw: reply("POST", url))
     assert check_keys.main() == 1
+    config.settings.cache_clear()  # it read the keys above: later tests must not inherit them
     out = capsys.readouterr().out
     lines = {ln[9:31].strip(): ln.split()[0] for ln in out.splitlines() if ln}
     assert {lines[n] for n in ("assemblyai (speech)", "Recall.ai (notetaker)", "Google sign-in", "groq (notes)")} == {mark}
@@ -502,3 +507,102 @@ def test_a_deadline_stated_for_the_team_makes_nobody_its_owner():
                                  seg_speaker={i: sp for i, (sp, _) in enumerate(lines)})
     assert [a["owner"] for a in out["action_items"]] == [None, "Ravi", "Priya", None, "Priya", None, "Ravi"]
     assert report["unknown_owner"] == 3
+
+
+TEAMS_LINK = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0?context=%7b%22Tid%22%3a%22t1%22%7d"
+
+
+def teams_user(email, monkeypatch):
+    """Signed in with Microsoft, no Recall.ai key: Teams records meetings itself."""
+    monkeypatch.setattr(config.settings(), "recall_api_key", "")
+    login(email)
+    with SessionLocal()() as db:
+        u = db.scalar(select(User).where(User.email == email))
+        u.idp, u.refresh_token_enc = "microsoft", encrypt("refresh")
+        org = db.get(Org, u.org_id)
+        org.policy = {**org.policy, "auto_join": "all"}
+        db.commit()
+        return u.id
+
+
+def fake_graph(monkeypatch, pages: dict, vtt: str = "", status: int = 200) -> list:
+    """Graph's online meetings API, answered from `pages` by path. Only the Teams-scoped token is accepted."""
+    seen = []
+    monkeypatch.setattr(integrations, "_token", lambda idp, rt, scope="offline_access Calendars.ReadWrite":
+                        ("teams-token" if scope == integrations.TEAMS_SCOPES else "calendar-token", None))
+
+    def get(url, params=None, headers=None, **kw):
+        assert headers["Authorization"] == "Bearer teams-token"
+        seen.append((url.removeprefix(integrations._MEETINGS), params))
+        req = httpx.Request("GET", url)
+        if url.endswith("/content"):
+            return httpx.Response(status, text=vtt, request=req)
+        return httpx.Response(status, json=pages[url.removeprefix(integrations._MEETINGS)], request=req)
+    monkeypatch.setattr(integrations.httpx, "get", get)
+    return seen
+
+
+def test_teams_meeting_is_fetched_from_teams_without_a_bot(db, wav, monkeypatch):
+    uid = teams_user("priya@teamsown.com", monkeypatch)
+    start = (now() - timedelta(hours=2)).replace(microsecond=0)
+    me, rahul = {"name": "Priya Sharma", "email": "priya@teamsown.com"}, {"name": "Rahul", "email": "rahul@teamsown.com"}
+    events = [{"external_id": "mine", "title": "Standup", "start": start, "end": start + timedelta(hours=1), "join_url": TEAMS_LINK,
+               "attendees": [rahul, {**me, "organizer": True}]},
+              {"external_id": "theirs", "title": "Rahul's call", "start": start, "end": start + timedelta(hours=1),
+               "join_url": TEAMS_LINK.replace("abc", "xyz"), "attendees": [me, {**rahul, "organizer": True}]}]
+    iso = lambda t: t.strftime("%Y-%m-%dT%H:%M:%S.0000000Z")  # noqa: E731 - Graph's seven decimals
+    recs = [{"id": "R-last-week", "meetingId": "MID", "contentCorrelationId": "C0",  # same series, same link: not this call
+             "createdDateTime": iso(start - timedelta(days=7)), "endDateTime": iso(start - timedelta(days=7, hours=-3))},
+            {"id": "R1", "meetingId": "MID", "contentCorrelationId": "C1",
+             "createdDateTime": iso(start), "endDateTime": iso(start + timedelta(minutes=50))}]
+    trs = [{"id": "T0", "contentCorrelationId": "C0", "createdDateTime": iso(start - timedelta(days=7))},
+           {"id": "T1", "contentCorrelationId": "C1", "createdDateTime": iso(start + timedelta(seconds=5))}]  # started 5 s after
+    vtt = ("WEBVTT\n\nf00d-1/0-0\n00:00:00.000 --> 00:00:05.000\n<v Priya  Sharma>Good morning.</v>\n\n"
+           "f00d-1/1-0\n00:00:05.000 --> 00:00:15.000\n<v Rahul>Morning, all ready.</v>\n")
+    seen = fake_graph(monkeypatch, {"": {"value": [{"id": "MID"}]}, "/MID/recordings": {"value": recs},
+                                    "/MID/transcripts": {"value": trs}}, vtt)
+    monkeypatch.setattr(integrations, "list_events", lambda idp, access, days=7: events)
+    worker.sync_user_calendar(db, db.get(User, uid))
+    ours = db.scalar(select(CalendarEvent).where(CalendarEvent.user_id == uid, CalendarEvent.external_id == "mine"))
+    theirs = db.scalar(select(CalendarEvent).where(CalendarEvent.user_id == uid, CalendarEvent.external_id == "theirs"))
+    assert ours.meeting_id and not theirs.meeting_id  # only the organiser may download Teams' recording
+    m = db.get(Meeting, ours.meeting_id)
+    assert (m.status, m.bot_id, m.consent["method"]) == ("scheduled", None, "teams_recording")
+
+    got = []
+    monkeypatch.setattr(integrations, "download", lambda url, dest, access=None: got.append((url, access)) or shutil.copy(wav, dest))
+    stt.fake_segments = [{"speaker": "S1", "start": 0, "end": 10, "text": "Good morning."},
+                         {"speaker": "S2", "start": 10, "end": 20, "text": "Morning, all ready."}]
+    ai.fake_responder = lambda s, u, sc: {"title": "T", "language": "en", "summary": "S", "key_points": [], "decisions": [],
+                                          "action_items": [], "open_questions": [], "speaker_names": []}
+    worker.check_bots(db)
+    while worker.run_once(db):
+        pass
+    db.refresh(m)
+    assert m.status == "ready" and m.audio_path.endswith(".mp4")
+    assert got == [(integrations._MEETINGS + "/MID/recordings/R1/content", "teams-token")]
+    assert seen[0] == ("", {"$filter": f"JoinWebUrl eq '{TEAMS_LINK}'"})  # the link as Graph gave it
+    # Without the 5 s shift, S1 would share its time with Rahul and get no name.
+    assert m.speaker_map == {"S1": "Priya Sharma", "S2": "Rahul"}
+
+
+def test_teams_meeting_nobody_recorded_or_teams_refused_says_why(db, monkeypatch):
+    uid = teams_user("ravi@teamsnone.com", monkeypatch)
+    u = db.get(User, uid)
+
+    def meeting(hours_ago):
+        m = Meeting(org_id=u.org_id, owner_id=uid, title="Sync", source="bot", platform="teams", meeting_url=TEAMS_LINK,
+                    status="scheduled", started_at=now() - timedelta(hours=hours_ago))
+        db.add(m)
+        db.commit()
+        worker.fetch_bot_recording(db, m.id)
+        db.refresh(m)
+        return m
+    fake_graph(monkeypatch, {"": {"value": [{"id": "MID"}]}, "/MID/recordings": {"value": []}})
+    m = meeting(2)
+    assert (m.status, m.error) == ("recording", None)  # Teams may still be preparing it: looked for again
+    m = meeting(13)
+    assert (m.status, m.error) == ("failed", "Nobody recorded this meeting in Teams.")
+    fake_graph(monkeypatch, {"": {"error": {"code": "Forbidden"}}}, status=403)  # no admin approval yet
+    m = meeting(2)
+    assert m.status == "failed" and "administrator may need to approve" in m.error
