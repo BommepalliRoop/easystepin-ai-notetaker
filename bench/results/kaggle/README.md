@@ -16,6 +16,7 @@ Runs 08–11 used the same setup:
 - 13: the fixes run live on the four long meetings, in a new session. The same replies were then sent through the old code.
 - 14: deadlines said as one day, worked out from the meeting date; checked on the replies of runs 08, 09 and 13.
 - 15: decisions that repeat a task, dropped; checked on the saved notes of runs 07, 08, 09 and 13.
+- 16: decisions that state a deadline, dropped; checked the same way.
 
 All meeting data is made up (`bench/make_text_cases.py`).
 
@@ -291,7 +292,7 @@ which is slow on Kaggle's CPU.
      still have stood. These cases set the notes language to English, and the check runs only when notes are written
      in the meeting's own language (`same_lang` in `notes.extract`). That is true for any company that picks a fixed
      notes language, so `low_support` is 0 throughout runs 08–09.
-   - **The line also became a decision:** "The dashboard needs to be completed by Friday."
+   - **The line also became a decision:** "The dashboard needs to be completed by Friday." *Fixed, see run 16.*
 2. **Open questions were made up.** *Capped at 5 per meeting, see runs 12–13; still made up.* There were 2, 5, 1 and 24 across the four long meetings. None of them was left
    open in the meeting: the only questions said were requests like "Ravi, can you…?", and each was answered. Qwen turns
    status figures into questions ("What is the root cause of…?"). The limit of 5 applies per part, so the 8 parts of
@@ -409,7 +410,7 @@ The app sets no temperature, so Qwen samples, and each run is one sample.
 - "Tomorrow" became 16 December in the 30-minute meeting, as in run 09. "By Monday" was right this time. *Fixed, see
   run 14.*
 - Tasks were repeated as decisions: 1 in the 60-minute meeting and 4 in the 180-minute one. *Fixed, see run 15.* The
-  180-minute meeting also had 2 made-up decisions and the dashboard line as a decision.
+  180-minute meeting also had 2 made-up decisions and the dashboard line as a decision (*fixed, see run 16*).
 - Open questions are still made up; the cap only limits how many.
 - The grounding check is off when the notes language is fixed, so `low_support` is 0 throughout.
 
@@ -462,9 +463,33 @@ The 180-minute meetings now have 5 decisions (run 09) and 7 (run 13) against 4 r
 
 **Still wrong:**
 - The dashboard line as a decision, in both 180-minute meetings. It was not a task in run 13, so there was nothing for
-  it to repeat.
+  it to repeat. *Fixed, see run 16.*
 - Run 13's 2 made-up decisions ("The team agreed to continue monitoring…").
 - A repeat that cites other lines than its task is kept. None was seen.
+
+## Decisions that state a deadline, dropped (run 16)
+
+Both 180-minute meetings turned Roop's "We need to complete the dashboard by Friday." into the decision "The dashboard
+needs to be completed by Friday." A deadline someone states is work, not something the group agreed. The app now drops
+a decision whose text says "need to" or "needs to" and names a day: a weekday, "today" or "tomorrow". The notes meta
+counts these as `deadlines`, which do not count toward asking the stronger model again.
+
+**Choosing the rule.** It reads the decision's text, not the lines it cites. Run 13's dashboard decision cites Roop's
+line, but run 09's cites Meena's status line 344, so a rule that read the lines would miss it. No real decision in the
+saved notes says "need". A day alone is not enough: run 08's real "Release is moved to next Tuesday…" names one.
+
+**Checked on the saved notes of runs 07, 08, 09 and 13** (run `15_decision_repeats_check.py`, which now applies both
+rules). 44 decisions became 32:
+- 10 were repeats (run 15), and 2 were the dashboard line, one in each 180-minute meeting.
+- None of the 12 is in the answer keys.
+
+The 180-minute meetings now have 4 decisions (run 09) and 6 (run 13) against 4 real ones.
+
+**Still wrong:**
+- In run 13 the dashboard deadline was not a task either, so now it is nowhere in the notes. The bench counts "not a
+  task" as right, since nobody owns it, but the deadline is lost.
+- Run 13's 2 made-up decisions ("The team agreed to continue monitoring…").
+- Only English: a deadline stated in another language stays a decision.
 
 ## Window sizes (run 10)
 
@@ -579,8 +604,7 @@ This is an upper bound:
 - **Other model sizes** (8B, 14B, R1-Distill). They need downloads, which the rules for this work ask to avoid.
 - **A 32,768 window with the 8-bit cache.** Run 11 showed that the cache setting works on T4.
 - **The rest of "What went wrong in the notes":** Hindi and Telugu deadline words, made-up decisions
-  and open questions, the dashboard line as a decision, line references in the text, and the grounding check for a
-  fixed notes language.
+  and open questions, line references in the text, and the grounding check for a fixed notes language.
 - **Repeated live runs of the 180-minute meeting,** to see how often Qwen cites lines from other parts or makes the
   dashboard line a task. Run 13 is one sample, and it did neither.
 
@@ -611,5 +635,5 @@ This is an upper bound:
   the notes code can be tested on these.
 - `14_due_check.py` and `.txt`: Qwen's task dates from runs 08, 09 and 13 through the old and new date checks, and its
   output.
-- `15_decision_repeats_check.py` and `.txt`: the saved notes of runs 07, 08, 09 and 13 with repeated tasks dropped from
-  the decisions, and its output.
+- `15_decision_repeats_check.py` and `.txt`: the saved notes of runs 07, 08, 09 and 13 with repeated tasks (run 15)
+  and stated deadlines (run 16) dropped from the decisions, and its output.

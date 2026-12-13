@@ -151,7 +151,7 @@ def test_validate_owners_and_dates():
         {"task": "Send pricing deck", "owner": "Zed Unknown", "due": "not a date", "due_text": None, "refs": [3]}]})
     a = out["action_items"]
     assert [(x["owner"], x["due"]) for x in a] == [("Rahul Mehta", "2026-12-10"), ("Priya Nair", None), (None, None)]
-    assert rep == {"dropped": 1, "low_support": 0, "unknown_owner": 1, "bad_due": 2, "repeats": 0, "items": 3}
+    assert rep == {"dropped": 1, "low_support": 0, "unknown_owner": 1, "bad_due": 2, "repeats": 0, "deadlines": 0, "items": 3}
 
 
 def test_escalation_rule():
@@ -476,6 +476,16 @@ def test_a_decision_that_repeats_a_task_is_dropped():
     out, report = notes.validate(raw, seg, set(), {}, [], date(2026, 12, 9), False)
     assert [d["text"][:20] for d in out["decisions"]] == ["The release moves to", "The weekly status em", "Meena will fix the s"]
     assert (report["repeats"], report["items"], report["dropped"]) == (1, 6, 0)
+
+
+def test_a_stated_deadline_is_not_a_decision():
+    # Qwen3-32B on Kaggle noted Roop's "We need to complete the dashboard by Friday." as a decision, in runs 09 and 13
+    said = ["The dashboard needs to be completed by Friday.", "Release is moved to next Tuesday.",  # a real one, run 08
+            "We need two more support agents."]
+    raw = {"decisions": [{"text": t, "refs": [i]} for i, t in enumerate(said)]}
+    out, report = notes.validate(raw, dict(enumerate(said)), set(), {}, [], date(2026, 12, 9), False)
+    assert [d["text"] for d in out["decisions"]] == said[1:]
+    assert (report["deadlines"], report["items"], report["dropped"]) == (1, 2, 0)
 
 
 def test_a_deadline_stated_for_the_team_makes_nobody_its_owner():

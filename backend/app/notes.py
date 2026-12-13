@@ -220,7 +220,7 @@ def _fix_due(due: date, said: str | None, meeting: date) -> date | None:
 def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_map: dict,
              participants: list[dict], meeting_date: date, same_language: bool = True,
              seg_speaker: dict[int, str] | None = None) -> tuple[dict, dict]:
-    report = {"dropped": 0, "low_support": 0, "unknown_owner": 0, "bad_due": 0, "repeats": 0, "items": 0}
+    report = {"dropped": 0, "low_support": 0, "unknown_owner": 0, "bad_due": 0, "repeats": 0, "deadlines": 0, "items": 0}
     out = dict(notes)
     for key in LIST_KEYS:
         kept, seen = [], set()
@@ -266,8 +266,13 @@ def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_
     decisions = [d for d in out["decisions"] if not any(
         support(a["task"], d["text"]) >= 0.8 and set(a["refs"]) & set(d["refs"]) for a in out["action_items"])]
     report["repeats"] = len(out["decisions"]) - len(decisions)
-    report["items"] -= report["repeats"]
-    out["decisions"] = decisions
+    # So is a deadline someone stated ("The dashboard needs to be completed by Friday."): work, not something agreed.
+    # Qwen3-32B noted Roop's "We need to complete the dashboard by Friday." so in runs 09 and 13; no real decision said
+    # "need". ponytail: English words only.
+    out["decisions"] = [d for d in decisions if not (re.search(r"\bneeds? to\b", d["text"], re.I)
+                                                     and set(words(d["text"])) & {*_DAYS, "today", "tomorrow"})]
+    report["deadlines"] = len(decisions) - len(out["decisions"])
+    report["items"] -= report["repeats"] + report["deadlines"]
     return out, report
 
 
