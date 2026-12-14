@@ -55,7 +55,8 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     openai_api_key: str = ""
     openai_base_url: str = "https://api.openai.com/v1"  # or your own server that speaks OpenAI's format: vLLM, Ollama
-    openai_extra_body: str = ""  # JSON sent with every call to openai_base_url, e.g. to switch a model's thinking off
+    openai_extra_body: str = ""  # JSON sent with every call to openai_base_url or OWN_AI_SERVERS, e.g. thinking off
+    own_ai_servers: str = ""  # your own servers (vLLM, Ollama) an admin may pick: comma list of addresses
     # Other services that speak it (ai.PROVIDERS): LLM_EXTRACT=deepseek:deepseek-flash and so on.
     gemini_api_key: str = ""
     deepseek_api_key: str = ""
