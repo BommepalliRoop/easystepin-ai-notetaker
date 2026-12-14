@@ -677,8 +677,8 @@ def _fetch_meet(db, m: Meeting) -> str | None:
     """Downloads the recording once Meet has saved it. Until then, returns what to tell people if it never comes."""
     access, calls = _meet_calls(db, m)
     if not calls:
-        return ("No Google Meet call was found for this meeting. Google shows it only to the meeting's organizer, "
-                "who needs to sign in to EasyStepIn Notes with Google.")
+        return ("No Google Meet call was found for this meeting. Google shows it only to the meeting's organizer, who needs to "
+                "sign in to EasyStepIn Notes with Google, or sign out and in again if they signed in before Meet recordings were set up.")
     if m.status == "scheduled":
         m.status = "recording"
         step(db, m, "recording")  # the call has begun

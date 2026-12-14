@@ -193,7 +193,8 @@ export function CalendarPage({ me }: { me: Me }) {
         actions={<button className="ghost" onClick={() => run(api("/api/calendar/sync", { method: "POST" }))}>Refresh from calendar</button>} />
       <div className="wrap">
       {(error || err) && <p className="error" role="alert">{error || err}</p>}
-      {off && <p className="note">{off}</p>}
+      {off && <p className="note">{recordOff(me, "meet") ? off : "Without the notetaker, only Google Meet meetings can be recorded: "
+        + "someone in the call presses Record in Meet, or the organizer turns on auto-recording in the event."}</p>}
       {!data && !error && <Wait rows={4} />}
       {data?.length === 0 && <div className="empty"><h2>No upcoming meetings</h2><p>Meetings from your calendar appear here a week ahead.</p></div>}
       {[...days].map(([day, evs]) => (

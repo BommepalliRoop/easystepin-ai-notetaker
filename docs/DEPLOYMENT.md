@@ -37,8 +37,9 @@ For Zoom, the consent message in the chat needs **Continuous Meeting Chat** to b
 2. Under APIs and services, enable the Google Calendar API, the Google Meet REST API and the Google Drive API.
 3. Configure the consent screen as Internal, with scopes `openid`, `email`, `profile`,
    `https://www.googleapis.com/auth/calendar.events`, `https://www.googleapis.com/auth/meetings.space.readonly`
-   and `https://www.googleapis.com/auth/drive.meet.readonly`. The last one is a restricted scope: in the Workspace
-   admin console (Security, API controls) mark the app as trusted, or people can't allow it.
+   and `https://www.googleapis.com/auth/drive.meet.readonly`. The last one is a restricted scope: if your Workspace
+   admin limits apps' access to Drive, mark this app as trusted (admin console, Security, API controls) **before**
+   deploying, or Google refuses the whole sign-in, not only the Meet part.
 4. Put the values in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
 
 **Google Meet without the Recall.ai bot.** When `RECALL_API_KEY` is empty, a Meet meeting that someone chose to record is
