@@ -99,7 +99,7 @@ def oauth() -> OAuth:
                    # Use your tenant id (not "common"/"organizations") so issuer validation is strict.
                    server_metadata_url=f"https://login.microsoftonline.com/{s.microsoft_tenant}/v2.0/"
                                        ".well-known/openid-configuration",
-                   client_kwargs={"scope": f"openid email profile offline_access Calendars.ReadWrite {TEAMS_SCOPES}"})
+                   client_kwargs={"scope": f"openid email profile offline_access Calendars.ReadWrite Mail.Send {TEAMS_SCOPES}"})
     if s.google_client_id:
         o.register("google", client_id=s.google_client_id, client_secret=s.google_client_secret,
                    server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",

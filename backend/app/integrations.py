@@ -28,8 +28,15 @@ log = logging.getLogger(__name__)
 
 # ------------------------------------------------------------------ email
 
-def send_email(to: list[str], subject: str, html_body: str, text_body: str) -> bool:
+def send_email(to: list[str], subject: str, html_body: str, text_body: str, access: str | None = None) -> bool:
+    """`access`: a Microsoft Graph token for Mail.Send, to send from that person's own mailbox. Without one, SMTP."""
     s = settings()
+    if access and to:
+        r = httpx.post("https://graph.microsoft.com/v1.0/me/sendMail", timeout=30, headers={"Authorization": f"Bearer {access}"},
+                       json={"message": {"subject": subject, "body": {"contentType": "HTML", "content": html_body},
+                                         "toRecipients": [{"emailAddress": {"address": a}} for a in to]}})
+        r.raise_for_status()  # 202, no body; a copy lands in their Sent Items
+        return True
     if not s.smtp_host or not to:
         log.info("email skipped (no SMTP configured or no recipients): %s", subject)
         return False

@@ -328,10 +328,12 @@ def share_notes(db, meeting_id: int, by_user_id: int | None = None, emails: list
         to = [e for e in to if e.endswith("@" + org.domain)]
     subject, html_body, text_body = integrations.render_notes_email(
         m, m.notes or {}, f"{settings().base_url}/meetings/{m.id}", m.speaker_map or {})
-    if integrations.send_email(to, subject, html_body, text_body):
+    sender = db.get(User, by_user_id) if by_user_id else owner  # who shared it by hand, else the meeting's owner
+    # From their own mailbox if they signed in with Microsoft, else by SMTP
+    access = ms_token(db, sender, "Mail.Send") if to and sender.idp == "microsoft" and sender.refresh_token_enc else None
+    if integrations.send_email(to, subject, html_body, text_body, access):
         m.shared_at = now()
-        audit(db, db.get(User, by_user_id) if by_user_id else owner, "share_notes", f"meeting:{m.id}",
-              recipients=len(to))
+        audit(db, sender, "share_notes", f"meeting:{m.id}", recipients=len(to))
     db.commit()
 
 
@@ -628,15 +630,18 @@ def check_bots(db):
         db.commit()
 
 
-def teams_token(db, m: Meeting) -> str:
-    """The organiser's, as only they book Teams' recording. A request of its own, so that a missing admin approval
-    can't disconnect anyone's calendar."""
-    u = db.get(User, m.owner_id)
-    access, rotated = integrations._token("microsoft", decrypt(u.refresh_token_enc), integrations.TEAMS_SCOPES)
+def ms_token(db, u: User, scope: str) -> str:
+    """A request of its own per use, so that a missing admin approval can't disconnect anyone's calendar."""
+    access, rotated = integrations._token("microsoft", decrypt(u.refresh_token_enc), scope)
     if rotated:
         u.refresh_token_enc = encrypt(rotated)
         db.commit()
     return access
+
+
+def teams_token(db, m: Meeting) -> str:
+    """The organiser's, as only they book Teams' recording."""
+    return ms_token(db, db.get(User, m.owner_id), integrations.TEAMS_SCOPES)
 
 
 def _fetch_teams(db, m: Meeting):

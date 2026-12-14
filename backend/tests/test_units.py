@@ -775,10 +775,17 @@ def teams_user(email, monkeypatch):
 
 
 def fake_graph(monkeypatch, pages: dict, vtt: str = "", status: int = 200) -> list:
-    """Graph's calendar and online meetings APIs, answered from `pages` by path. Each needs its own token."""
+    """Graph's calendar, online meetings and mail APIs, answered from `pages` by path. Each needs its own token."""
     seen = []
+    tokens = {integrations.TEAMS_SCOPES: "teams-token", "Mail.Send": "mail-token"}
     monkeypatch.setattr(integrations, "_token", lambda idp, rt, scope="offline_access Calendars.ReadWrite":
-                        ("teams-token" if scope == integrations.TEAMS_SCOPES else "calendar-token", None))
+                        (tokens.get(scope, "calendar-token"), None))
+
+    def post(url, headers=None, json=None, **kw):  # sendMail: accepted, nothing in reply
+        assert url == "https://graph.microsoft.com/v1.0/me/sendMail" and headers["Authorization"] == "Bearer mail-token"
+        seen.append(("sendMail", json))
+        return httpx.Response(202, request=httpx.Request("POST", url))
+    monkeypatch.setattr(integrations.httpx, "post", post)
 
     def get(url, params=None, headers=None, **kw):
         req = httpx.Request("GET", url)
@@ -884,3 +891,34 @@ def test_teams_meeting_nobody_recorded_or_teams_refused_says_why(db, monkeypatch
     fake_graph(monkeypatch, {"": {"error": {"code": "Forbidden"}}}, status=403)  # no admin approval yet
     m = meeting(2)
     assert m.status == "failed" and "administrator may need to approve" in m.error
+
+
+def test_notes_go_out_from_a_microsoft_users_own_mailbox_and_by_smtp_for_anyone_else(db, monkeypatch):
+    mira_id, _ = teams_user("mira@mailfrom.com", monkeypatch)  # signed in with Microsoft
+    login("gita@mailfrom.com")
+    gita = db.scalar(select(User).where(User.email == "gita@mailfrom.com"))
+    gita.idp, gita.refresh_token_enc = "google", encrypt("refresh")  # signed in, but not with Microsoft
+    db.commit()
+    monkeypatch.setattr(config.settings(), "smtp_host", "smtp.test")
+    smtp = []
+
+    class SMTP:  # keeps what smtplib would have sent
+        def __init__(self, *a, **kw): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def starttls(self): pass
+        def send_message(self, msg): smtp.append(msg)
+    monkeypatch.setattr(integrations.smtplib, "SMTP", SMTP)
+    seen = fake_graph(monkeypatch, {})
+    for owner, title in ((mira_id, "Mira's sync"), (gita.id, "Gita's sync")):
+        m = Meeting(org_id=gita.org_id, owner_id=owner, title=title, status="ready", started_at=now(), notes={"summary": "Agreed."})
+        db.add(m)
+        db.flush()
+        worker.grant(db, m, "ravi@mailfrom.com", "viewer")
+        db.commit()
+        worker.share_notes(db, m.id)  # sent by itself once the notes are ready: from the meeting's owner
+        assert m.shared_at
+    (_, mail), = seen  # Mira's, from her own mailbox
+    assert mail["message"]["subject"] == "Meeting notes: Mira's sync" and "Agreed." in mail["message"]["body"]["content"]
+    assert mail["message"]["toRecipients"] == [{"emailAddress": {"address": "ravi@mailfrom.com"}}]
+    assert [(e["Subject"], e["To"]) for e in smtp] == [("Meeting notes: Gita's sync", "ravi@mailfrom.com")]  # Gita's, by SMTP

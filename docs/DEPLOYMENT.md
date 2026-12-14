@@ -11,7 +11,7 @@ That setup handles a few hundred employees. Scaling notes are at the end.
 | Speech-to-text | AssemblyAI, Deepgram or Sarvam dashboard. For Sarvam, **first** set Settings → Workspace → Data policy → Model APIs to **No retention**: it keeps data indefinitely until you do, and the change does not reach older data | `STT_PROVIDER`, and `ASSEMBLYAI_API_KEY`, `DEEPGRAM_API_KEY` or `SARVAM_API_KEY` |
 | Meeting bot | Recall.ai dashboard, API keys page: create an API key **and** a verification secret (`whsec_...`; it can be shown only once). Then add a webhook endpoint `https://<domain>/webhooks/recall` and subscribe it to the bot status events. Accounts from before 2025-12-15 use the endpoint's own signing secret | `RECALL_API_KEY`, `RECALL_REGION`, `RECALL_WEBHOOK_SECRET` |
 | Zoom recordings, without the bot (optional) | A Server-to-Server OAuth app made by your Zoom account's admin: see [Zoom cloud recordings](#zoom-cloud-recordings-optional-no-bot) | `ZOOM_ACCOUNT_ID`, `ZOOM_CLIENT_ID`, `ZOOM_CLIENT_SECRET` |
-| Email | Any SMTP relay (Microsoft 365, Google Workspace, SES, SendGrid) | `SMTP_*` |
+| Email | Notes from someone who signed in with Microsoft go out from their own mailbox, through Microsoft Graph (`Mail.Send`, below). Everything else goes through any SMTP relay (Microsoft 365, Google Workspace, SES, SendGrid) | `SMTP_*` |
 
 **Which speech service for which language?** AssemblyAI (the default) is the cheapest for English, Hindi and the Hindi-English mix.
 **Don't use it for Telugu, Kannada or Bengali**: it falls back to an older model, and its documentation expects more than half the
@@ -26,10 +26,11 @@ For Zoom, the consent message in the chat needs **Continuous Meeting Chat** to b
 2. Set the redirect URI to Web: `https://<domain>/auth/callback/microsoft`.
 3. Under Certificates & secrets, create a client secret.
 4. Under API permissions, add Microsoft Graph delegated permissions: `openid`, `email`, `profile`,
-   `offline_access`, `Calendars.ReadWrite`, and for Teams' own recordings `OnlineMeetings.Read`,
-   `OnlineMeetingRecording.Read.All` and `OnlineMeetingTranscript.Read.All`. Then grant admin consent for the
-   organisation. Do it **before** deploying: sign-in asks for all of them, and the two `.Read.All` ones need an
-   administrator's approval, so until it's given nobody can sign in.
+   `offline_access`, `Calendars.ReadWrite`, `Mail.Send` (to email the notes from the sender's own mailbox), and for
+   Teams' own recordings `OnlineMeetings.Read`, `OnlineMeetingRecording.Read.All` and
+   `OnlineMeetingTranscript.Read.All`. Then grant admin consent for the organisation. Do it **before** deploying:
+   sign-in asks for all of them, and the two `.Read.All` ones need an administrator's approval, so until it's given
+   nobody can sign in. People who signed in before `Mail.Send` was added must sign in again.
 5. Put the values in `.env`:
    - `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET`
    - `MICROSOFT_TENANT`: the **tenant id**. Don't use `organizations`, or any company's accounts could sign in.
