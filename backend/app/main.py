@@ -135,7 +135,7 @@ def me(user: User = Depends(current_user), db=Depends(get_db)):
             "calendar_connected": bool(user.refresh_token_enc),
             "calendar_lost": user.idp in ("microsoft", "google") and not user.refresh_token_enc, "auto_join": org.pol("auto_join"),
             "consent_message": org.pol("consent_message"), "max_upload_mb": settings().max_upload_mb,
-            "notetaker_ready": bool(settings().recall_api_key)}
+            "notetaker_ready": bool(settings().recall_api_key), "meet_recordings": user.idp == "google"}
 
 
 # ------------------------------------------------------------------ meetings

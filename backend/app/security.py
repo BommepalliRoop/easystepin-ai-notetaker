@@ -102,7 +102,10 @@ def oauth() -> OAuth:
     if s.google_client_id:
         o.register("google", client_id=s.google_client_id, client_secret=s.google_client_secret,
                    server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
-                   client_kwargs={"scope": "openid email profile https://www.googleapis.com/auth/calendar.events"},
+                   # Meet and Drive: to fetch the recordings Meet makes itself, when there is no Recall.ai bot.
+                   client_kwargs={"scope": "openid email profile https://www.googleapis.com/auth/calendar.events "
+                                           "https://www.googleapis.com/auth/meetings.space.readonly "
+                                           "https://www.googleapis.com/auth/drive.meet.readonly"},
                    authorize_params={"access_type": "offline", "prompt": "consent"})
     return o
 
