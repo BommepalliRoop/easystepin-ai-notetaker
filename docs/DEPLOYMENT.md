@@ -26,10 +26,26 @@ For Zoom, the consent message in the chat needs **Continuous Meeting Chat** to b
 2. Set the redirect URI to Web: `https://<domain>/auth/callback/microsoft`.
 3. Under Certificates & secrets, create a client secret.
 4. Under API permissions, add Microsoft Graph delegated permissions: `openid`, `email`, `profile`,
-   `offline_access`, `Calendars.ReadWrite`. Then grant admin consent for the organisation.
+   `offline_access`, `Calendars.ReadWrite`, and for Teams' own recordings `OnlineMeetings.Read`,
+   `OnlineMeetingRecording.Read.All` and `OnlineMeetingTranscript.Read.All`. Then grant admin consent for the
+   organisation. Do it **before** deploying: sign-in asks for all of them, and the two `.Read.All` ones need an
+   administrator's approval, so until it's given nobody can sign in.
 5. Put the values in `.env`:
    - `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET`
    - `MICROSOFT_TENANT`: the **tenant id**. Don't use `organizations`, or any company's accounts could sign in.
+
+**Teams meetings without the Recall.ai bot.** With `RECALL_API_KEY` empty, Teams meetings still get notes: Teams
+records the meeting itself, and once the call has ended the worker downloads that recording through Graph and keeps
+only its sound. Teams' transcript gives the speakers' names. No bot joins, and nothing is paid to Recall.ai.
+
+- Teams has to record the meeting. Someone in the call presses Record (Record and transcribe, for names), or the
+  organiser turns on "Record and transcribe automatically" in the meeting options. Your Teams meeting policy must
+  allow cloud recording, and transcription for names.
+- Teams lets only the meeting's organiser download its recording. So only meetings organised by someone who has
+  signed in to the app with Microsoft, with Record turned on in the app's calendar, are fetched. An attendee who
+  turns Record on is told this.
+- The worker looks every 10 minutes after the call ends. After 12 hours with no recording, the meeting says
+  "Nobody recorded this meeting in Teams". If it turns up later, Process again fetches it.
 
 ### Google Workspace (optional, for Google sign-in, Calendar and Meet)
 

@@ -232,7 +232,7 @@ export function CalendarPage({ me }: { me: Me }) {
             <select id="cm" name="minutes" defaultValue="30">{[15, 30, 45, 60, 90].map((m) => <option key={m} value={m}>{m} minutes</option>)}</select></div>
           <div><label htmlFor="ca">Attendees' emails</label><input id="ca" name="attendees" placeholder={`team@${me.org.domain}`} /></div>
         </div>
-        <label className="check" style={{ marginTop: 14 }}><input type="checkbox" name="record" defaultChecked disabled={!!recordOff(me, me.meet_recordings ? "meet" : null)} /> Send the notetaker</label>
+        <label className="check" style={{ marginTop: 14 }}><input type="checkbox" name="record" defaultChecked disabled={!!recordOff(me, me.meet_recordings ? "meet" : me.teams_recordings ? "teams" : null)} /> Send the notetaker</label>
         <button className="primary" disabled={busy} style={{ marginTop: 12 }}>{busy ? "Scheduling…" : "Schedule meeting"}</button>
       </form>
       </div>

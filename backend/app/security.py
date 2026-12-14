@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 from .config import settings
+from .integrations import TEAMS_SCOPES
 from .models import DEFAULT_POLICY, Meeting, MeetingAccess, Org, User, audit, get_db, now
 
 ROLE_RANK = {"viewer": 1, "editor": 2, "owner": 3}
@@ -98,7 +99,7 @@ def oauth() -> OAuth:
                    # Use your tenant id (not "common"/"organizations") so issuer validation is strict.
                    server_metadata_url=f"https://login.microsoftonline.com/{s.microsoft_tenant}/v2.0/"
                                        ".well-known/openid-configuration",
-                   client_kwargs={"scope": "openid email profile offline_access Calendars.ReadWrite"})
+                   client_kwargs={"scope": f"openid email profile offline_access Calendars.ReadWrite {TEAMS_SCOPES}"})
     if s.google_client_id:
         o.register("google", client_id=s.google_client_id, client_secret=s.google_client_secret,
                    server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
