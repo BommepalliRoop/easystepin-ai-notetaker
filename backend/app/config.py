@@ -72,6 +72,10 @@ class Settings(BaseSettings):
     recall_api_key: str = ""
     recall_region: str = "us-west-2"
     recall_webhook_secret: str = ""
+    # Zoom's own cloud recordings, for Zoom meetings while RECALL_API_KEY is empty: a Server-to-Server OAuth app
+    zoom_account_id: str = ""
+    zoom_client_id: str = ""
+    zoom_client_secret: str = ""
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_user: str = ""

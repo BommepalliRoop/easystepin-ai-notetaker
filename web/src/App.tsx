@@ -11,12 +11,21 @@ import Ribbon, { color, type Seg } from "./Ribbon";
 export type Me = {
   id: number; email: string; name: string; role: "admin" | "member";
   org: { name: string; domain: string }; calendar_connected: boolean; calendar_lost: boolean; auto_join: string; consent_message: string;
-  max_upload_mb: number; notetaker_ready: boolean;
+  max_upload_mb: number; notetaker_ready: boolean; meet_recordings: boolean; zoom_recordings: boolean; teams_recordings: boolean;
 };
+/** The meeting apps whose own recordings this person's meetings can get notes from, e.g. "Teams and Zoom". */
+const ownRecordings = (me: Me) => [me.teams_recordings && "Teams", me.meet_recordings && "Google Meet", me.zoom_recordings && "Zoom"]
+  .filter(Boolean).join(" and ");
 /** Why the meeting notetaker can't be sent, or null when it can. */
 export const notetakerOff = (me: Me) => me.auto_join === "off" ? "Your organisation has turned the meeting notetaker off."
   : !me.notetaker_ready ? "The meeting notetaker isn't set up yet: an administrator needs to add its key. Until then, upload a recording of the meeting."
+    + (ownRecordings(me) ? ` ${ownRecordings(me)} meetings still get notes, from the meeting app's own recording, when someone records them.` : "")
   : null;
+/** Why a calendar meeting can't be recorded, or null. Without the notetaker, Teams, Google Meet and Zoom record the call
+ * themselves. */
+export const recordOff = (me: Me, platform: string | null) =>
+  ((platform === "teams" && me.teams_recordings) || (platform === "meet" && me.meet_recordings)
+    || (platform === "zoom" && me.zoom_recordings)) && me.auto_join !== "off" ? null : notetakerOff(me);
 
 const Logo = () => <img src="/brand/logo.png" alt="EasyStepIn" width={480} height={168} />;
 

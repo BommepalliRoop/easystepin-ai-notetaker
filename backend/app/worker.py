@@ -9,6 +9,7 @@ import logging
 import re
 import shutil
 import signal
+import subprocess
 import time
 import uuid
 from contextlib import contextmanager
@@ -198,10 +199,18 @@ def transcribe_meeting(db, m: Meeting, org: Org, fresh: bool = False):
 
 def name_speakers(db, m: Meeting):
     """The meeting platform knows who was speaking when, so S1 and S2 can get real names without guessing."""
-    if not m.bot_id:
+    if m.source != "bot":
         return
     try:
-        turns = integrations.speaker_timeline(integrations.bot_details(m.bot_id))  # asked for again: its links expire
+        if m.bot_id:
+            turns = integrations.speaker_timeline(integrations.bot_details(m.bot_id))  # asked for again: its links expire
+        elif m.platform == "meet":
+            turns = meet_turns(db, m)
+        elif m.platform == "zoom":
+            turns = integrations.zoom_speaker_timeline(m.meeting_url, m.started_at)
+        else:  # Teams' transcript, when the meeting was transcribed as well as recorded
+            access = teams_token(db, m)
+            turns = integrations.teams_speaker_timeline(access, integrations.teams_recording(access, m.meeting_url, m.started_at))
     except Exception:  # noqa: BLE001 - nice to have; the notes still work with S1, S2
         log.exception("speaker timeline unavailable for meeting %s", m.id)
         return
@@ -319,10 +328,12 @@ def share_notes(db, meeting_id: int, by_user_id: int | None = None, emails: list
         to = [e for e in to if e.endswith("@" + org.domain)]
     subject, html_body, text_body = integrations.render_notes_email(
         m, m.notes or {}, f"{settings().base_url}/meetings/{m.id}", m.speaker_map or {})
-    if integrations.send_email(to, subject, html_body, text_body):
+    sender = db.get(User, by_user_id) if by_user_id else owner  # who shared it by hand, else the meeting's owner
+    # From their own mailbox if they signed in with Microsoft, else by SMTP
+    access = ms_token(db, sender, "Mail.Send") if to and sender.idp == "microsoft" and sender.refresh_token_enc else None
+    if integrations.send_email(to, subject, html_body, text_body, access):
         m.shared_at = now()
-        audit(db, db.get(User, by_user_id) if by_user_id else owner, "share_notes", f"meeting:{m.id}",
-              recipients=len(to))
+        audit(db, sender, "share_notes", f"meeting:{m.id}", recipients=len(to))
     db.commit()
 
 
@@ -497,6 +508,12 @@ def book_notetaker(db, u: User, org: Org, ev: CalendarEvent) -> bool:
         ev.meeting_id = m.id
     elif ev.record and settings().recall_api_key:  # no key yet: the first sync after it's added books the bot
         schedule_bot(db, u, org, ev)
+    elif ev.record and ev.platform == "meet" and u.idp == "google":  # no bot: Meet records it, check_meet_recordings fetches it
+        schedule_bot(db, u, org, ev, bot=False)
+    elif ev.record and integrations.zoom_ready() and integrations.zoom_number(ev.join_url):  # no bot: Zoom records it
+        schedule_bot(db, u, org, ev, bot=False)  # and check_zoom_recordings fetches it
+    elif ev.record and ev.platform == "teams" and u.idp == "microsoft" and any(a.get("organizer") for a in ev.attendees or []):
+        schedule_bot(db, u, org, ev, bot=False)  # no bot: Teams' own recording, which only the organiser may download
     db.flush()
     return True
 
@@ -549,19 +566,21 @@ def release_bot(db, row: CalendarEvent):
     db.flush()
 
 
-def schedule_bot(db, u: User, org: Org, ev: CalendarEvent):
+def schedule_bot(db, u: User, org: Org, ev: CalendarEvent, bot: bool = True):
+    """bot=False: the meeting app records the call itself, and the worker downloads the file afterwards."""
     m = Meeting(org_id=org.id, owner_id=u.id, title=ev.title or "Meeting", source="bot", platform=ev.platform,
                 meeting_url=ev.join_url, started_at=ev.start, status="scheduled",
                 participants=ev.attendees or [],
-                consent={"method": "bot_chat_announcement", "text": org.pol("consent_message"),
-                         "by": u.email, "at": now().isoformat()})
+                consent={"method": "bot_chat_announcement", "text": org.pol("consent_message"), "by": u.email, "at": now().isoformat()}
+                if bot else {"method": "platform_recording_notice", "by": u.email, "at": now().isoformat()})
     db.add(m)
     db.flush()
     grant(db, m, u.email, "owner")
     for a in ev.attendees or []:
         if a.get("email"):
             grant(db, m, a["email"], "viewer")
-    m.bot_id = integrations.create_bot(ev.join_url, org.pol("consent_message"), join_at=ev.start)
+    if bot:
+        m.bot_id = integrations.create_bot(ev.join_url, org.pol("consent_message"), join_at=ev.start)
     ev.meeting_id = m.id
     audit(db, u, "bot_scheduled", f"meeting:{m.id}", platform=ev.platform)
 
@@ -587,9 +606,17 @@ def fetch_bot_recording(db, meeting_id: int):
 
 
 def check_bots(db):
-    """Safety net for lost webhooks: without it a meeting would say "Recording in progress" for ever."""
-    for m in db.scalars(select(Meeting).where(Meeting.source == "bot", Meeting.status.in_(WITH_BOT), Meeting.bot_id.is_not(None),
+    """Safety net for lost webhooks: without it a meeting would say "Recording in progress" for ever. Teams' own
+    recordings send nothing at all, so this is how they are found."""
+    for m in db.scalars(select(Meeting).where(Meeting.source == "bot", Meeting.status.in_(WITH_BOT),
                                               Meeting.started_at < now() - timedelta(minutes=15))).all():
+        if not m.bot_id:
+            ended = db.scalar(select(func.max(CalendarEvent.end)).where(CalendarEvent.meeting_id == m.id)) or m.started_at
+            if m.platform == "teams" and ended < now():  # Meet and Zoom have checks of their own. During the call, a
+                # recording stopped and started again would be taken half made
+                enqueue(db, "fetch_bot_recording", meeting_id=m.id)
+                db.commit()
+            continue
         try:
             bot = integrations.bot_details(m.bot_id)
             settled = integrations.bot_recording_url(bot) or integrations.why_no_recording(bot)
@@ -603,7 +630,54 @@ def check_bots(db):
         db.commit()
 
 
+def ms_token(db, u: User, scope: str) -> str:
+    """A request of its own per use, so that a missing admin approval can't disconnect anyone's calendar."""
+    access, rotated = integrations._token("microsoft", decrypt(u.refresh_token_enc), scope)
+    if rotated:
+        u.refresh_token_enc = encrypt(rotated)
+        db.commit()
+    return access
+
+
+def teams_token(db, m: Meeting) -> str:
+    """The organiser's, as only they book Teams' recording."""
+    return ms_token(db, db.get(User, m.owner_id), integrations.TEAMS_SCOPES)
+
+
+def _fetch_teams(db, m: Meeting):
+    m.status = "recording"  # the call is over: Teams has the recording, if anyone made one
+    step(db, m, "fetching")
+    try:
+        access = teams_token(db, m)
+        rec = integrations.teams_recording(access, m.meeting_url, m.started_at)
+    except integrations.httpx.HTTPStatusError as e:
+        if e.response.status_code not in (400, 401, 403):
+            raise  # Microsoft having a bad moment: tried again
+        m.status, m.error = "failed", ("Teams didn't let EasyStepIn Notes fetch this meeting's recording. An administrator "
+                                       "may need to approve its access to Teams recordings, or the organiser may need to sign in again.")
+        db.commit()
+        return
+    if not rec:
+        if m.started_at < now() - timedelta(hours=12):  # "Process again" looks again
+            m.status, m.error = "failed", "Nobody recorded this meeting in Teams."
+        db.commit()
+        return
+    video = storage() / f"{m.id}_{uuid.uuid4().hex}.mp4"
+    integrations.download(integrations.teams_content_url(rec), video, {"Authorization": f"Bearer {access}"})
+    dest = video.with_suffix(".m4a")
+    try:  # sound only, like the bot's: nobody's camera or shared screen is kept
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *stt.ONLY, "-i", str(video), "-vn", "-c:a", "copy",
+                        str(dest)], check=True)
+    finally:
+        video.unlink(missing_ok=True)
+    m.audio_path, m.audio_sha256, m.status = str(dest), stt.sha256_file(dest), "queued"
+    enqueue(db, "process_meeting", meeting_id=m.id)
+    db.commit()
+
+
 def _fetch(db, m: Meeting):
+    if not m.bot_id:  # Meet and Zoom: their own checks fetch it, now that "Process again" set it to "recording"
+        return _fetch_teams(db, m) if m.platform == "teams" else None
     step(db, m, "fetching")
     bot = integrations.bot_details(m.bot_id)
     url = integrations.bot_recording_url(bot)
@@ -625,8 +699,123 @@ def _fetch(db, m: Meeting):
     db.commit()
 
 
+# ------------------------------------------------------------------ Google Meet records the call itself (no bot)
+
+def _meet_calls(db, m: Meeting) -> tuple[str | None, list[dict]]:
+    """The calls on a Meet meeting's link. Google shows them only to the organizer, so every attendee who signed in with
+    Google is asked in turn. Returns that person's access token too: the recording is in the organizer's Drive."""
+    end = db.scalar(select(func.max(CalendarEvent.end)).where(CalendarEvent.meeting_id == m.id)) or m.started_at + timedelta(hours=1)
+    for u in db.scalars(select(User).join(CalendarEvent, CalendarEvent.user_id == User.id).where(
+            CalendarEvent.meeting_id == m.id, User.idp == "google", User.refresh_token_enc.is_not(None))).all():
+        try:
+            access = calendar_token(db, u)
+            if calls := integrations.meet_calls(access, m.meeting_url, m.started_at, end):
+                return access, calls
+        except Exception:  # noqa: BLE001 - e.g. someone who signed in before Meet access was asked for: try the others
+            log.exception("Meet lookup failed for meeting %s as user %s", m.id, u.id)
+    return None, []
+
+
+def meet_turns(db, m: Meeting) -> list[tuple[str, float, float]]:
+    access, calls = _meet_calls(db, m)
+    rec = integrations.meet_recording(calls)
+    return integrations.meet_speaker_timeline(access, rec) if rec else []
+
+
+def check_meet_recordings(db):
+    """Meet meetings with no Recall.ai bot: someone presses Record in Meet (or the host turned on auto-recording), and the
+    file is downloaded from the organizer's Drive once Meet has saved it."""
+    for mid in db.scalars(select(Meeting.id).where(Meeting.source == "bot", Meeting.platform == "meet", Meeting.bot_id.is_(None),
+                                                    Meeting.status.in_(WITH_BOT), Meeting.started_at < now())).all():
+        with held(f"meeting:{mid}") as mine:
+            m = db.get(Meeting, mid, populate_existing=True)
+            if not (mine and m and m.status in WITH_BOT and not m.audio_path):
+                continue
+            try:
+                why = _fetch_meet(db, m)
+            except Exception:  # noqa: BLE001 - tried again on the next round
+                log.exception("Meet recording download failed for meeting %s", mid)
+                db.rollback()
+                why = "The recording couldn't be downloaded from Google Drive."
+            if why and m.started_at < now() - timedelta(hours=12):
+                m.status, m.error = "failed", why
+            db.commit()
+
+
+def _fetch_meet(db, m: Meeting) -> str | None:
+    """Downloads the recording once Meet has saved it. Until then, returns what to tell people if it never comes."""
+    access, calls = _meet_calls(db, m)
+    if not calls:
+        return ("No Google Meet call was found for this meeting. Google shows it only to the meeting's organizer, who needs to "
+                "sign in to EasyStepIn Notes with Google, or sign out and in again if they signed in before Meet recordings were set up.")
+    if m.status == "scheduled":
+        m.status = "recording"
+        step(db, m, "recording")  # the call has begun
+    rec = integrations.meet_recording(calls)
+    if not rec:
+        return ("Google Meet didn't finish saving the recording." if any(c["recordings"] for c in calls)
+                else "Nobody recorded this meeting in Google Meet.")
+    step(db, m, "fetching")
+    video = storage() / f"{m.id}_{uuid.uuid4().hex}.mp4"
+    dest = video.with_suffix(".m4a")
+    try:
+        integrations.meet_download(access, rec, video)
+        # Sound only, as with the bot: nobody's camera or shared screen is kept.
+        subprocess.run(["ffmpeg", "-v", "error", "-y", *stt.ONLY, "-i", str(video), "-vn", "-c:a", "copy", str(dest)], check=True)
+    finally:
+        video.unlink(missing_ok=True)
+    m.audio_path, m.audio_sha256, m.status = str(dest), stt.sha256_file(dest), "queued"
+    enqueue(db, "process_meeting", meeting_id=m.id)
+    return None
+
+
 def delete_bot_media(db, bot_id: str):
     integrations.delete_bot_media(bot_id)
+
+
+# ------------------------------------------------------------------ Zoom records the call itself (no bot)
+
+def check_zoom_recordings(db):
+    """Zoom meetings with no Recall.ai bot: someone records to the Zoom cloud (or automatic cloud recording is on), and
+    the file is downloaded once Zoom has prepared it. Zoom tells us nothing, so this looks every 10 minutes."""
+    for mid in db.scalars(select(Meeting.id).where(Meeting.source == "bot", Meeting.platform == "zoom", Meeting.bot_id.is_(None),
+                                                    Meeting.status.in_(WITH_BOT), Meeting.started_at < now())).all():
+        with held(f"meeting:{mid}") as mine:
+            m = db.get(Meeting, mid, populate_existing=True)
+            if not (mine and m and m.status in WITH_BOT and not m.audio_path):
+                continue
+            try:
+                why = _fetch_zoom(db, m)
+            except Exception:  # noqa: BLE001 - tried again on the next round
+                log.exception("Zoom recording download failed for meeting %s", mid)
+                db.rollback()
+                why = "The recording couldn't be downloaded from Zoom."
+            if why and m.started_at < now() - timedelta(hours=12):  # "Process again" looks once more
+                m.status, m.error = "failed", why
+            db.commit()
+
+
+def _fetch_zoom(db, m: Meeting) -> str | None:
+    """Downloads the recording once Zoom has prepared it. Until then, returns what to tell people if it never comes."""
+    rec, token = integrations.zoom_recording(m.meeting_url, m.started_at)
+    if not rec:
+        return "Nobody recorded this meeting to the Zoom cloud, or it was hosted in another company's Zoom account."
+    m.status = "recording"
+    step(db, m, "fetching")  # the call is over, and was recorded
+    sound = integrations.zoom_files(rec)[0]
+    if not sound:
+        return "Zoom didn't finish preparing the recording."
+    dest = storage() / f"{m.id}_{uuid.uuid4().hex}.m4a"
+    video = dest.with_suffix(".mp4")  # the video when Zoom made no sound-only file
+    try:
+        integrations.download(sound["download_url"], video, {"Authorization": f"Bearer {token}"})
+        # Sound only, as with the bot: nobody's camera or shared screen is kept.
+        subprocess.run(["ffmpeg", "-v", "error", "-y", *stt.ONLY, "-i", str(video), "-vn", "-c:a", "copy", str(dest)], check=True)
+    finally:
+        video.unlink(missing_ok=True)
+    m.audio_path, m.audio_sha256, m.status = str(dest), stt.sha256_file(dest), "queued"
+    enqueue(db, "process_meeting", meeting_id=m.id)
+    return None
 
 
 HANDLERS = {
@@ -639,6 +828,8 @@ HANDLERS = {
     "sync_calendars": sync_calendars,
     "fetch_bot_recording": fetch_bot_recording,
     "check_bots": check_bots,
+    "check_meet_recordings": check_meet_recordings,
+    "check_zoom_recordings": check_zoom_recordings,
 }
 
 
@@ -657,7 +848,8 @@ def main():
         raise SystemExit("ffmpeg is required")
     init_db()
     db = SessionLocal()()
-    periodic = {"retention": (6 * 3600, 0.0), "sync_calendars": (600, 0.0), "check_bots": (600, 0.0)}
+    periodic = {"retention": (6 * 3600, 0.0), "sync_calendars": (600, 0.0), "check_bots": (600, 0.0),
+                "check_meet_recordings": (600, 0.0), "check_zoom_recordings": (600, 0.0)}
     log.info("worker started")
     while not stopping:
         t = time.time()

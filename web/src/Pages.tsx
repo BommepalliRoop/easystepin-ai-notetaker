@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, fmtDate, fmtDay, fmtTime, overdue, useApi } from "./api";
-import { A, Band, notetakerOff, Wait, type Me } from "./App";
+import { A, Band, notetakerOff, recordOff, Wait, type Me } from "./App";
 
 export type Cite = { key: string; meeting_id: number; segment: number | null };
 export type QA = { answer: string; citations: Cite[] };
@@ -193,7 +193,8 @@ export function CalendarPage({ me }: { me: Me }) {
         actions={<button className="ghost" onClick={() => run(api("/api/calendar/sync", { method: "POST" }))}>Refresh from calendar</button>} />
       <div className="wrap">
       {(error || err) && <p className="error" role="alert">{error || err}</p>}
-      {off && <p className="note">{off}</p>}
+      {off && <p className="note">{recordOff(me, "meet") ? off : "Without the notetaker, only Google Meet meetings can be recorded: "
+        + "someone in the call presses Record in Meet, or the organizer turns on auto-recording in the event."}</p>}
       {!data && !error && <Wait rows={4} />}
       {data?.length === 0 && <div className="empty"><h2>No upcoming meetings</h2><p>Meetings from your calendar appear here a week ahead.</p></div>}
       {[...days].map(([day, evs]) => (
@@ -209,7 +210,7 @@ export function CalendarPage({ me }: { me: Me }) {
               <div className="mmeta">
                 {e.platform && (
                   <label className="check">
-                    <input type="checkbox" checked={e.record} disabled={!!off} aria-label={`Record ${e.title}`}
+                    <input type="checkbox" checked={e.record} disabled={!!recordOff(me, e.platform)} aria-label={`Record ${e.title}`}
                       onChange={() => { setErr(null); run(api(`/api/calendar/${e.id}/record`, { body: { record: !e.record } }).then((r) => setErr(r.note))); }} />
                     Record
                   </label>
@@ -231,7 +232,7 @@ export function CalendarPage({ me }: { me: Me }) {
             <select id="cm" name="minutes" defaultValue="30">{[15, 30, 45, 60, 90].map((m) => <option key={m} value={m}>{m} minutes</option>)}</select></div>
           <div><label htmlFor="ca">Attendees' emails</label><input id="ca" name="attendees" placeholder={`team@${me.org.domain}`} /></div>
         </div>
-        <label className="check" style={{ marginTop: 14 }}><input type="checkbox" name="record" defaultChecked disabled={!!off} /> Send the notetaker</label>
+        <label className="check" style={{ marginTop: 14 }}><input type="checkbox" name="record" defaultChecked disabled={!!recordOff(me, me.meet_recordings ? "meet" : me.teams_recordings ? "teams" : null)} /> Send the notetaker</label>
         <button className="primary" disabled={busy} style={{ marginTop: 12 }}>{busy ? "Scheduling…" : "Schedule meeting"}</button>
       </form>
       </div>

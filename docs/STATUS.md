@@ -1,4 +1,4 @@
-# Where the work stands (14 December 2026)
+# Where the work stands (15 December 2026)
 
 ## The goal
 
@@ -58,37 +58,54 @@ hosted provider.
 ## Still wrong
 
 - Hindi and Telugu deadline words: the date check reads English only.
-- Made-up decisions (2 in run 13's 3-hour meeting) and made-up open questions (capped, not stopped).
+- Made-up decisions (2 in run 13's 3-hour meeting) and made-up open questions (capped, not stopped). A prompt fix for
+  the decisions is written but not in git: it is an uncommitted change to `backend/app/notes.py` on the development
+  Mac, not on GitHub. Kaggle run 17, to measure it, has been queued since 14 December.
 - The grounding check is off when the notes language is fixed.
 - If the model didn't make a stated deadline a task, it is now nowhere in the notes.
 - The 3-hour meeting was run live only twice; repeated runs would show how stable it is.
+- Notes emailed through Microsoft Graph: if Graph refuses `Mail.Send` (for example for someone who signed in before it
+  was added), the email job retries three times and then drops the email without telling anyone. There is no fallback
+  to SMTP.
 
 ## Branches
 
 | Branch | What | State |
 |---|---|---|
-| `self-hosted-llm` | Any AI provider, Qwen3-32B benchmarks, the notes fixes above, home page, shortcuts, dark mode | Pull request #1 into `main` |
+| `self-hosted-llm` | Any AI provider, or a self-hosted AI server an admin picks from `OWN_AI_SERVERS`; Qwen3-32B benchmarks, the notes fixes above, home page, shortcuts, dark mode | Pull request #1 into `main`, 124 tests pass |
 | `teams-recordings` | Teams meetings without Recall.ai: Teams' own recording and transcript, through Microsoft Graph | 2 commits, 125 tests pass, no pull request |
 | `claude/meet-recordings-a9613c` | The same for Google Meet, through the Meet REST API and Drive | 2 commits, 125 tests pass, no pull request |
 | `claude/zoom-recordings-2b1dac` | The same for Zoom cloud recordings, through a Server-to-Server OAuth app | 2 commits, 125 tests pass, no pull request |
+| `meeting-recordings` | The three above merged together, on top of `self-hosted-llm`, and notes emailed from the sender's own Microsoft mailbox (`Mail.Send`) | Pull request #2 into `self-hosted-llm`, 132 tests pass, the web app builds |
 
-The three recording branches are cut from `self-hosted-llm` and haven't been merged with each other. Why they exist:
+The three recording branches are cut from `self-hosted-llm`; `meeting-recordings` combines them. Why they exist:
 the owner didn't want to depend on Recall.ai, a paid bot service. Instead, the meeting platform records the meeting
 itself and the app downloads the recording afterwards. The limits:
 - someone has to record, by hand or with the platform's auto-record option;
 - only the organiser's recording can be fetched;
 - an admin must approve the new permissions.
 
-None of the three has been tried against a real account, since no keys were set. Their research and merge notes are in
-`docs/handover/`.
+None of the three has been tried against a real account yet. Microsoft's app registration ("EasyStepIn AI Notetaker") is
+made, its keys are in `.env`, and admin consent for its permissions was asked for on 14 December. Google and Zoom have no
+keys yet. Their research and merge notes are in `docs/handover/`.
 
-**Merging them:** merge pull request #1 first, then the three. They touch the same few places in `worker.py`,
-`integrations.py`, `main.py` and `web/src/App.tsx`. Each conflict is one line per platform; the handover notes list
-them. Pick one form for `download()`: Meet and Zoom pass a `headers` dict, Teams passes an `access` token.
+**Merging them:** done in `meeting-recordings`. Merge pull request #1 first, then `meeting-recordings`. In the merge:
+- `download()` takes a `headers` dict.
+- All three book a meeting with no bot the same way, with the consent `platform_recording_notice`.
+- Teams' check, and "Process again", fetch only Teams meetings; a test covers this, as Meet and Zoom have checks of their own.
+
+The handover notes in `docs/handover/` were written before the merge.
 
 ## Next steps
 
-1. Merge pull request #1, then the three recording branches.
-2. Approve the permissions and add the keys (Microsoft, Google, Zoom), then try one real recorded meeting per platform.
-3. Decide where the model runs for real use: a GPU server of the company's own, or a hosted provider.
-4. Work through "Still wrong" above.
+1. Merge pull request #1, then change pull request #2's base to `main` and merge it. (Deleting `self-hosted-llm` after
+   the first merge makes GitHub change the base by itself.)
+2. Microsoft: once the admin has approved the permissions and turned on recording and transcription in the Teams meeting
+   policy, try one real recorded Teams meeting. To try it before a server exists, run the app locally with
+   `BASE_URL=http://localhost:8000` and add `http://localhost:8000/auth/callback/microsoft` as a second redirect.
+   Google and Zoom: make their apps and add the keys.
+3. Put the app online at `notes.easystepin.com`. A server costs money, so the owner approves it first. The local `.env`
+   has the server keys (`SECRET_KEY`, `FERNET_KEY`, `POSTGRES_PASSWORD`), and the app's production start-up checks pass
+   with it. It has no AI key: an admin picks the AI under Admin, AI provider.
+4. Decide where the model runs for real use: a GPU server of the company's own, or a hosted provider.
+5. Work through "Still wrong" above.
