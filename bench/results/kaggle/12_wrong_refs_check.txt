@@ -1,0 +1,6 @@
+check 15/344: S4 Right, let's continue. reporting had 576 support t | 14/311: Priya, can you review the data export permissions? | parts [(0, 223), (224, 465), (466, 681), (682, 896), (897, 1136), (1137, 1353), (1354, 1577), (1578, 1642)]
+part 2 (248-473) Book the venue for the team of refs [506, 507] -> [457] owner Ravi -> Ravi ["S2: Yes, I'll book the venue for the team offsite"]
+part 3 (466-681) Prepare the hiring plan for th refs [1162] -> [611, 612] owner Priya -> Priya ['S1: Priya, can you prepare the hiring plan for th', "S3: Yes, I'll prepare the hiring plan for the sup"]
+part 5 (897-1136) Review data export permissions refs [178, 179] -> [917, 918] owner S3 -> S3 ['S1: Priya, can you review the data export permiss', "S3: Yes, I'll review the data export permissions "]
+part 5 (897-1136) Check backup restore on the st refs [280, 281] -> [1028, 1029] owner S4 -> S4 ['S1: Meena, can you check the backup restore on th', "S4: Yes, I'll check the backup restore on the sta"]
+part 5 (897-1136) Complete the dashboard         refs [344] -> [1134] owner S1 -> None ['S1: We need to complete the dashboard by Friday.']

@@ -1,4 +1,5 @@
 """All runtime configuration, read from environment variables (see .env.example)."""
+import json
 import logging
 import os
 from functools import lru_cache
@@ -53,7 +54,17 @@ class Settings(BaseSettings):
     llm_qa: str = "anthropic:claude-haiku-5-5"
     anthropic_api_key: str = ""
     openai_api_key: str = ""
-    openai_base_url: str = "https://api.openai.com/v1"  # any OpenAI-compatible server: vLLM, Ollama, Gemini, Groq
+    openai_base_url: str = "https://api.openai.com/v1"  # or your own server that speaks OpenAI's format: vLLM, Ollama
+    openai_extra_body: str = ""  # JSON sent with every call to openai_base_url or OWN_AI_SERVERS, e.g. thinking off
+    own_ai_servers: str = ""  # your own servers (vLLM, Ollama) an admin may pick: comma list of addresses
+    # Other services that speak it (ai.PROVIDERS): LLM_EXTRACT=deepseek:deepseek-flash and so on.
+    gemini_api_key: str = ""
+    deepseek_api_key: str = ""
+    qwen_api_key: str = ""
+    qwen_base_url: str = ""  # your workspace's address from the Model Studio console; empty = the international one
+    mistral_api_key: str = ""
+    groq_api_key: str = ""
+    openrouter_api_key: str = ""
     map_reduce_threshold_tokens: int = 90_000  # Haiku 5.5 costs 5x per token above 100K prompt tokens
     embed_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"  # local, $0
 
@@ -79,6 +90,11 @@ def settings() -> Settings:
         ZoneInfo(s.timezone)
     except (ZoneInfoNotFoundError, ValueError) as e:  # otherwise every database connection fails, with a puzzling message
         raise RuntimeError(f"TIMEZONE={s.timezone!r} is not a time zone. Use a name like Asia/Kolkata") from e
+    try:
+        if not isinstance(json.loads(s.openai_extra_body or "{}"), dict):
+            raise ValueError
+    except ValueError:
+        raise RuntimeError('OPENAI_EXTRA_BODY must be a JSON object, like {"reasoning_effort": "none"}') from None
     if s.is_prod:
         if s.dev_login:
             raise RuntimeError("DEV_LOGIN must be false in production")

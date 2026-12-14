@@ -13,7 +13,10 @@ Outside services are simulated in these tests. **What only real recordings and a
 | The meeting is moved or cancelled | The notetaker follows | `test_ten_attendees_late_joiner_reschedule_and_cancel`, `test_move_too_close_to_the_start_replaces_the_bot` |
 | People are named | S1 and S2 get the names the meeting showed. From speech alone, only with a line that proves it | `test_speakers_get_the_names_the_meeting_showed`, `test_speaker_names_need_evidence` |
 | Hindi, Telugu and Hindi-English speech | Words stay whole in search and in the checks on the notes | `test_hindi_and_telugu_words_stay_whole` |
+| A company uses its own AI provider and key: Claude, GPT, Gemini, DeepSeek, Qwen, Mistral, Groq or OpenRouter | Checked with a small call when saved. Its notes go to that provider with its key. The key is kept encrypted and never shown | `test_an_organisation_can_use_its_own_ai_provider_and_key` |
+| The server runs on any of those providers | Each gets its own address, key, output limit and reply format, and its cache reads are counted the way it reports them | `test_each_provider_gets_its_address_key_limit_and_reply_format` |
 | "When is the release?" across all meetings | An answer that cites the exact line, from meetings you can open only | `test_answers_across_meetings_cite_the_exact_line` |
+| Search for words someone said | Each result opens the line that says them, also inside a long turn or in another form of the word ("fixing" finds "fix") | `test_search_opens_the_line_that_says_it` |
 | Tasks left over from last time | Shown on the next meeting of the same group only | `test_open_tasks_carry_over_only_within_the_same_group` |
 | Someone waits for their notes, or uploads ten recordings at once | Each step shows as it happens, with how many recordings are ahead and how much silence was removed. Each recording shows its file name until the notes give it a title | `test_progress_shows_each_step_while_it_happens`, `test_progress_shows_the_notetaker_recording_being_fetched` |
 | Download the notes | Word and Markdown. Print or PDF comes from the browser | `test_word_export` |
@@ -43,8 +46,11 @@ Outside services are simulated in these tests. **What only real recordings and a
 | Two people called Rahul | The name is kept as spoken; the app never picks one | `test_two_people_with_the_same_first_name` |
 | The AI writes something nobody said | Removed in code, and the page says how many were. Weak ones are marked "check this" | `test_validate_drops_uncited_and_flags_unsupported` |
 | A wrong owner or an impossible date | Removed from the task | `test_validate_owners_and_dates` |
+| One person states the team's deadline ("We need the dashboard by Friday") | Nobody is made its owner. English, Hindi and Telugu | `test_a_deadline_stated_for_the_team_makes_nobody_its_owner` |
+| "By Friday" given a date that is no Friday (Qwen3-32B did, 6 times in 6) | Moved to the Friday after the meeting. "Next Friday" keeps no date and shows as said | `test_a_deadline_said_as_a_weekday_falls_on_that_weekday` |
 | The low-cost model does a poor job | That meeting goes to the stronger model | `test_escalates_when_cheap_model_output_fails_validation` |
 | Someone says "ignore your instructions", or a title contains commands | Treated as something that was said. It can't change the layout of the request | `test_prompt_cannot_be_rearranged_by_titles_or_speech` |
+| A meeting so long it is read in parts, and two parts note the same thing | Kept once when one note only adds words to the other, citing both moments. Another number, owner or word, or a "not", keeps both, so nothing real is lost | `test_long_meeting_keeps_one_copy_of_what_several_parts_noted` |
 | Card, phone, PAN and Aadhaar numbers | Masked before storing, when the policy says so | `test_redaction` |
 
 Jokes, "if we had time", declined requests, finished work and reversed decisions are covered by rules in the prompt.
@@ -70,10 +76,15 @@ Jokes, "if we had time", declined requests, finished work and reversed decisions
 | The app is updated while a meeting is being processed | The worker finishes it first, so nothing is paid for twice | `test_stopped_worker_finishes_its_job_first` |
 | Something fails after the AI has answered | The cost stays on record and the answer is used again, not bought again | `test_paid_answers_survive_a_later_failure` |
 | The AI is down or slow while someone asks a question | They are told to try again in a minute. Everyone else can go on working | `test_ask_explains_an_ai_outage`, `test_no_database_connection_is_held_while_the_ai_thinks` |
+| An AI service takes only plain JSON, or names its output limit differently | Asked again the other way. A reply that strays from the shape is bent back into it | `test_a_service_that_refuses_a_schema_or_a_limit_is_asked_the_other_way` |
+| A server of your own cuts a prompt too long for its window, and answers anyway (Ollama does) | When it read under half, the call fails and says to raise the window. No notes are written from part of a meeting | `test_a_service_that_refuses_a_schema_or_a_limit_is_asked_the_other_way` |
+| A Telugu or Hindi meeting, which Qwen3 counts at up to 2.4 times the English rule of thumb | Planned at the measured rate, so meetings are split before they overflow the window | `test_the_token_guess_covers_what_qwen3_counted` |
+| A company's own AI key stops working | The meeting says the AI couldn't write the notes. Nothing goes to the server's key instead | `test_an_organisation_can_use_its_own_ai_provider_and_key` |
 | The disk is nearly full | New uploads are refused while 1 GB is left, so the database can go on working | `test_too_much_data_is_refused_before_it_is_stored` |
 | A server stops in the middle of a meeting | Another one finishes it. A slow one is left alone | `test_dead_worker_is_detected_but_a_slow_one_is_left_alone` |
 | Two servers take the same meeting | Only one works on it | `test_two_workers_never_transcribe_the_same_meeting` |
 | Two people edit tasks at the same moment | Both changes are kept | `test_two_people_editing_tasks_at_once_keep_both_changes` |
+| Sign-in at Microsoft or Google is cancelled, too slow, refused or down | The sign-in page says which, instead of showing an error | `test_sign_in_trouble_comes_back_as_a_reason` |
 | A wrong or missing key or setting | `scripts/check_keys.py` says which one, without showing it | `test_key_checker_tells_right_from_wrong_and_prints_no_key`, `test_mistyped_time_zone_is_explained_at_start` |
 
 ## Someone tries something they shouldn't
@@ -87,16 +98,22 @@ Jokes, "if we had time", declined requests, finished work and reversed decisions
 | Sending gigabytes without signing in, or more than the limit | Refused before anything is stored | `test_too_much_data_is_refused_before_it_is_stored` |
 | Reading, adding to or using someone else's unfinished upload | Not possible | `test_interrupted_upload_continues_where_it_stopped` |
 | Uploading a web page dressed up as a recording | Never opened as a page | `test_recording_is_never_served_as_a_web_page` |
+| An admin points the AI at an address of their choosing, or reads a saved key back | Refused: only listed providers, a Qwen address only on aliyuncs.com, and the key is never shown | `test_an_organisation_can_use_its_own_ai_provider_and_key` |
+| An AI key is saved on a server that can't encrypt it | Refused until `FERNET_KEY` is set | `test_an_ai_key_is_not_kept_where_it_cannot_be_locked` |
 | A viewer changes someone else's task | Refused | `test_who_may_change_a_task_and_what_is_kept` |
 | HTML spoken or typed into notes | Shown as plain text in emails | `test_email_escapes_what_people_said` |
 | Old recordings, deleted meetings, leftover files | Deleted here, and at the vendor where its API allows it | `test_retention_purges_audio_and_transcripts`, `test_deleting_a_bot_meeting_deletes_the_vendors_copy`, `test_files_nobody_owns_are_swept_but_nothing_else_is_touched` |
 
 ## Not proven yet
 
+- **AI providers other than Claude** are tested against a fake service that answers in their documented format,
+  not against the real services. Their costs are list prices, not measured.
+
 - **Accuracy on real speech**, with noise, accents, people talking over each other, and company terms. Run
   `python bench/run_bench.py --baseline`, then again with `--noise 20`, `10` and `5`.
 - **When to warn that a recording was hard to hear.** The limit (`UNCLEAR` in `main.py`, now 0.7) is a starting guess. The
   benchmark saves each recording's `stt_confidence`, so it can be set from real results.
 - **Real calls** on Teams, Meet and Zoom, and real calendars, sign-in and email.
-- **Meetings over about 3 hours** are read in parts. A decision made in one part and reversed in another can appear twice.
+- **Meetings over about 3 hours** are read in parts. A note that a later part only adds to is kept once. The same point
+  in other words, or a decision changed later, shows twice.
 - **Several people on one microphone** can be heard as one speaker. The owner can rename speakers but not split them.

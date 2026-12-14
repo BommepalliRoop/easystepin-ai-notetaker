@@ -2,6 +2,7 @@ import array
 import base64
 import hashlib
 import hmac
+import json
 import re
 import subprocess
 import time
@@ -11,8 +12,10 @@ from pathlib import Path
 import httpx
 import pytest
 
-from app import config, integrations, notes, pricing, stt
+from app import ai, config, integrations, models, notes, pricing, search, stt
 from app.stt import Seg
+from conftest import chat, fake_service, login
+from sqlalchemy import select
 
 
 def test_silence_trim_and_timestamp_mapping(wav, tmp):
@@ -149,7 +152,7 @@ def test_validate_owners_and_dates():
         {"task": "Send pricing deck", "owner": "Zed Unknown", "due": "not a date", "due_text": None, "refs": [3]}]})
     a = out["action_items"]
     assert [(x["owner"], x["due"]) for x in a] == [("Rahul Mehta", "2026-12-10"), ("Priya Nair", None), (None, None)]
-    assert rep == {"dropped": 1, "low_support": 0, "unknown_owner": 1, "bad_due": 2, "items": 3}
+    assert rep == {"dropped": 1, "low_support": 0, "unknown_owner": 1, "bad_due": 2, "repeats": 0, "deadlines": 0, "items": 3}
 
 
 def test_escalation_rule():
@@ -240,7 +243,8 @@ def test_key_checker_tells_right_from_wrong_and_prints_no_key(monkeypatch, capsy
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts"))
     import check_keys
     keys = {"ANTHROPIC_API_KEY": "", "ASSEMBLYAI_API_KEY": "KEY-aai", "RECALL_API_KEY": "KEY-recall", "RECALL_WEBHOOK_SECRET": "whsec_KEY",
-            "GOOGLE_CLIENT_ID": "KEY-id", "GOOGLE_CLIENT_SECRET": "KEY-secret", "MICROSOFT_CLIENT_ID": "KEY-ms", "STT_PROVIDER": "assemblyai"}
+            "GOOGLE_CLIENT_ID": "KEY-id", "GOOGLE_CLIENT_SECRET": "KEY-secret", "MICROSOFT_CLIENT_ID": "KEY-ms", "STT_PROVIDER": "assemblyai",
+            "LLM_QA": "groq:openai/gpt-oss-120b", "GROQ_API_KEY": "KEY-groq"}
     for k, v in keys.items():
         monkeypatch.setenv(k, v)
 
@@ -251,7 +255,7 @@ def test_key_checker_tells_right_from_wrong_and_prints_no_key(monkeypatch, capsy
     assert check_keys.main() == 1
     out = capsys.readouterr().out
     lines = {ln[9:31].strip(): ln.split()[0] for ln in out.splitlines() if ln}
-    assert {lines[n] for n in ("assemblyai (speech)", "Recall.ai (notetaker)", "Google sign-in")} == {mark}
+    assert {lines[n] for n in ("assemblyai (speech)", "Recall.ai (notetaker)", "Google sign-in", "groq (notes)")} == {mark}
     assert lines["Microsoft sign-in"] == "MISSING" and lines["Email"] == "not"  # half filled in, and not filled in at all
     assert "KEY" not in re.sub(r"[A-Z_]+_KEY\b", "", out)
 
@@ -270,3 +274,265 @@ def test_every_test_named_in_the_scenario_list_exists():
     named = set(re.findall(r"`(test_\w+)`", (root / "docs/SCENARIOS.md").read_text()))
     assert len(named) > 40
     assert not named - set(re.findall(r"def (test_\w+)", "".join(f.read_text() for f in (root / "backend/tests").glob("test_*.py"))))
+
+
+def test_long_meeting_keeps_one_copy_of_what_several_parts_noted(db, monkeypatch):
+    models.init_db()  # the app does this when it starts
+    monkeypatch.setattr(config.settings(), "map_reduce_threshold_tokens", 1)  # every line is a part of its own
+    task = lambda text, owner, due=None: ("action_items", {"task": text, "owner": owner, "due": due, "due_text": None})
+    lines = [  # what was said, by whom, and what the part holding it notes
+        ("We will release on 3 May.", "S1", ("decisions", {"text": "Release on 3 May"})),
+        ("I'll fix the payment crash.", "S2", task("Fix the payment crash", "S2")),
+        ("Sounds good.", "S1", None),
+        ("So the release is on 3 May.", "S1", ("decisions", {"text": "Release is on 3 May"})),  # the same, kept once
+        ("Actually, the release is on 5 May.", "S1", ("decisions", {"text": "Release on 5 May"})),  # changed: both stay
+        ("I'll fix the payment crash by Friday.", "S2", task("Fix the payment crash", "S2", "2026-12-18")),
+        ("I'll fix the payment crash too, on the web.", "S1", task("Fix the payment crash too", "S1")),
+        ("We approve the Q1 marketing budget.", "S1", ("decisions", {"text": "Approve the Q1 marketing budget"})),
+        ("And we approve the Q1 hiring budget.", "S1", ("decisions", {"text": "Approve the Q1 hiring budget"})),
+        ("We will ship the export feature in the next release.", "S1", ("decisions", {"text": "Ship the export feature in the next release"})),
+        ("No, we will not ship the export feature in the next release.", "S1", ("decisions", {"text": "Do not ship the export feature in the next release"})),
+        ("Let's move the release to 27 December.", "S1", ("decisions", {"text": "Move the release to 27 December"})),
+        ("Sorry, move the release to 27 January.", "S1", ("decisions", {"text": "Move the release to 27 January"})),
+    ]
+    rows = [(i, who, i * 10.0, said) for i, (said, who, _) in enumerate(lines)]
+
+    def part(system, user, schema):  # part n holds line n
+        n = int(re.search(r"\(PART (\d+) OF", user)[1]) - 1
+        out = {k: [] for k in notes.LIST_KEYS} | {"title": "Release", "language": "en", "summary": lines[n][0], "speaker_names": []}
+        if lines[n][2]:
+            key, item = lines[n][2]
+            out[key] = [item | {"refs": [n]}]
+        return out
+    ai.fake_responder = part
+    out, meta = notes.extract(db, rows=rows, speaker_map={}, title="Release", when=datetime(2026, 12, 12, 10),
+                              participants=[], out_lang="auto")
+    assert meta["parts"] == len(lines) and not meta["escalated"]
+    assert [d["text"] for d in out["decisions"]] == [
+        "Release is on 3 May", "Release on 5 May", "Approve the Q1 marketing budget", "Approve the Q1 hiring budget",
+        "Ship the export feature in the next release", "Do not ship the export feature in the next release",
+        "Move the release to 27 December", "Move the release to 27 January"]
+    assert out["decisions"][0]["refs"] == [3, 0]  # both moments
+    assert [(a["task"], a["owner"], a["due"], a["refs"]) for a in out["action_items"]] == [
+        ("Fix the payment crash", "S2", "2026-12-18", [5, 1]), ("Fix the payment crash too", "S1", None, [6])]
+
+
+def test_long_meeting_parts_cannot_cite_rename_or_ask_beyond_their_bounds(db, monkeypatch):
+    """What Qwen3-32B did with a 3-hour meeting in 8 parts (bench/results/kaggle, run 09)."""
+    models.init_db()
+    monkeypatch.setattr(config.settings(), "map_reduce_threshold_tokens", 1)  # every line is a part of its own
+    rows = [(0, "S1", 0.0, "Hi all, I'm Roop."), (1, "S2", 10.0, "Ravi here. I'll send the invoice report to finance."),
+            (2, "S1", 20.0, "We need to complete the dashboard by Friday.")]
+    task = lambda text, owner, ref: {"task": text, "owner": owner, "due": None, "due_text": None, "refs": [ref]}  # noqa: E731
+
+    def part(system, user, schema):  # each part cites a line of another part, as Qwen did
+        n = int(re.search(r"\(PART (\d+) OF", user)[1]) - 1
+        out = {k: [] for k in notes.LIST_KEYS} | {"title": "Ops", "language": "en", "summary": "",
+               "open_questions": [{"text": f"Will the invoice report reach finance by {n}{k}?", "refs": [n]} for k in range(4)],
+               "speaker_names": [{"tag": "S1=Roop", "name": "Roop", "evidence_ref": 0}, {"tag": "S2", "name": "Ravi", "evidence_ref": 1}]
+               if n == 0 else [{"tag": "S1", "name": "Ravi", "evidence_ref": n}, {"tag": "S2", "name": "Roop", "evidence_ref": n}]}
+        out["action_items"] = {1: [task("Send the invoice report to finance", "S2", 0)],
+                               2: [task("Complete the dashboard", "S1", 1)]}.get(n, [])  # Ravi's line: the "we" check missed it
+        return out
+    ai.fake_responder = part
+    out, meta = notes.extract(db, rows=rows, speaker_map={}, title="Ops", when=datetime(2026, 12, 9, 10),
+                              participants=[{"name": "Roop"}, {"name": "Ravi"}], out_lang="auto")
+    assert meta["parts"] == 3 and not meta["escalated"]
+    assert [(a["task"], a["owner"], a["refs"]) for a in out["action_items"]] == [
+        ("Send the invoice report to finance", "S2", [1]), ("Complete the dashboard", None, [2])]
+    assert meta["speaker_names"] == {"S1": "Roop", "S2": "Ravi"}  # from the introductions; later parts guessed
+    assert [q["text"] for q in out["open_questions"]] == [f"Will the invoice report reach finance by {n}?"
+                                                         for n in (13, 20, 21, 22, 23)]
+
+
+def test_each_provider_gets_its_address_key_limit_and_reply_format(db, monkeypatch):
+    models.init_db()
+    s = config.settings()
+    monkeypatch.setattr(s, "deepseek_api_key", "sk-server-deepseek")
+    monkeypatch.setattr(s, "openai_api_key", "sk-server-openai")
+    usage = {"prompt_tokens": 1000, "completion_tokens": 100, "prompt_cache_hit_tokens": 800, "prompt_cache_miss_tokens": 200}
+    seen = fake_service(monkeypatch, lambda req, body: chat('{"answer": "Friday", "citations": ["m1:2"]}', **usage))
+    ask = lambda key: ai.complete(db, "qa", key, "Answer from the notes.", "When?", schema=search.QA_SCHEMA, use_cache=False)  # noqa: E731
+
+    r = ask("deepseek:deepseek-flash")
+    req, body = seen[-1], json.loads(seen[-1].content)
+    assert str(req.url) == "https://api.deepseek.com/chat/completions"
+    assert req.headers["authorization"] == "Bearer sk-server-deepseek"
+    assert body["max_tokens"] == 8000 and body["response_format"] == {"type": "json_object"}  # takes plain JSON only
+    assert "JSON Schema" in body["messages"][0]["content"]  # so the shape is asked for in words
+    assert r.data == {"answer": "Friday", "citations": ["m1:2"]}
+    assert (r.input_tokens, r.cache_read) == (200, 800)  # DeepSeek counts its cache hits apart
+    assert r.cost == pricing.llm_cost("deepseek:deepseek-flash", 200, 100, 800) > 0
+
+    ask("openai:gpt-6-luna")
+    req, body = seen[-1], json.loads(seen[-1].content)
+    assert str(req.url) == "https://api.openai.com/v1/chat/completions"
+    assert req.headers["authorization"] == "Bearer sk-server-openai"
+    assert body["max_completion_tokens"] == 8000 and "max_tokens" not in body  # its newer models refuse max_tokens
+    assert body["response_format"]["type"] == "json_schema"
+
+    monkeypatch.setattr(s, "mistral_api_key", "")
+    with pytest.raises(ai.LLMError, match="MISTRAL_API_KEY"):  # no key: said plainly, and nothing is sent
+        ask("mistral:mistral-small-latest")
+
+
+def test_a_service_that_refuses_a_schema_or_a_limit_is_asked_the_other_way(db, monkeypatch):
+    models.init_db()
+    s = config.settings()
+    monkeypatch.setattr(s, "groq_api_key", "gsk-test")
+    monkeypatch.setattr(s, "llm_extract", "groq:llama-x")
+    monkeypatch.setattr(ai, "_plain", set())
+    # Plain JSON that strays from the shape: in a fence, a line number as text, a list as null, an owner left out
+    sloppy = "```json\n" + json.dumps({
+        "title": "Release", "summary": "The release moved.", "key_points": None,
+        "decisions": [{"text": "Move the release to 27 December", "refs": ["1"]}],
+        "action_items": [{"task": "Email the vendor", "refs": [2]}]}) + "\n```"
+
+    def groq(req, body):
+        if body["response_format"]["type"] == "json_schema":
+            return httpx.Response(400, json={"error": {"message": "response_format json_schema is not supported by this model"}})
+        return chat(sloppy)
+    seen = fake_service(monkeypatch, groq)
+    rows = [(0, "S1", 0.0, "Shall we move the release?"), (1, "S1", 5.0, "Yes, move the release to 27 December."),
+            (2, "S2", 9.0, "I'll email the vendor today.")]
+    out, meta = notes.extract(db, rows=rows, speaker_map={}, title="Release", when=datetime(2026, 12, 12, 10),
+                              participants=[], out_lang="auto")
+    assert [(d["text"], d["refs"]) for d in out["decisions"]] == [("Move the release to 27 December", [1])]
+    assert out["action_items"][0]["owner"] is None and out["key_points"] == [] and not meta["escalated"]
+    ai.complete(db, "qa", "groq:llama-x", "S", "U", schema=search.QA_SCHEMA, use_cache=False)
+    assert [json.loads(r.content)["response_format"]["type"] for r in seen] == ["json_schema", "json_object", "json_object"]
+
+    monkeypatch.setattr(s, "openai_api_key", "ollama")
+    monkeypatch.setattr(s, "openai_base_url", "http://127.0.0.1:11434/v1")  # a server of your own, such as Ollama
+    monkeypatch.setattr(s, "openai_extra_body", '{"reasoning_effort": "none"}')  # Qwen3: answer without thinking first
+
+    def picky(req, body):
+        if "max_tokens" in body:  # a server that knows only the newer name
+            return httpx.Response(400, json={"error": {"message": "Unrecognized request argument supplied: max_tokens"}})
+        return chat('{"answer": "ok", "citations": []}')
+    seen = fake_service(monkeypatch, picky)
+    assert ai.complete(db, "qa", "openai:qwen3:32b-q4_K_M", "S", "U", schema=search.QA_SCHEMA, use_cache=False).data["answer"] == "ok"
+    sent = [json.loads(r.content) for r in seen]
+    assert [("max_tokens" in b, b["reasoning_effort"], b["model"]) for b in sent] == [
+        (True, "none", "qwen3:32b-q4_K_M"), (False, "none", "qwen3:32b-q4_K_M")]  # its own server gets max_tokens first
+
+    # Ollama on Kaggle with a 4096-token window read 2050 of about 9500 prompt tokens, kept no instructions, and answered
+    fake_service(monkeypatch, lambda req, body: chat('{"answer": "ok", "citations": []}', prompt_tokens=2050))
+    with pytest.raises(ai.LLMError, match="read only 2050 of about 9500 prompt tokens"):
+        ai.complete(db, "qa", "openai:qwen3:32b-q4_K_M", "S" * 37_999, "U", schema=search.QA_SCHEMA, use_cache=False)
+    # A service refuses a prompt too long for it, and may count Hindi in far fewer tokens: no check there
+    assert ai.complete(db, "qa", "groq:llama-x", "S" * 37_999, "U", schema=search.QA_SCHEMA, use_cache=False).data["answer"] == "ok"
+
+
+def test_an_admin_can_pick_only_a_server_listed_in_own_ai_servers(db, monkeypatch):
+    s = config.settings()
+    monkeypatch.setattr(s, "openai_extra_body", '{"reasoning_effort": "none"}')  # Qwen3: answer without thinking first
+    seen = fake_service(monkeypatch, lambda req, body: chat(
+        '{"ok": true}' if 'Reply {"ok": true}' in body["messages"][1]["content"] else '{"answer": "ok", "citations": []}'))
+    a = login("lead@ownserver.in")  # the first person in an organisation is its admin
+    put = lambda url, key="sk-own-1": a.put("/api/admin/ai", json={  # noqa: E731
+        "provider": "own", "model": "qwen3:32b-q4_K_M", "key": key, "url": url})
+    offered = lambda: [p["servers"] for p in a.get("/api/admin/ai").json()["providers"] if p["id"] == "own"]  # noqa: E731
+    assert offered() == [] and put("http://10.0.0.5:11434/v1").status_code == 422  # none listed: not offered
+
+    monkeypatch.setattr(s, "own_ai_servers", "http://10.0.0.5:11434/v1, https://ai.example.in/v1/")
+    assert offered() == [["http://10.0.0.5:11434/v1", "https://ai.example.in/v1"]]
+    for url in ("", "http://10.0.0.6:11434/v1", "http://169.254.169.254/latest", "https://ai.example.in.evil.com/v1"):
+        assert put(url).status_code == 422
+    assert not seen  # nothing was called
+
+    assert put("http://10.0.0.5:11434/v1").status_code == 200
+    org_id = db.scalar(select(models.User.org_id).where(models.User.email == "lead@ownserver.in"))
+    ask = lambda: ai.complete(db, "qa", ai.models(db, org_id)["qa"], "S", "U", schema=search.QA_SCHEMA,  # noqa: E731
+                              use_cache=False, org_id=org_id)
+    assert ask().data["answer"] == "ok"
+    sent = [(str(r.url), r.headers["authorization"], json.loads(r.content)) for r in seen]  # the test call, the question
+    assert [(u, k, b["reasoning_effort"], "max_tokens" in b) for u, k, b in sent] == [
+        ("http://10.0.0.5:11434/v1/chat/completions", "Bearer sk-own-1", "none", True)] * 2
+    assert put("https://ai.example.in/v1", key="").status_code == 422  # another server: the saved key isn't sent there
+
+    monkeypatch.setattr(s, "own_ai_servers", "https://ai.example.in/v1")  # taken off the list: its calls stop
+    with pytest.raises(ai.LLMError, match="OWN_AI_SERVERS"):
+        ask()
+    assert len(seen) == 2
+
+
+def test_the_token_guess_covers_what_qwen3_counted():
+    # Qwen3-32B on Kaggle (bench/results/kaggle/06): 3 KB of meeting lines, its count less 17 for the chat template
+    said = {"te": (["మనం సోమవారం లోపు డెమో పూర్తి చేయాలి.", "నేను రేపు టెస్ట్ చేస్తాను.", "క్లయింట్ కి కొత్త ధరల జాబితా పంపాలి.",
+                    "బడ్జెట్ గురించి ఇంకా నిర్ణయం తీసుకోలేదు.", "రవి బ్యాకెండ్ పని గురువారం లోపు పూర్తి చేస్తాడు."], 1821),
+            "hi": (["हमें शुक्रवार तक रिपोर्ट भेजनी है।", "मैं कल वेंडर को ईमेल करूँगी।", "क्लाइंट को नई कीमतों की सूची भेजनी है।",
+                    "बजट के बारे में अभी फैसला नहीं हुआ है।", "रवि गुरुवार तक बैकएंड का काम पूरा करेगा।"], 1354)}
+    for lang, (lines, counted) in said.items():
+        rows, i = [], 0
+        while len("\n".join(rows).encode()) < 3000:
+            rows.append(f"{i}|S{i % 3 + 1}|{i // 6:02d}:{i % 6 * 10:02d}|{lines[i % len(lines)]}")
+            i += 1
+        assert counted <= notes.est_tokens("\n".join(rows)) <= counted * 1.5, lang
+    assert notes.est_tokens(notes.SYSTEM) == len(notes.SYSTEM.encode()) // 4 + 1  # English as before: it matched
+
+
+def test_a_deadline_said_as_a_weekday_falls_on_that_weekday():
+    # Qwen3-32B on Kaggle, three runs of one Wednesday meeting: "Thursday" and "Friday" never landed on a Thursday or Friday
+    seg = {0: "I will complete the backend APIs by Thursday.", 1: "I'll test the application on Friday."}
+    said = [("Thursday", "2026-12-08", 0), ("Friday", "2026-12-09", 1), ("Thursday", "2026-12-15", 0), ("Friday", "2026-12-16", 1),
+            ("next Friday", "2026-12-17", 1), ("by Monday", "2026-12-14", 0)]
+    raw = {"action_items": [{"task": f"Do task {i}", "owner": None, "due": due, "due_text": t, "refs": [r]}
+                            for i, (t, due, r) in enumerate(said)]}
+    out, report = notes.validate(raw, seg, set(), {}, [], date(2026, 12, 9), False)
+    assert [a["due"] for a in out["action_items"]] == ["2026-12-10", "2026-12-11", "2026-12-10", "2026-12-11", None, "2026-12-14"]
+    assert report["bad_due"] == 5
+
+
+def test_tomorrow_and_a_bare_weekday_get_their_one_date():
+    # Qwen3-32B on Kaggle, Wednesday 9 Dec: "tomorrow" became 16 Dec (runs 09 and 13), "by Monday" 4 Jan 2027 (run 09)
+    seg = {0: "Yes, I'll book the venue for the team offsite tomorrow.", 1: "Yes, I'll send the invoice report by Monday."}
+    said = [("tomorrow", "2026-12-16", 0), ("by tomorrow", "2026-12-10", 0), ("Today.", "2026-12-10", 0),
+            ("by Monday", "2027-01-04", 1), ("next Monday", "2026-12-21", 1)]
+    raw = {"action_items": [{"task": f"Do task {i}", "owner": None, "due": due, "due_text": t, "refs": [r]}
+                            for i, (t, due, r) in enumerate(said)]}
+    out, report = notes.validate(raw, seg, set(), {}, [], date(2026, 12, 9), False)
+    assert [a["due"] for a in out["action_items"]] == ["2026-12-10", "2026-12-10", "2026-12-09", "2026-12-14", "2026-12-21"]
+    assert report["bad_due"] == 3
+
+
+def test_a_decision_that_repeats_a_task_is_dropped():
+    # Qwen3-32B on Kaggle noted "Meena will fix the search timeout…" as a task and again as a decision, on the same line
+    seg = {5: "Yes, I'll fix the search timeout on the reports page by Thursday.", 7: "Let's release next Tuesday, and "
+           "Divya updates the release notes.", 9: "We stop the weekly status email and use the dashboard instead.",
+           10: "Can you complete the dashboard?", 20: "Meena, the search timeout on the reports page is still open."}
+    raw = {"action_items": [{"task": "Fix the search timeout on the reports page", "refs": [5]},
+                            {"task": "Update the release notes", "refs": [7]}, {"task": "Complete the dashboard", "refs": [10]}],
+           "decisions": [{"text": "Meena will fix the search timeout on the reports page by Thursday.", "refs": [5]},
+                         {"text": "The release moves to next Tuesday.", "refs": [7]},  # a real decision on a task's line
+                         {"text": "The weekly status email is replaced by the dashboard.", "refs": [9]},
+                         {"text": "Meena will fix the search timeout on the reports page.", "refs": [20]}]}  # another moment
+    out, report = notes.validate(raw, seg, set(), {}, [], date(2026, 12, 9), False)
+    assert [d["text"][:20] for d in out["decisions"]] == ["The release moves to", "The weekly status em", "Meena will fix the s"]
+    assert (report["repeats"], report["items"], report["dropped"]) == (1, 6, 0)
+
+
+def test_a_stated_deadline_is_not_a_decision():
+    # Qwen3-32B on Kaggle noted Roop's "We need to complete the dashboard by Friday." as a decision, in runs 09 and 13
+    said = ["The dashboard needs to be completed by Friday.", "Release is moved to next Tuesday.",  # a real one, run 08
+            "We need two more support agents."]
+    raw = {"decisions": [{"text": t, "refs": [i]} for i, t in enumerate(said)]}
+    out, report = notes.validate(raw, dict(enumerate(said)), set(), {}, [], date(2026, 12, 9), False)
+    assert [d["text"] for d in out["decisions"]] == said[1:]
+    assert (report["deadlines"], report["items"], report["dropped"]) == (1, 2, 0)
+
+
+def test_a_deadline_stated_for_the_team_makes_nobody_its_owner():
+    # Qwen3-32B on Kaggle made Roop the owner of "complete the dashboard", because he said the team needs it by Friday
+    lines = [("S1", "We need to complete the dashboard by Friday."), ("S2", "I will complete the backend APIs by Thursday."),
+             ("S3", "I'll test the application on Friday."), ("S1", "We agreed to release on Monday."),
+             ("S2", "हमें शुक्रवार तक रिपोर्ट भेजनी है।"), ("S3", "मैं कल वेंडर को ईमेल करूँगी।"),
+             ("S1", "మనం సోమవారం లోపు డెమో పూర్తి చేయాలి."), ("S2", "నేను రేపు టెస్ట్ చేస్తాను.")]
+    tasks = [("Complete the dashboard", "Roop", 0), ("Complete the backend APIs", "S2", 1), ("Test the application", "Priya", 2),
+             ("Send the report", "Ravi", 4), ("Email the vendor", "Priya", 5), ("Finish the demo", "S1", 6), ("Test it", "Ravi", 7)]
+    raw = {"action_items": [{"task": t, "owner": o, "refs": [r]} for t, o, r in tasks]}
+    out, report = notes.validate(raw, {i: t for i, (_, t) in enumerate(lines)}, {"S1", "S2", "S3"},
+                                 {"S1": "Roop", "S2": "Ravi", "S3": "Priya"}, [], date(2026, 12, 14), False,
+                                 seg_speaker={i: sp for i, (sp, _) in enumerate(lines)})
+    assert [a["owner"] for a in out["action_items"]] == [None, "Ravi", "Priya", None, "Priya", None, "Ravi"]
+    assert report["unknown_owner"] == 3

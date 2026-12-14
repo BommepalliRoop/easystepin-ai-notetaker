@@ -1,4 +1,5 @@
-import { Component, useEffect, useState, type ReactNode } from "react";
+import { Component, useEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { api, navigate, usePath, useApi } from "./api";
 import Meetings from "./Meetings";
 import MeetingView from "./MeetingView";
@@ -10,8 +11,12 @@ import Ribbon, { color, type Seg } from "./Ribbon";
 export type Me = {
   id: number; email: string; name: string; role: "admin" | "member";
   org: { name: string; domain: string }; calendar_connected: boolean; calendar_lost: boolean; auto_join: string; consent_message: string;
-  max_upload_mb: number;
+  max_upload_mb: number; notetaker_ready: boolean;
 };
+/** Why the meeting notetaker can't be sent, or null when it can. */
+export const notetakerOff = (me: Me) => me.auto_join === "off" ? "Your organisation has turned the meeting notetaker off."
+  : !me.notetaker_ready ? "The meeting notetaker isn't set up yet: an administrator needs to add its key. Until then, upload a recording of the meeting."
+  : null;
 
 const Logo = () => <img src="/brand/logo.png" alt="EasyStepIn" width={480} height={168} />;
 
@@ -22,6 +27,31 @@ export function A({ to, children, ...rest }: { to: string; children: ReactNode; 
     </a>
   );
 }
+
+/** Grey lines where content is about to appear. Shown only if loading takes a moment; no shimmer. */
+export const Wait = ({ rows = 3 }: { rows?: number }) => (
+  <div className="wait" role="status" aria-label="Loading">{Array.from({ length: rows }, (_, i) => <span key={i} />)}</div>
+);
+
+/** Shortcuts are single keys, so they wait while you type in a field, hold Ctrl, Cmd or Alt, or read the shortcut list. */
+export const ignore = (e: KeyboardEvent) => e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.defaultPrevented
+  || !!document.querySelector("dialog[open]")
+  || (e.key !== "Escape" && !!(e.target as Element).closest("input:not([type=checkbox]), textarea, select, [contenteditable]")); // a ticked task keeps focus
+
+/** Why the last sign-in at Microsoft or Google didn't work: the server sends people back with a code, read once. */
+const SIGNIN: Record<string, string> = {
+  cancelled: "Sign-in was cancelled. Try again when you're ready.",
+  expired: "That sign-in took too long or was started in another tab. Try again.",
+  domain: "That account isn't from an organisation that uses EasyStepIn Notes. Sign in with your work account.",
+  disabled: "Your account is turned off. Ask your administrator to turn it on again.",
+  unverified: "That account has no verified email address, so it can't be used to sign in.",
+  failed: "Sign-in didn't work. Try again in a minute, or tell your administrator.",
+};
+const signinNote: string | null = SIGNIN[new URLSearchParams(location.search).get("signin") ?? ""] ?? null;
+if (signinNote) history.replaceState(null, "", location.pathname); // a reload must not say it again
+
+const KEYS = [["/", "Search your meetings"], ["k", "Play or pause the recording"], ["← →", "Skip back or forward 5 seconds"],
+  ["Esc", "Close the form you opened"], ["?", "Show these shortcuts"]];
 
 /** The blue band at the top of every page. */
 export function Band({ title, sub, actions, children }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; children?: ReactNode }) {
@@ -58,7 +88,7 @@ const SAMPLE: Seg[] = [
 ].map(([s, start, end, text], id) => ({ id, speaker: `S${s}`, start, end, text }) as Seg);
 const NAMES: Record<string, string> = { S1: "Aman", S2: "Flo", S3: "Daniel" };
 
-function Login() {
+function Login({ note }: { note: string | null }) {
   const { data: p } = useApi<{ microsoft: boolean; google: boolean; dev: boolean }>("/auth/providers");
   const [email, setEmail] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -73,7 +103,8 @@ function Login() {
       <div className="box">
         <Logo />
         <h1>Meeting notes you can check</h1>
-        <p className="muted">Sign in with your work account to see your meetings, decisions and action items.</p>
+        <p className="muted">Sign in with your work account to see your meetings, decisions and tasks.</p>
+        {note && <p className="error" role="alert">{note}</p>}
         <div className="sso">
           {p?.microsoft && <a className="btn primary" href="/auth/login/microsoft">Sign in with Microsoft</a>}
           {p?.google && <a className="btn" href="/auth/login/google">Sign in with Google</a>}
@@ -118,14 +149,34 @@ export default function App() {
   const path = usePath();
   const { data: me, loading, reload, setData } = useApi<Me>("/api/me");
   const uploads = useUploads();
+  const help = useRef<HTMLDialogElement>(null);
+  const [note, setNote] = useState(signinNote); // signed in already: connecting a calendar is a sign-in too
   useEffect(() => {
     const out = () => setData(null);
     addEventListener("esn:signed-out", out);
     return () => removeEventListener("esn:signed-out", out);
   }, [setData]);
+  useEffect(() => { // k and ← → are on the meeting page
+    const on = (e: KeyboardEvent) => {
+      if (!help.current || ignore(e)) return; // no list means signed out
+      if (e.key === "Escape") { // press what says Esc is its shortcut: an open form's opener, or a task's Cancel
+        const b = document.querySelector<HTMLElement>("[aria-keyshortcuts=Escape]");
+        b?.click(); b?.focus();
+      } else if (e.key === "?") {
+        e.preventDefault();
+        help.current.showModal();
+      } else if (e.key === "/") {
+        e.preventDefault(); // or the slash is typed into the box, and Firefox opens its own search
+        if (!document.getElementById("q")) flushSync(() => navigate("/")); // draws the meeting list now
+        document.getElementById("q")?.focus();
+      }
+    };
+    addEventListener("keydown", on);
+    return () => removeEventListener("keydown", on);
+  }, []);
 
   if (loading && !me) return null;
-  if (!me) return <Login />;
+  if (!me) return <Login note={note} />;
 
   const current = (to: string) => (to === "/" ? path === "/" || path.startsWith("/meetings") : path.startsWith(to));
   const mid = path.match(/^\/meetings\/(\d+)/)?.[1];
@@ -136,7 +187,8 @@ export default function App() {
   else if (path.startsWith("/ask")) page = <AskPage />;
   else if (path.startsWith("/calendar")) page = <CalendarPage me={me} />;
   else if (path.startsWith("/admin") && me.role === "admin") page = <Admin me={me} />;
-  else page = <Meetings me={me} send={uploads.send} />;
+  else if (path === "/" || path === "/meetings") page = <Meetings me={me} send={uploads.send} />;
+  else page = <Band title="Page not found" sub={<A to="/">Back to your meetings</A>} />;
 
   return (
     <>
@@ -158,7 +210,15 @@ export default function App() {
         </div>
       </header>
       {uploads.bar}
+      {note && (
+        <div className="wrap"><p className="error row" role="alert">{note}<button className="link" onClick={() => setNote(null)}>Dismiss</button></p></div>
+      )}
       <main id="main"><Catch key={path}>{page}</Catch></main>
+      <dialog ref={help} className="drawer" aria-labelledby="keys">
+        <h2 id="keys">Keyboard shortcuts</h2>
+        <table><tbody>{KEYS.map(([k, what]) => <tr key={k}><th scope="row"><kbd>{k}</kbd></th><td>{what}</td></tr>)}</tbody></table>
+        <form method="dialog" className="row"><button className="primary">Close</button></form>
+      </dialog>
     </>
   );
 }

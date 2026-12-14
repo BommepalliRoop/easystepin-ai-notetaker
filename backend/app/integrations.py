@@ -78,7 +78,7 @@ def render_notes_email(meeting, notes: dict, link: str, names: dict) -> tuple[st
 {button(link, "Open the notes and transcript")}
 <p style="font-size:14px;color:#4a5b78;margin:0">Written by AI from the meeting recording. Check important details against the transcript.</p>""",
                    f"{meeting.started_at:%d %b %Y}")
-    text = (f"{subject}\n\n{notes.get('summary', '')}\n\nAction items:\n"
+    text = (f"{subject}\n\n{notes.get('summary', '')}\n\nTasks:\n"
             + "\n".join(f"- {names.get(a.get('owner'), a.get('owner')) or 'Unassigned'}: {a['task']}"
                         + (f" (due {a['due']})" if a.get("due") else "") for a in notes.get("action_items", []))
             + f"\n\nFull notes: {link}")
@@ -121,8 +121,15 @@ def meeting_key(url: str) -> str:
     return f"{host}{path}".lower()
 
 
+class NotSetUp(Exception):
+    """A service whose key nobody has added yet. Retrying can't help, so it isn't reported as an outage."""
+
+
 def _recall(method: str, path: str, **kw) -> dict:
     s = settings()
+    if not s.recall_api_key:
+        raise NotSetUp("The meeting notetaker isn't set up yet: an administrator needs to add its key. "
+                       "Until then, upload a recording of the meeting.")
     r = httpx.request(method, f"https://{s.recall_region}.recall.ai/api/v1{path}", timeout=60,
                       headers={"Authorization": f"Token {s.recall_api_key}"}, **kw)
     r.raise_for_status()

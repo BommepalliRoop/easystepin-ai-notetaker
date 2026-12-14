@@ -12,6 +12,7 @@ import httpx
 ROOT = Path(__file__).resolve().parents[1]
 os.environ.setdefault("ENV_FILE", str(ROOT / ".env"))
 sys.path.insert(0, str(ROOT / "backend"))
+from app.ai import PROVIDERS  # noqa: E402
 from app.config import Settings, settings  # noqa: E402
 
 
@@ -40,6 +41,17 @@ def llm(s):
         except anthropic.APIConnectionError:
             raise Wrong("couldn't be reached. Check the internet connection") from None
     return "key works. This can't show your balance, so check there is credit"
+
+
+def chat_api(provider: str):
+    """A service in OpenAI's format. These four list their models for free, and only with a valid key."""
+    def check(s):
+        if provider not in ("openai", "gemini", "mistral", "groq"):  # Qwen documents no such list; DeepSeek's and OpenRouter's may not need the key
+            return "filled in. Only a paid call can test it: the first meeting will"
+        url = (getattr(s, f"{provider}_base_url", "") or PROVIDERS[provider]["url"]).rstrip("/")
+        _ask("GET", f"{url}/models", headers={"Authorization": f"Bearer {getattr(s, f'{provider}_api_key')}"})
+        return "key works. This can't show your balance, so check there is credit"
+    return check
 
 
 def assemblyai(s):
@@ -109,8 +121,11 @@ def main() -> int:
         say("FIX", "Settings", f"{e}. How to make one is written next to it in .env.example")
     speech = {"assemblyai": (assemblyai, s.assemblyai_api_key), "deepgram": (deepgram, s.deepgram_api_key), "sarvam": (sarvam, s.sarvam_api_key)}
     uses_claude = any(k.startswith("anthropic:") for k in (s.llm_extract, s.llm_escalate, s.llm_qa))
+    used = {k.split(":", 1)[0] for k in (s.llm_extract, s.llm_escalate, s.llm_qa)} & set(PROVIDERS)
     checks = [  # name, what is filled in, needed?, check, why it matters
         ("Claude (notes)", [s.anthropic_api_key], uses_claude, llm, "ANTHROPIC_API_KEY: writes the notes"),
+        *((f"{p} (notes)", [getattr(s, f"{p}_api_key")], True, chat_api(p), f"{p.upper()}_API_KEY: writes the notes")
+          for p in sorted(used)),
         *((f"{n} (speech)", [key], n == s.stt_provider, f, f"{n.upper()}_API_KEY: " + ("turns speech into text" if n == s.stt_provider else "spare or comparison"))
           for n, (f, key) in speech.items()),
         ("Microsoft sign-in", [s.microsoft_client_id, s.microsoft_client_secret], False, microsoft, "MICROSOFT_CLIENT_ID, _SECRET, _TENANT: sign-in, Outlook calendar and Teams"),

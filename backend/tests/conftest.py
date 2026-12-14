@@ -1,5 +1,6 @@
 """Tests run against a real embedded Postgres 16 + pgvector (pgserver) and offline fake AI providers."""
 import base64
+import json
 import os
 import socket
 import subprocess
@@ -7,6 +8,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
+import httpx
 import pytest
 
 _tmp = Path(tempfile.mkdtemp(prefix="esn-test-"))
@@ -94,3 +96,25 @@ def _reset_fakes():
     yield
     ai.fake_responder = lambda s, u, sc: {}
     stt.fake_segments, stt.fake_confidence = [], None
+
+
+def fake_service(monkeypatch, answer) -> list[httpx.Request]:
+    """Every call to an AI service in OpenAI's format goes to answer(request, body) instead. Returns the requests."""
+    import openai
+    seen = []
+
+    def handle(request):
+        seen.append(request)
+        return answer(request, json.loads(request.content))
+    http = httpx.Client(transport=httpx.MockTransport(handle))
+    monkeypatch.setattr(ai, "_openai", lambda url, key: openai.OpenAI(api_key=key, base_url=url, max_retries=0,
+                                                                      http_client=http))
+    return seen
+
+
+def chat(content: str, **usage) -> httpx.Response:
+    """An answer in OpenAI's format."""
+    return httpx.Response(200, json={
+        "id": "c1", "object": "chat.completion", "created": 0, "model": "m",
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 100_000, "completion_tokens": 10, "total_tokens": 100_010} | usage})  # read it all

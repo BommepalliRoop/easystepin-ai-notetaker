@@ -14,18 +14,22 @@ anything the transcript doesn't support is removed before anyone sees it.
 | Multilingual | STT auto-detects language and code-switching (Hindi-English); multilingual embeddings; notes in the meeting language or a fixed one; on-demand translation |
 | History, search, AI Q&A | Hybrid search (pgvector + Postgres full-text, fused with RRF) filtered by access rights; Q&A with validated citations (`search.py`) |
 | Automated sharing | Notes emailed to owner or participants by policy; per-meeting sharing with viewer/editor roles |
-| **Beyond the brief:** still open from last time | Each meeting shows unfinished action items from the previous one in its series, for the same group of people, at no AI cost |
+| **Beyond the brief:** still open from last time | Each meeting shows unfinished tasks from the previous one in its series, for the same group of people, at no AI cost |
 | **Beyond the brief:** uninvited guests | The owner sees who joined without an invite and can share in one step. A display name never grants access |
-| **Beyond the brief:** who spoke when | Each meeting opens with a timeline of speakers, with every decision and action item pinned to the moment it was said. Selecting one jumps to that line |
-| **Beyond the brief:** tasks stay current | Tick off, reassign or correct action items on the meeting or in My tasks. People with view access can tick off only their own |
+| **Beyond the brief:** who spoke when | Each meeting opens with a timeline of speakers, with every decision and task pinned to the moment it was said. Selecting one jumps to that line |
+| **Beyond the brief:** tasks stay current | Tick off, reassign or correct tasks on the meeting or in My tasks. People with view access can tick off only their own |
 | **Beyond the brief:** live progress | While a recording is processed, its page shows each step as it happens: how many recordings are ahead, how much silence was removed, how long each step took, and where it stopped if it failed |
 | **Beyond the brief:** listen along | The transcript follows the recording as it plays, in a player in EasyStepIn colours with 1×, 1.5× and 2× speed. Scroll away and one button brings you back to the line being played |
+| **Beyond the brief:** home overview | The meeting list opens with what's ahead: tasks due within a week (ticked off in place), meetings that couldn't be processed, and today's meetings with their notetaker switch. Each meeting in the list shows who spoke, in their timeline colours |
+| **Beyond the brief:** dark mode | Follows the computer's setting, in deep EasyStepIn navy with the blue band kept. Every text colour meets WCAG AA in both modes, checked by a test (`test_contrast.py`); printing stays light |
+| **Beyond the brief:** keyboard shortcuts | `/` searches, `k` plays or pauses, `←` and `→` skip 5 seconds, `Esc` closes the form you opened, `?` lists them. Keys wait while you type |
 | **Beyond the brief:** export | Word (with transcript and source times), print or PDF, and Markdown |
 | **Beyond the brief:** company terms | Admins list product, project and people's names once, so they are heard and spelled right |
 | **Beyond the brief:** honest about bad audio | Warns when a recording was hard to hear, refuses files without sound, says why a notetaker couldn't record, and lets the owner transcribe again in another language |
 | Calendar integration and scheduling | Microsoft Graph and Google Calendar sync; pick meetings to record; schedule Teams/Meet meetings |
 | SSO, RBAC, admin | Microsoft Entra ID and Google OIDC; org admin/member; meeting owner/editor/viewer; admin console |
 | Retention and privacy | Per-org audio and transcript retention, PII masking, external-sharing switch, audit log |
+| Hybrid and self-hosted models, provider independence | Claude, GPT, Gemini, DeepSeek, Qwen, Mistral, Groq, OpenRouter or a model you host, chosen in `.env`. Each company's admin can also use its own provider and key (Admin, AI provider), checked when saved and stored encrypted (`ai.py`) |
 | Token optimisation, routing, caching, batch, observability | See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#ai-engineering) |
 | EasyStepIn branding | Official logo, colours and font in the app, emails, Word export and print; works on phones |
 | Cost analysis | [docs/COST_ANALYSIS.md](docs/COST_ANALYSIS.md) |
@@ -108,6 +112,6 @@ docs/          scenarios, architecture, security, cost analysis, deployment, res
 ## Status
 
 Verified offline: the whole pipeline, API, permissions and UI (tests plus the demo). Verified live: one Sarvam call on the
-made-up Hindi-English sample (docs/RESEARCH.md). **Not yet run live**, because that needs your keys: Anthropic, AssemblyAI,
+made-up Hindi-English sample (docs/RESEARCH.md). **Not yet run live**, because that needs your keys: an AI provider (Anthropic by default), AssemblyAI,
 Deepgram, Recall.ai, Microsoft Graph, Google Calendar and SMTP. Those adapters follow each provider's documented API; run the
 benchmark and one real meeting per platform before the finale.

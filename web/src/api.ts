@@ -8,7 +8,7 @@ export class ApiError extends Error {
 
 type Opts = { method?: string; body?: unknown; piece?: Blob };
 
-const unreachable = () => { throw new ApiError(0, "Can't reach the server. Check your connection and try again."); };
+const unreachable = () => { throw new ApiError(0, "Can't reach the server. Check your connection; this page tries again by itself."); };
 
 export async function api<T = any>(path: string, opts: Opts = {}): Promise<T> {
   // The custom header is our CSRF guard: the server rejects state-changing calls without it.
@@ -68,18 +68,25 @@ export function useApi<T = any>(path: string | null, deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [down, setDown] = useState(false); // the server couldn't be reached, as opposed to saying no
   const current = useRef(path);
   current.current = path;
   const reload = useCallback(() => {
     if (!path) return Promise.resolve();
     setLoading(true);
     return api<T>(path)
-      .then((d) => { if (current.current === path) { setData(d); setError(null); } }) // not a late answer to an earlier question
-      .catch((e) => setError(e.message))
+      .then((d) => { if (current.current === path) { setData(d); setError(null); setDown(false); } }) // not a late answer to an earlier question
+      .catch((e) => { setError(e.message); setDown(e.status === 0); })
       .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, ...deps]);
   useEffect(() => { reload(); }, [reload]);
+  useEffect(() => { // back by itself once the server answers again, so nobody has to reload the page
+    if (!down) return;
+    const t = setInterval(reload, 10_000);
+    addEventListener("online", reload);
+    return () => { clearInterval(t); removeEventListener("online", reload); };
+  }, [down, reload]);
   return { data, error, loading, reload, setData };
 }
 

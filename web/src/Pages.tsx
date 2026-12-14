@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, fmtDate, fmtDay, fmtTime, overdue, useApi } from "./api";
-import { A, Band, type Me } from "./App";
+import { A, Band, notetakerOff, Wait, type Me } from "./App";
 
 export type Cite = { key: string; meeting_id: number; segment: number | null };
 export type QA = { answer: string; citations: Cite[] };
@@ -37,6 +37,7 @@ export function Answer({ qa, onCite }: { qa: QA; onCite?: (c: Cite) => void }) {
 }
 
 export function AskPage() {
+  const { data: some } = useApi<unknown[]>("/api/meetings?limit=1"); // none yet: nothing to answer from
   const [q, setQ] = useState("");
   const [thread, setThread] = useState<{ q: string; a: QA }[]>([]);
   const [busy, setBusy] = useState(false);
@@ -59,7 +60,13 @@ export function AskPage() {
       </Band>
       <div className="wrap">
         {err && <p className="error" role="alert">{err}</p>}
-        {thread.length === 0 && (
+        {thread.length === 0 && some?.length === 0 && (
+          <div className="empty">
+            <h2>No meetings to ask about yet</h2>
+            <p>Answers come from your own meetings. <A to="/">Upload a recording or send the notetaker</A>, then ask here.</p>
+          </div>
+        )}
+        {thread.length === 0 && !!some?.length && (
           <div className="try">
             <h2>Try one of these</h2>
             {["What did we decide about the release date?", "What is still blocked, and on whom?", "Which questions were left open this week?"].map((x) => (
@@ -78,11 +85,11 @@ export function AskPage() {
   );
 }
 
-type Task = { meeting_id: number; meeting: string; index: number; task: string; owner: string; due: string | null; due_text: string | null; mine: boolean; can_tick: boolean };
+export type Task = { meeting_id: number; meeting: string; index: number; task: string; owner: string; due: string | null; due_text: string | null; mine: boolean; can_tick: boolean };
 
-export function TasksPage() {
-  const { data, error } = useApi<Task[]>("/api/action-items");
-  const [done, setDone] = useState<Record<string, boolean>>({}); // stays on the page, so a wrong tick can be undone
+/** Open tasks, ticked off in place. A ticked one stays on the page, so a wrong tick can be undone. */
+export function TaskList({ tasks }: { tasks: Task[] }) {
+  const [done, setDone] = useState<Record<string, boolean>>({});
   const [err, setErr] = useState<string | null>(null);
   const key = (t: Task) => `${t.meeting_id}-${t.index}`;
   const tick = async (t: Task) => {
@@ -91,8 +98,9 @@ export function TasksPage() {
     try { await api(`/api/meetings/${t.meeting_id}/action-items/${t.index}`, { method: "PATCH", body: { was: t.task, done: v } }); }
     catch (x: any) { setErr(x.message); setDone((d) => ({ ...d, [key(t)]: !v })); }
   };
-  const list = (rows: Task[]) => (
-    <ul className="tasks">{rows.map((t) => (
+  return (<>
+    {err && <p className="error" role="alert">{err}</p>}
+    <ul className="tasks">{tasks.map((t) => (
       <li key={key(t)} className={`task ${done[key(t)] ? "done" : ""}`}>
         <input type="checkbox" checked={!!done[key(t)]} disabled={!t.can_tick} onChange={() => tick(t)} aria-label={`Mark “${t.task}” done`}
           title={t.can_tick ? undefined : "Only its owner or someone who can edit the meeting can tick this off"} />
@@ -106,19 +114,24 @@ export function TasksPage() {
         </div>
       </li>
     ))}</ul>
-  );
+  </>);
+}
+
+export function TasksPage() {
+  const { data, error } = useApi<Task[]>("/api/action-items");
   const mine = data?.filter((t) => t.mine) ?? [];
   const rest = data?.filter((t) => !t.mine) ?? [];
   return (
     <>
-      <Band title="My tasks" sub="Open action items from your last 100 meetings." />
+      <Band title="My tasks" sub="Open tasks from your last 100 meetings." />
       <div className="wrap">
-        {(err || error) && <p className="error" role="alert">{err || error}</p>}
-        <section className="day">
+        {error && <p className="error" role="alert">{error}</p>}
+        {!data && !error && <Wait rows={4} />}
+        {data && <section className="day">
           <h2>Assigned to you</h2>
-          {data && (mine.length ? list(mine) : <p className="muted">Nothing open. Tasks appear here when someone gives you one in a meeting.</p>)}
-        </section>
-        {rest.length > 0 && <section className="day"><h2>Assigned to others</h2>{list(rest)}</section>}
+          {mine.length ? <TaskList tasks={mine} /> : <p className="muted">Nothing open. Tasks appear here when someone gives you one in a meeting.</p>}
+        </section>}
+        {rest.length > 0 && <section className="day"><h2>Assigned to others</h2><TaskList tasks={rest} /></section>}
       </div>
     </>
   );
@@ -128,13 +141,15 @@ export const Due = ({ due, done }: { due: string; done?: boolean }) => (
   overdue(due) && !done ? <span className="late">Overdue, was due {fmtDate(due)}</span> : <span>Due {fmtDate(due)}</span>
 );
 
-type Ev = { id: number; title: string; start: string; end: string; platform: string | null; join_url: string | null;
+export type Ev = { id: number; title: string; start: string; end: string; platform: string | null; join_url: string | null;
   record: boolean; meeting_id: number | null; attendees: number };
 
 export function CalendarPage({ me }: { me: Me }) {
   const { data, error, reload } = useApi<Ev[]>("/api/calendar");
+  const { data: sso } = useApi<{ microsoft: boolean; google: boolean }>("/auth/providers");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const off = notetakerOff(me);
   const run = (p: Promise<unknown>) => p.then(reload).catch((x) => setErr(x.message));
 
   const schedule = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -159,7 +174,12 @@ export function CalendarPage({ me }: { me: Me }) {
         <div className="panel">
           <h2>Connect your calendar</h2>
           <p className="muted">Sign in with Microsoft or Google so the notetaker can join your Teams, Meet and Zoom meetings automatically.</p>
-          <div className="row"><a className="btn primary" href="/auth/login/microsoft">Connect Microsoft 365</a><a className="btn" href="/auth/login/google">Connect Google</a></div>
+          {sso && (sso.microsoft || sso.google ? (
+            <div className="row">
+              {sso.microsoft && <a className="btn primary" href="/auth/login/microsoft">Connect Microsoft 365</a>}
+              {sso.google && <a className={`btn ${sso.microsoft ? "" : "primary"}`} href="/auth/login/google">Connect Google</a>}
+            </div>
+          ) : <p className="note">Calendar connection isn't set up yet: an administrator needs to add Microsoft or Google sign-in details.</p>)}
         </div>
       </div>
     </>
@@ -173,7 +193,8 @@ export function CalendarPage({ me }: { me: Me }) {
         actions={<button className="ghost" onClick={() => run(api("/api/calendar/sync", { method: "POST" }))}>Refresh from calendar</button>} />
       <div className="wrap">
       {(error || err) && <p className="error" role="alert">{error || err}</p>}
-      {me.auto_join === "off" && <p className="note">Your organisation has turned the notetaker off, so meetings can't be recorded.</p>}
+      {off && <p className="note">{off}</p>}
+      {!data && !error && <Wait rows={4} />}
       {data?.length === 0 && <div className="empty"><h2>No upcoming meetings</h2><p>Meetings from your calendar appear here a week ahead.</p></div>}
       {[...days].map(([day, evs]) => (
         <section key={day} className="day">
@@ -188,7 +209,7 @@ export function CalendarPage({ me }: { me: Me }) {
               <div className="mmeta">
                 {e.platform && (
                   <label className="check">
-                    <input type="checkbox" checked={e.record} disabled={me.auto_join === "off"}
+                    <input type="checkbox" checked={e.record} disabled={!!off} aria-label={`Record ${e.title}`}
                       onChange={() => { setErr(null); run(api(`/api/calendar/${e.id}/record`, { body: { record: !e.record } }).then((r) => setErr(r.note))); }} />
                     Record
                   </label>
@@ -210,7 +231,7 @@ export function CalendarPage({ me }: { me: Me }) {
             <select id="cm" name="minutes" defaultValue="30">{[15, 30, 45, 60, 90].map((m) => <option key={m} value={m}>{m} minutes</option>)}</select></div>
           <div><label htmlFor="ca">Attendees' emails</label><input id="ca" name="attendees" placeholder={`team@${me.org.domain}`} /></div>
         </div>
-        <label className="check" style={{ marginTop: 14 }}><input type="checkbox" name="record" defaultChecked disabled={me.auto_join === "off"} /> Send the notetaker</label>
+        <label className="check" style={{ marginTop: 14 }}><input type="checkbox" name="record" defaultChecked disabled={!!off} /> Send the notetaker</label>
         <button className="primary" disabled={busy} style={{ marginTop: 12 }}>{busy ? "Scheduling…" : "Schedule meeting"}</button>
       </form>
       </div>

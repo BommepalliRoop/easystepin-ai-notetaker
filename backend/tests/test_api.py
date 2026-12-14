@@ -1,19 +1,24 @@
 """End-to-end: upload -> worker -> notes, plus access control, Q&A grounding, dedupe, escalation, retention."""
+import json
 import shutil
 import subprocess
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+from authlib.integrations.base_client import MismatchingStateError, OAuthError
 
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select, update
 
-from app import ai, search, stt, worker
+from app import ai, search, security, stt, worker
 from app.config import settings
 from app.main import app
-from app.models import AIUsage, Job, Meeting, Segment, engine, now
-from conftest import login, send
+from app.models import AIUsage, AuditLog, Job, Meeting, Org, Segment, User, engine, now
+from conftest import chat, fake_service, login, send
 
 TRANSCRIPT = [
     {"speaker": "S1", "start": 0.0, "end": 4.0, "text": "Hi everyone, I'm Anita. Let's review the Q1 launch plan."},
@@ -21,6 +26,9 @@ TRANSCRIPT = [
     {"speaker": "S1", "start": 9.5, "end": 14.0, "text": "Okay, we agreed to move the launch to the 15th of January."},
     {"speaker": "S2", "start": 14.5, "end": 18.0, "text": "I'll email the vendor about the API keys by Friday."},
 ]
+
+
+DUE = (date.today() + timedelta(days=(3 - date.today().weekday()) % 7 + 1)).isoformat()  # the next Friday, as said: never past
 
 
 def notes_responder(system, user, schema):
@@ -33,7 +41,7 @@ def notes_responder(system, user, schema):
         "key_points": [{"text": "Payment gateway integration is blocked on the vendor", "refs": [1]}],
         "decisions": [{"text": "Move the launch to the 15th of January", "refs": [2]},
                       {"text": "Double the marketing budget", "refs": [42]}],  # hallucinated -> dropped
-        "action_items": [{"task": "Email the vendor about the API keys", "owner": "S2", "due": "2026-12-11",
+        "action_items": [{"task": "Email the vendor about the API keys", "owner": "S2", "due": DUE,
                           "due_text": "by Friday", "refs": [3]}],
         "open_questions": [],
         "speaker_names": [{"tag": "S1", "name": "Anita", "evidence_ref": 0}],
@@ -64,7 +72,8 @@ def test_full_flow_and_access_control(wav, db):
     assert [d["text"] for d in m["notes"]["decisions"]] == ["Move the launch to the 15th of January"]
     assert m["quality"]["dropped"] == 1
     assert m["speaker_map"] == {"S1": "Anita"}
-    assert m["notes"]["action_items"][0]["owner"] == "S2" and m["notes"]["action_items"][0]["due"] == "2026-12-11"
+    assert next(r for r in a.get("/api/meetings").json() if r["id"] == mid)["speakers"] == [["S1", "Anita"]]
+    assert m["notes"]["action_items"][0]["owner"] == "S2" and m["notes"]["action_items"][0]["due"] == DUE
     assert len(m["segments"]) == 4
 
     tasks = {u.task for u in db.scalars(select(AIUsage).where(AIUsage.meeting_id == mid))}
@@ -201,6 +210,9 @@ def test_security_guards(wav):
     assert a.put("/api/admin/policy", json={"auto_join": "always"}).status_code == 422
     usage = a.get("/api/admin/usage").json()
     assert usage["total_cost_usd"] >= 0 and usage["by_model"]
+    days = [d["day"] for d in usage["daily"]]  # every day of the period, oldest first, quiet days at 0
+    assert len(days) == 30 and days == sorted(days) and len(set(days)) == 30
+    assert abs(sum(d["cost_usd"] for d in usage["daily"]) - usage["total_cost_usd"]) < 0.001  # no spending falls outside the chart
     assert any(e["action"] == "policy_update" for e in a.get("/api/admin/audit").json())
     r = a.get("/api/me")
     assert r.headers["x-frame-options"] == "DENY" and "content-security-policy" in r.headers
@@ -492,3 +504,148 @@ def test_progress_shows_each_step_while_it_happens(wav, db, monkeypatch):
     drain(db)
     steps = a.get(f"/api/meetings/{bad}").json()["progress"]["steps"]
     assert [s for s, _ in steps] == ["preparing", "transcribing", "notes", "ready"]  # a new list, not the old one continued
+
+
+def test_search_opens_the_line_that_says_it(wav, db):
+    long = "We went through the onboarding screens one by one, and everyone liked the new layout. " * 2
+    stt.fake_segments = [
+        {"speaker": "S1", "start": 0.0, "end": 4.0, "text": "Hi everyone, I'm Anita. Let's review the Q1 launch plan."},
+        {"speaker": "S2", "start": 4.5, "end": 30.0, "text": long + "Then the payment crash came up again."},
+        {"speaker": "S1", "start": 31.0, "end": 34.0, "text": "I'll email the vendor about the API keys by Friday."},
+        {"speaker": "S2", "start": 35.0, "end": 38.0, "text": "रिलीज़ अगले हफ्ते होगी"},
+    ]
+    ai.fake_responder = notes_responder
+    a = login("sana@lines.com", "Sana")
+    mid = upload(a, wav).json()["id"]
+    drain(db)
+    find = lambda q: [h for h in a.get("/api/search", params={"q": q, "meeting_id": mid}).json() if h["seg_from"] >= 0]
+    assert a.get("/api/search", params={"q": "  "}).json() == []
+    [h] = find("vendor keys")  # one passage holds all three lines
+    assert (h["line"], h["line_start"], h["line_text"]) == (2, 31.0, "Anita: I'll email the vendor about the API keys by Friday.")
+    for q in ("payment crash", "What did we say about the payment crash?", '"payment crash"'):  # "the" is in every line
+        [h] = find(q)  # a long turn starts near the words, or two lines of it would hide them
+        assert h["line"] == 1 and h["line_text"].startswith("S2: …") and h["line_text"].endswith("the payment crash came up again.")
+    [h] = find("Anita")  # a name is in the line too
+    assert h["line"] == 0
+    assert [h["line"] for h in find("Who emailed the vendors?")] == [2]  # other forms of the words
+    assert [h["line"] for h in find("रिलीज़ कब?")] == [3]
+
+
+def test_sign_in_trouble_comes_back_as_a_reason(monkeypatch, db):
+    said = []
+
+    class Provider:  # Microsoft or Google, answering the way the case needs
+        async def authorize_access_token(self, request):
+            if isinstance(said[0], Exception):
+                raise said[0]
+            return said[0]
+    monkeypatch.setattr(security, "oauth", lambda: SimpleNamespace(create_client=lambda name: Provider()))
+    login("off@trouble.com")
+    db.execute(update(User).where(User.email == "off@trouble.com").values(active=False))
+    db.commit()
+    c = TestClient(app)
+    for provider, answer, reason in [
+        ("microsoft", OAuthError("access_denied"), "cancelled"), ("microsoft", MismatchingStateError(), "expired"),
+        ("google", httpx.ConnectError("down"), "failed"),
+        ("google", {"userinfo": {"email": "new@trouble.com", "email_verified": False}}, "unverified"),
+        ("microsoft", {"userinfo": {"email": "off@trouble.com"}}, "disabled"),
+    ]:
+        said[:] = [answer]
+        assert c.get(f"/auth/callback/{provider}", follow_redirects=False).headers["location"] == f"/?signin={reason}"
+    said[:] = [{"userinfo": {"email": "new@trouble.com", "name": "New"}}]
+    assert c.get("/auth/callback/microsoft", follow_redirects=False).headers["location"] == "/"
+    assert c.get("/api/me").json()["email"] == "new@trouble.com"
+
+
+def test_an_organisation_can_use_its_own_ai_provider_and_key(wav, db, monkeypatch):
+    monkeypatch.setattr(settings(), "deepseek_api_key", "sk-server-key-0000")
+    refuse = []
+
+    def deepseek(req, body):
+        if refuse:
+            return httpx.Response(401, json={"error": {"message": "Authentication Fails, your api key is invalid"}})
+        if 'Reply {"ok": true}' in body["messages"][1]["content"]:
+            return chat('{"ok": true}')
+        return chat(json.dumps(notes_responder("", "", None)))
+    seen = fake_service(monkeypatch, deepseek)
+    a = login("lead@ownkey.in")  # the first person in an organisation is its admin
+    assert login("dev@ownkey.in").get("/api/admin/ai").status_code == 403
+    assert a.get("/api/admin/ai").json()["own"] is None
+
+    wrong = [{"provider": "deepseek", "model": "deepseek-flash", "key": "k", "url": "https://evil.example/v1"},
+             {"provider": "qwen", "model": "qwen4-max", "key": "k", "url": "https://evil.example/v1"},
+             {"provider": "qwen", "model": "qwen4-max", "key": "k", "url": "http://ws.maas.aliyuncs.com/v1"},
+             {"provider": "nobody", "model": "m", "key": "k"}, {"provider": "deepseek", "model": "two words", "key": "k"}]
+    assert [a.put("/api/admin/ai", json=w).status_code for w in wrong] == [422] * 5 and not seen  # nothing was called
+
+    r = a.put("/api/admin/ai", json={"provider": "deepseek", "model": "deepseek-flash", "key": "sk-org-secret-9876"})
+    assert r.status_code == 200, r.text
+    assert r.json()["own"] == {"provider": "deepseek", "model": "deepseek-flash", "strong_model": "", "url": "", "hint": "9876"}
+    assert seen[-1].headers["authorization"] == "Bearer sk-org-secret-9876"  # the test call
+    org = db.get(Org, db.scalar(select(User.org_id).where(User.email == "lead@ownkey.in")))
+    kept = json.dumps(org.ai) + json.dumps([x.detail for x in db.scalars(select(AuditLog).where(AuditLog.org_id == org.id))])
+    assert "sk-org-secret" not in kept + a.get("/api/admin/ai").text  # stored encrypted, never shown or logged
+
+    stt.fake_segments = TRANSCRIPT
+    mid = upload(a, wav).json()["id"]
+    drain(db)
+    m = a.get(f"/api/meetings/{mid}").json()
+    assert m["status"] == "ready" and m["title"] == "Q1 launch review"
+    assert {x.headers["authorization"] for x in seen} == {"Bearer sk-org-secret-9876"}  # never the server's key
+    assert {(u.provider, u.model) for u in db.scalars(select(AIUsage).where(AIUsage.meeting_id == mid, AIUsage.task.like("extract%")))} == {("deepseek", "deepseek-flash")}
+    assert all(x["priced"] for x in a.get("/api/admin/usage").json()["by_model"])
+
+    refuse.append(True)  # the key stops working: the meeting says why, and nothing falls back to the server's key
+    mid = upload(a, wav, participants="ravi@ownkey.in").json()["id"]
+    drain(db)
+    job = next(j for j in db.scalars(select(Job).where(Job.kind == "process_meeting")) if j.payload.get("meeting_id") == mid)
+    assert "deepseek 401" in job.last_error and {x.headers["authorization"] for x in seen} == {"Bearer sk-org-secret-9876"}
+    db.execute(update(Job).where(Job.id == job.id).values(status="failed"))
+    db.commit()
+
+    assert a.delete("/api/admin/ai").json()["own"] is None
+    assert ai.models(db, org.id) == ai.models(db, None)  # back to the server's
+
+
+def test_an_ai_key_is_not_kept_where_it_cannot_be_locked(monkeypatch):
+    a = login("lead@nofernet.in")
+    monkeypatch.setattr(settings(), "fernet_key", "")
+    security._fernet.cache_clear()
+    try:
+        r = a.put("/api/admin/ai", json={"provider": "deepseek", "model": "deepseek-flash", "key": "sk-1234"})
+        assert r.status_code == 409 and "FERNET_KEY" in r.json()["detail"]
+    finally:
+        monkeypatch.undo()
+        security._fernet.cache_clear()
+
+
+def test_an_organisation_can_use_its_own_claude_key(wav, db, monkeypatch):
+    import anthropic
+    import httpx2  # what this SDK sends with
+    seen = []
+
+    def claude(req):
+        seen.append(req)
+        body = json.loads(req.content)
+        said = body["messages"][0]["content"][-1]["text"]
+        out = {"ok": True} if 'Reply {"ok": true}' in said else notes_responder(body["system"][0]["text"], said, None)
+        return httpx2.Response(200, json={
+            "id": "msg_1", "type": "message", "role": "assistant", "model": body["model"], "stop_reason": "end_turn",
+            "stop_sequence": None, "content": [{"type": "text", "text": json.dumps(out)}],
+            "usage": {"input_tokens": 100, "output_tokens": 10, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}})
+    http = httpx2.Client(transport=httpx2.MockTransport(claude))
+    monkeypatch.setattr(ai, "_anthropic", lambda key="": anthropic.Anthropic(api_key=key or None, max_retries=0, http_client=http))
+    a = login("lead@ownclaude.in")
+    r = a.put("/api/admin/ai", json={"provider": "anthropic", "model": "claude-haiku-5-5", "key": "sk-ant-org-4321"})
+    assert r.status_code == 200, r.text
+    stt.fake_segments = TRANSCRIPT
+    mid = upload(a, wav).json()["id"]
+    drain(db)
+    assert a.get(f"/api/meetings/{mid}").json()["status"] == "ready"
+    assert len(seen) == 2 and {x.headers["authorization"] for x in seen} == {"Bearer sk-ant-org-4321"}  # the check, then the notes
+
+    # It moves to another provider while a half-price Claude batch is pending: that batch is never read with the server's key
+    fake_service(monkeypatch, lambda req, body: chat('{"ok": true}'))
+    assert a.put("/api/admin/ai", json={"provider": "deepseek", "model": "deepseek-flash", "key": "sk-ds-1"}).status_code == 200
+    org = db.scalar(select(User.org_id).where(User.email == "lead@ownclaude.in"))
+    assert ai.batch_results(db, "msgbatch_1", "anthropic:claude-haiku-5-5", "extract", org_id=org) == {} and len(seen) == 2

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { api, LANGS, fmtClock, fmtDate, fmtMinutes, fmtTime, navigate, useApi } from "./api";
-import { A, Band, type Me } from "./App";
+import { A, Band, ignore, Wait, type Me } from "./App";
 import { Status } from "./Meetings";
 import { Answer, Due, type QA } from "./Pages";
 import Player from "./Player";
@@ -20,6 +21,14 @@ type Meeting = { id: number; title: string; started_at: string; duration_s: numb
   previous: { id: number; title: string; started_at: string; open: { task: string; owner: string; due: string | null }[] } | null;
   uninvited?: { name: string; suggest: string | null }[];
   my_tasks: number[]; transcript_purged: boolean; consent: { method: string; by?: string } | null };
+
+/** A long title shows all its lines where the browser can't size a field to its text by itself (field-sizing).
+ * ponytail: measured on load and while typing only, not when the window is resized. */
+const grow = (t: HTMLTextAreaElement | null) => {
+  if (!t || CSS.supports("field-sizing", "content")) return;
+  t.style.height = "auto";
+  t.style.height = `${t.scrollHeight + t.offsetHeight - t.clientHeight}px`;
+};
 
 export default function MeetingView({ id, me }: { id: number; me: Me }) {
   const { data: m, error, reload, setData } = useApi<Meeting>(`/api/meetings/${id}`);
@@ -42,6 +51,19 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
     if (top < 0 || top + el.offsetHeight > box.clientHeight * 0.75) box.scrollTo({ top: el.offsetTop - box.clientHeight / 5 });
   }, [live, follow]);
 
+  useEffect(() => { // k plays or pauses, ← → skip 5 seconds; App has the other shortcuts
+    const on = (e: KeyboardEvent) => {
+      const a = audio.current, skip = e.key === "ArrowLeft" ? -5 : e.key === "ArrowRight" ? 5 : 0;
+      if (!a || ignore(e) || !(skip || e.key.toLowerCase() === "k")) return;
+      e.preventDefault();
+      if (skip) a.currentTime += skip;
+      else if (a.paused) a.play(); else a.pause();
+      setFollow(true);
+    };
+    addEventListener("keydown", on);
+    return () => removeEventListener("keydown", on);
+  }, []);
+
   useEffect(() => {
     if (!m || ["ready", "failed"].includes(m.status)) return;
     const t = setInterval(reload, 4000);
@@ -54,7 +76,9 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [m?.segments.length]);
 
-  if (!m) return <Band title={error ? "This meeting can't be opened" : "Loading…"} sub={error && <>{error}. <A to="/">Back to your meetings</A></>} />;
+  if (!m) return error
+    ? <Band title="This meeting can't be opened" sub={<>{error}. <A to="/">Back to your meetings</A></>} />
+    : <><Band title="Opening the meeting…" /><div className="wrap"><Wait rows={6} /></div></>;
 
   const segById = new Map(m.segments.map((s) => [s.id, s]));
   const name = (tag: string | null) => (tag ? m.speaker_map[tag] || tag : "Unassigned");
@@ -88,8 +112,9 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
   const Low = ({ c }: { c?: string }) => (c === "low" ? <span className="lowtag" title="The cited transcript only partly supports this. Check it.">check this</span> : null);
 
   const tell = (x: Error) => setMsg(x.message);
+  const done = (text: string) => { setMsg(text); setTimeout(() => setMsg((x) => (x === text ? null : x)), 4000); }; // a confirmation fades; an error stays
   const save = (patch: Partial<Pick<Meeting, "title" | "speaker_map">>) =>
-    api(`/api/meetings/${m.id}`, { method: "PATCH", body: patch }).then(() => { setMsg(null); setData((d) => d && { ...d, ...patch }); }).catch(tell);
+    api(`/api/meetings/${m.id}`, { method: "PATCH", body: patch }).then(() => { done("Saved."); setData((d) => d && { ...d, ...patch }); }).catch(tell);
   const saveTask = (i: number, change: Partial<Action>) =>
     api<Action>(`/api/meetings/${m.id}/action-items/${i}`, { method: "PATCH", body: { was: m.notes!.action_items[i].task, ...change } }).then((a) => {
       setMsg(null); setEditing(null);
@@ -151,8 +176,8 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
         {m.transcript_purged && <p className="muted">The transcript was deleted under your organisation's retention policy. The notes are kept.</p>}
         {m.segments.map((s) => (
           <div key={s.id} id={`s${s.id}`} className={`seg ${hit === s.id ? "hit" : live === s.id ? "now" : ""}`} aria-current={live === s.id || undefined}>
-            <span className="bar" style={{ background: color(s.speaker) }} />
             <div>
+              <span className="dot" style={{ background: color(s.speaker) }} />
               <span className="who2">{name(s.speaker)}</span>
               <button className="when" onClick={() => audio.current && ((audio.current.currentTime = s.start), audio.current.play(), setFollow(true))}
                 aria-label={`Play from ${fmtClock(s.start)}`}>{fmtClock(s.start)}</button>
@@ -172,7 +197,8 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
       <img className="letterhead" src="/brand/logo.png" alt="EasyStepIn" />
       <Band
         title={canEdit
-          ? <textarea className="title" rows={1} aria-label="Meeting title" defaultValue={m.title} maxLength={300}
+          ? <textarea key={m.title} className="title" rows={1} aria-label="Meeting title" defaultValue={m.title} maxLength={300}
+              ref={grow} onInput={(e) => grow(e.currentTarget)} // key: the notes' title arrives while the page is open
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
               onBlur={(e) => e.target.value !== m.title && save({ title: e.target.value })} />
           : m.title}
@@ -196,7 +222,8 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
           {m.role === "owner" && inCall && (
             <button className="ghost" onClick={() => api(`/api/meetings/${m.id}/stop-bot`, { method: "POST" }).then(reload).catch(tell)}>Stop recording</button>
           )}
-          {m.role === "owner" && <button className="lime" onClick={() => setPanel(panel ? null : "share")} aria-expanded={panel === "share"}>Share</button>}
+          {m.role === "owner" && <button className="lime" onClick={() => setPanel(panel ? null : "share")} aria-expanded={panel === "share"}
+            aria-keyshortcuts={panel === "share" ? "Escape" : undefined}>Share</button>}
         </>} />
       <div className={`wrap ${notes && m.segments.length ? "lift" : ""}`}>
       {notes && m.segments.length > 0 && (
@@ -208,7 +235,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
         </div>
       )}
       {msg && <p className="note" role="status">{msg}</p>}
-      {panel === "share" && <Share m={m} me={me} onDone={() => { setPanel(null); reload(); }} />}
+      {panel === "share" && <Share m={m} me={me} onDone={(text) => { setPanel(null); reload(); done(text); }} onChange={reload} />}
 
       {m.status === "failed" && (<>
         {!notes && !!m.progress?.steps.length && <div className="panel"><h2>Creating your notes</h2><Progress m={m} /></div>}
@@ -255,11 +282,11 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
               )}
             </section>
             <section>
-              <h2>Action items</h2>
-              {notes.action_items.length === 0 && <p className="muted">No action items were agreed.</p>}
+              <h2>Tasks</h2>
+              {notes.action_items.length === 0 && <p className="muted">No tasks were agreed.</p>}
               <ul className="tasks">
                 {notes.action_items.map((a, i) => (editing === i && !translated ? (
-                  <TaskEdit key={i} a={a} speakers={speakers} name={name} onSave={(c) => saveTask(i, c)} onCancel={() => setEditing(null)} />
+                  <TaskEdit key={i} a={a} speakers={speakers} name={name} onSave={(c) => saveTask(i, c)} onCancel={() => { flushSync(() => setEditing(null)); document.getElementById(`edit${i}`)?.focus(); }} />
                 ) : (
                   <li key={i} className={`task ${a.done ? "done" : ""}`}>
                     <input type="checkbox" checked={!!(m.notes?.action_items[i] ?? a).done} disabled={!(canEdit || m.my_tasks.includes(i)) || !!translated} onChange={() => saveTask(i, { done: !a.done })} aria-label={`Mark “${a.task}” done`} />
@@ -268,7 +295,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
                       <div className="tmeta">
                         <span>{a.owner && speakers.includes(a.owner) && <span className="dot" style={{ background: color(a.owner) }} />}<b>{name(a.owner)}</b></span>
                         {a.due ? <Due due={a.due} done={a.done} /> : a.due_text && <span>Deadline as said: “{a.due_text}”</span>}
-                        {canEdit && !translated && <button className="link noprint" onClick={() => setEditing(i)} aria-label={`Edit “${a.task}”`}>Edit</button>}
+                        {canEdit && !translated && <button id={`edit${i}`} className="link noprint" onClick={() => setEditing(i)} aria-label={`Edit “${a.task}”`}>Edit</button>}
                       </div>
                     </div>
                   </li>
@@ -311,7 +338,9 @@ function TaskEdit({ a, speakers, name, onSave, onCancel }: { a: Action; speakers
   };
   return (
     <li>
-      <form className="panel edit" onSubmit={submit}>
+      <form className="panel edit" onSubmit={submit} onKeyDown={(e) => {
+        if (e.key === "Escape" && !e.nativeEvent.isComposing) { e.preventDefault(); onCancel(); } // so an open Share form stays open
+      }}>
         <label htmlFor="et">Task</label>
         <textarea id="et" name="task" defaultValue={a.task} required maxLength={1000} rows={2} autoFocus />
         <div className="form-grid">
@@ -320,7 +349,7 @@ function TaskEdit({ a, speakers, name, onSave, onCancel }: { a: Action; speakers
             <datalist id="owners">{speakers.map((t) => <option key={t} value={name(t)} />)}</datalist></div>
           <div><label htmlFor="ed">Due</label><input id="ed" name="due" type="date" defaultValue={a.due ?? ""} /></div>
         </div>
-        <div className="row"><button className="primary">Save task</button><button type="button" onClick={onCancel}>Cancel</button></div>
+        <div className="row"><button className="primary">Save task</button><button type="button" onClick={onCancel} aria-keyshortcuts="Escape">Cancel</button></div>
       </form>
     </li>
   );
@@ -350,15 +379,16 @@ function AskMeeting({ id, onCite }: { id: number; onCite: (seg: number) => void 
   );
 }
 
-function Share({ m, me, onDone }: { m: Meeting; me: Me; onDone: () => void }) {
+function Share({ m, me, onDone, onChange }: { m: Meeting; me: Me; onDone: (text: string) => void; onChange: () => void }) {
   const [emails, setEmails] = useState((m.uninvited ?? []).map((u) => u.suggest).filter(Boolean).join(", "));
   const [role, setRole] = useState("viewer");
   const [err, setErr] = useState<string | null>(null);
   const go = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await api(`/api/meetings/${m.id}/share`, { body: { emails: emails.split(/[,;\s]+/).filter(Boolean), role } });
-      onDone();
+      const list = emails.split(/[,;\s]+/).filter(Boolean);
+      await api(`/api/meetings/${m.id}/share`, { body: { emails: list, role } });
+      onDone(`Shared with ${list.length === 1 ? list[0] : `${list.length} people`}.${m.status === "ready" ? "" : " They can open the notes once they're ready."}`);
     } catch (x: any) { setErr(x.message); }
   };
   return (
@@ -373,7 +403,7 @@ function Share({ m, me, onDone }: { m: Meeting; me: Me; onDone: () => void }) {
         <select aria-label="Access" value={role} onChange={(e) => setRole(e.target.value)}>
           <option value="viewer">Can view</option><option value="editor">Can edit</option>
         </select>
-        <button className="primary">Share and email notes</button>
+        <button className="primary">{m.status === "ready" ? "Share and email notes" : "Share"}</button>
       </div>
       {err && <p className="error">{err}</p>}
       {m.access && (
@@ -381,7 +411,7 @@ function Share({ m, me, onDone }: { m: Meeting; me: Me; onDone: () => void }) {
           <tbody>{m.access.map((a) => (
             <tr key={a.email}><td>{a.email}</td><td>{a.role}</td>
               <td className="num">{a.role !== "owner" && (
-                <button className="link danger" type="button" onClick={() => api(`/api/meetings/${m.id}/access/${encodeURIComponent(a.email)}`, { method: "DELETE" }).then(onDone).catch((x) => setErr(x.message))}>Remove</button>
+                <button className="link danger" type="button" onClick={() => api(`/api/meetings/${m.id}/access/${encodeURIComponent(a.email)}`, { method: "DELETE" }).then(onChange).catch((x) => setErr(x.message))} aria-label={`Remove ${a.email}`}>Remove</button>
               )}</td></tr>
           ))}</tbody>
         </table>

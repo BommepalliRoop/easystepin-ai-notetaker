@@ -1,0 +1,5 @@
+{"what": "Request 01 with 400 synthetic transcript lines added (about 9,480 tokens by the app's bytes/4 estimate of the JSON-encoded messages), max_tokens 30, sent to /v1 with OLLAMA_CONTEXT_LENGTH=4096",
+ "when": "2026-12-13", "model": "qwen3:32b-q4_K_M", "seconds_total": 7.8, "http_status": 200, "finish_reason": "length",
+ "usage": {"prompt_tokens": 2050, "cached_tokens": 4, "completion_tokens": 30, "total_tokens": 2080},
+ "content_starts": "{\"title\": \"Review of Vendor Invoices and Budgets for Regions\", \"language\": \"en\", \"summary\": \"A series of",
+ "conclusion": "Ollama read 2,050 of about 9,480 tokens with no error. Only 4 tokens matched the cached start of the earlier requests, so the start of the prompt (the app's instructions) was dropped, and the reply still looked like normal notes. The app now fails such a call (ai._call_openai)."}

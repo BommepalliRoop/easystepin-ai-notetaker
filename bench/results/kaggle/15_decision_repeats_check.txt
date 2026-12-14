@@ -1,0 +1,27 @@
+run 07 Mobile app release review    decisions  1 ->  1, key 1
+run 07 Customer portal planning     decisions  2 ->  2, key 2
+run 07 New office move              decisions  1 ->  1, key 1
+run 08 Website relaunch             decisions  2 ->  2, key 1
+run 08 December sales review        decisions  2 ->  2, key 2
+run 08 Sprint planning              decisions  2 ->  2, key 1
+run 09 Operations review, 5 minutes decisions  1 ->  1, key 1
+run 09 Operations review, 30 minute decisions  2 ->  2, key 2
+run 09 Operations review, 60 minute decisions  4 ->  3, key 3
+    dropped: Meena will fix the search timeout on the reports page by Thursday.
+run 09 Operations review, 180 minut decisions  9 ->  4, key 4
+    dropped: Meena will fix the search timeout on the reports page by Thursday.
+    dropped: Ravi will call the payment gateway about failed refunds by Thursday.
+    dropped: Priya will review the data export permissions by Friday.
+    dropped: Meena will check the backup restore on the staging server by Monday.
+    dropped: The dashboard needs to be completed by Friday.
+run 13 Operations review, 5 minutes decisions  1 ->  1, key 1
+run 13 Operations review, 30 minute decisions  2 ->  2, key 2
+run 13 Operations review, 60 minute decisions  4 ->  3, key 3
+    dropped: Meena will fix the search timeout on the reports page by Thursday.
+run 13 Operations review, 180 minut decisions 11 ->  6, key 4
+    dropped: Ravi will share the customer survey results by tomorrow.
+    dropped: Meena will write the release notes for version four by Monday.
+    dropped: Ravi will book the team offsite venue.
+    dropped: Priya will prepare the hiring plan for the support team by Friday.
+    dropped: The dashboard needs to be completed by Friday.
+all: 44 decisions -> 32; 12 dropped (10 repeats, 2 deadlines), 0 of them in the key

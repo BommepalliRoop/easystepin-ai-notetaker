@@ -3,13 +3,17 @@ import json
 import logging
 import shutil
 import time
+import unicodedata
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Annotated, Literal
 
 import httpx
+from cryptography.fernet import InvalidToken
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -17,12 +21,13 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator
 from sqlalchemy import case, delete, func, select, text
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai, export, integrations, notes as notes_mod, search, stt, worker
+from . import ai, export, integrations, notes as notes_mod, pricing, search, security, stt, worker
 from .config import WEB, settings
 from .models import (DEFAULT_POLICY, AIUsage, AuditLog, CalendarEvent, Job, LLMCache, Meeting, MeetingAccess, Org, Segment,
                      User, audit, get_db, init_db, now)
 from .security import current_user, grant, meeting_for, readable_ids, require_admin
 from .security import router as auth_router
+from .text import forms, words as split_words
 
 log = logging.getLogger("api")
 
@@ -91,6 +96,11 @@ def calendar_lost(request: Request, exc):
     return JSONResponse({"detail": "Your calendar was disconnected. Connect it again."}, 409)
 
 
+@app.exception_handler(integrations.NotSetUp)
+def not_set_up(request: Request, exc):
+    return JSONResponse({"detail": str(exc)}, 503)
+
+
 @app.exception_handler(httpx.HTTPError)
 def vendor_failed(request: Request, exc):
     log.error("outside service failed", exc_info=exc)
@@ -124,7 +134,8 @@ def me(user: User = Depends(current_user), db=Depends(get_db)):
             "org": {"name": org.name, "domain": org.domain},
             "calendar_connected": bool(user.refresh_token_enc),
             "calendar_lost": user.idp in ("microsoft", "google") and not user.refresh_token_enc, "auto_join": org.pol("auto_join"),
-            "consent_message": org.pol("consent_message"), "max_upload_mb": settings().max_upload_mb}
+            "consent_message": org.pol("consent_message"), "max_upload_mb": settings().max_upload_mb,
+            "notetaker_ready": bool(settings().recall_api_key)}
 
 
 # ------------------------------------------------------------------ meetings
@@ -147,7 +158,9 @@ def _meeting_row(m: Meeting, role: str) -> dict:
             "status": m.status, "platform": m.platform, "source": m.source, "role": role,
             "step": _step(m),
             "language": m.language, "summary": (n.get("summary") or "")[:280],
-            "action_items": len(n.get("action_items") or []), "decisions": len(n.get("decisions") or [])}
+            "action_items": len(n.get("action_items") or []), "decisions": len(n.get("decisions") or []),
+            # who spoke, by name, in the order the transcript numbers them: the list shows them in their speaker colours
+            "speakers": sorted(([t, v] for t, v in (m.speaker_map or {}).items() if v), key=lambda tv: int("0" + "".join(c for c in tv[0] if c.isdigit())))}
 
 
 @app.get("/api/meetings")
@@ -160,8 +173,37 @@ def list_meetings(limit: int = Query(50, ge=1), offset: int = Query(0, ge=0), us
 
 @app.get("/api/search")
 def search_meetings(q: str, meeting_id: int | None = None, user: User = Depends(current_user), db=Depends(get_db)):
+    if not q.strip():
+        return []
     rate_limit(("search", user.id), 60)
-    return search.search(db, user, q[:500], limit=20, meeting_id=meeting_id)
+    terms = [w for w in split_words(q) if len(w) > 2] or split_words(q) or [q.lower()]  # no quotes or question marks
+    alike = {w: forms(w) for w in terms}  # "fixing" finds "fix"
+    has = lambda t, w: any(f in t for f in alike[w])
+    out, seen = [], set()
+    for h in search.search(db, user, q[:500], limit=20, meeting_id=meeting_id):
+        if h["seg_from"] >= 0:  # a passage is several lines: the result opens the one with the words
+            names = db.get(Meeting, h["meeting_id"]).speaker_map or {}
+            said = lambda s: f"{names.get(s.speaker, s.speaker)}: {s.text}"
+            segs = db.scalars(select(Segment).where(Segment.meeting_id == h["meeting_id"],
+                                                    Segment.idx.between(h["seg_from"], h["seg_to"])).order_by(Segment.idx)).all()
+            if not segs:
+                continue  # being transcribed again: its lines are gone until then
+            # Substrings, not \b: Indic vowel signs break word boundaries. A word in most lines ("the") says little, in any
+            # language. No line has the words (found by meaning): the first
+            lines = [unicodedata.normalize("NFC", said(s)).lower() for s in segs]  # as split_words has the query
+            weight = {w: 1 / n for w in alike if (n := sum(has(t, w) for t in lines))}
+            s = segs[max(range(len(segs)), key=lambda i: sum(v for w, v in weight.items() if has(lines[i], w)))]
+            if (h["meeting_id"], s.idx) in seen:
+                continue  # neighbouring passages share a line
+            seen.add((h["meeting_id"], s.idx))
+            turn = unicodedata.normalize("NFC", s.text)
+            key = max((w for w in weight if has(turn.lower(), w)), key=weight.get, default=None)
+            at = min(p for f in alike[key] if (p := turn.lower().find(f)) >= 0) if key else 0
+            cut = turn.rfind(" ", 0, at - 30) if at > 100 else -1  # a long turn: start near the words (2 lines show)
+            h |= {"line": s.idx, "line_start": s.start,
+                  "line_text": said(s) if cut <= 0 else f"{names.get(s.speaker, s.speaker)}: …{turn[cut + 1:]}"}
+        out.append(h)
+    return out
 
 
 def _emails(raw: str | list | None) -> list[str]:
@@ -544,7 +586,7 @@ def export_md(mid: int, user: User = Depends(current_user), db=Depends(get_db)):
     m = meeting_for(db, user, mid)
     n, names = m.notes or {}, m.speaker_map or {}
     lines = [f"# {m.title}", f"_{m.started_at:%d %b %Y} · {round(m.duration_s / 60)} min_", "", "## Summary",
-             n.get("summary", ""), "", "## Action items"]
+             n.get("summary", ""), "", "## Tasks"]
     lines += [f"- [{'x' if a.get('done') else ' '}] **{names.get(a.get('owner'), a.get('owner')) or 'Unassigned'}**: {a['task']}"
               + (f" (due {a['due']})" if a.get("due") else f" (deadline as said: “{a['due_text']}”)" if a.get("due_text") else "")
               for a in n.get("action_items", [])]
@@ -712,6 +754,81 @@ def put_policy(body: Policy, request: Request, admin: User = Depends(require_adm
     return org.policy
 
 
+# ------------------------------------------------------------------ the organisation's own AI provider
+
+Model = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100, pattern=r"^\S*$")]
+
+
+class AIChoice(BaseModel):
+    provider: str
+    model: Annotated[Model, StringConstraints(min_length=1)]
+    strong_model: Model = ""  # for notes that fail the fact check; empty = the same model
+    url: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
+    key: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""  # empty = keep the saved one
+
+
+def _ai_view(db, org: Org) -> dict:
+    """Never the key: only its last four characters."""
+    own, servers = org.ai or {}, ai.own_servers()
+    return {"providers": [{"id": p, "name": n, "models": [k.split(":", 1)[1] for k in pricing.LLM if k.startswith(p + ":")],
+                           "address": bool(ai.PROVIDERS.get(p, {}).get("hosts")), "servers": servers if p == "own" else []}
+                          for p, n in ai.NAMES.items() if p != "own" or servers],  # offered once the server lists one
+            "own": {k: own.get(k, "") for k in ("provider", "model", "strong_model", "url", "hint")} if own else None,
+            "server": ai.models(db, None)}
+
+
+@app.get("/api/admin/ai")
+def get_ai(admin: User = Depends(require_admin), db=Depends(get_db)):
+    return _ai_view(db, db.get(Org, admin.org_id))
+
+
+@app.put("/api/admin/ai")
+def put_ai(body: AIChoice, request: Request, admin: User = Depends(require_admin), db=Depends(get_db)):
+    """Try the key and models with one small call each, then keep them, the key encrypted."""
+    rate_limit(("ai_key", admin.id), 10)  # each save makes real calls
+    org = db.get(Org, admin.org_id)
+    old, name = org.ai or {}, ai.NAMES.get(body.provider)
+    if not name:
+        raise HTTPException(422, "Pick one of the listed AI providers")
+    hosts = ai.PROVIDERS.get(body.provider, {}).get("hosts")
+    at = urlsplit(body.url)
+    # Only the provider's own domain, or for "own" a server listed in OWN_AI_SERVERS: any address would let an admin
+    # make the server call machines inside its network
+    if body.provider == "own":
+        if body.url.rstrip("/") not in ai.own_servers():
+            raise HTTPException(422, "Pick one of the servers listed in the server's OWN_AI_SERVERS")
+    elif body.url and not (hosts and at.scheme == "https" and (at.hostname or "").endswith(hosts)):
+        raise HTTPException(422, f"The address must start with https:// and end in {hosts}" if hosts else f"{name} takes no address")
+    try:  # a saved key goes only to the provider and address it was entered for
+        saved = security.decrypt(old["key"]) if (old.get("provider"), old.get("url", "")) == (body.provider, body.url) else None
+    except InvalidToken:  # the server's FERNET_KEY changed
+        saved = None
+    key = body.key or saved
+    if not key:
+        raise HTTPException(422, f"Enter your {name} API key")
+    sealed = security.encrypt(key)
+    if not sealed:
+        raise HTTPException(409, "The server can't store keys safely: whoever runs it must set FERNET_KEY first")
+    choice = {"provider": body.provider, "model": body.model, "strong_model": body.strong_model, "url": body.url}
+    try:
+        ai.check(choice, key)
+    except ai.LLMError as e:
+        raise HTTPException(400, f"{name} didn't accept this: {e}") from None
+    org.ai = choice | {"key": sealed, "hint": key[-4:]}
+    audit(db, admin, "ai_provider_update", f"org:{org.id}", ip=ip(request), **choice, key_changed=bool(body.key))
+    db.commit()
+    return _ai_view(db, org)
+
+
+@app.delete("/api/admin/ai")
+def delete_ai(request: Request, admin: User = Depends(require_admin), db=Depends(get_db)):
+    org = db.get(Org, admin.org_id)
+    org.ai = None
+    audit(db, admin, "ai_provider_remove", f"org:{org.id}", ip=ip(request))
+    db.commit()
+    return _ai_view(db, org)
+
+
 @app.get("/api/admin/users")
 def users(admin: User = Depends(require_admin), db=Depends(get_db)):
     return [{"id": u.id, "email": u.email, "name": u.name, "role": u.role, "active": u.active,
@@ -742,7 +859,10 @@ def patch_user(uid: int, body: UserPatch, request: Request, admin: User = Depend
 
 @app.get("/api/admin/usage")
 def usage(days: int = Query(30, ge=1), admin: User = Depends(require_admin), db=Depends(get_db)):
-    since = now() - timedelta(days=min(days, 365))
+    days = min(days, 365)  # whole office days, today included, so the totals and the chart cover the same days
+    office = ZoneInfo(settings().timezone)
+    today = datetime.now(office).date()
+    since = datetime.combine(today - timedelta(days=days - 1), datetime.min.time(), office)
     w = (AIUsage.org_id == admin.org_id, AIUsage.created_at >= since)
     by = db.execute(select(AIUsage.task, AIUsage.provider, AIUsage.model, func.count(),
                            func.sum(AIUsage.input_tokens), func.sum(AIUsage.cache_read_tokens),
@@ -751,7 +871,7 @@ def usage(days: int = Query(30, ge=1), admin: User = Depends(require_admin), db=
                            func.avg(AIUsage.latency_ms), func.sum(case((AIUsage.local_cache_hit, 1), else_=0)))
                     .where(*w).group_by(AIUsage.task, AIUsage.provider, AIUsage.model)).all()
     day = func.date_trunc("day", AIUsage.created_at)
-    daily = db.execute(select(day, func.sum(AIUsage.cost_usd)).where(*w).group_by(day).order_by(day)).all()
+    spent = {d.date(): float(c or 0) for d, c in db.execute(select(day, func.sum(AIUsage.cost_usd)).where(*w).group_by(day))}
     mw = (Meeting.org_id == admin.org_id, Meeting.created_at >= since)
     hours = float(db.scalar(select(func.coalesce(func.sum(Meeting.duration_s), 0)).where(*mw, Meeting.status == "ready")) or 0) / 3600
     status = dict(db.execute(select(Meeting.status, func.count()).where(*mw).group_by(Meeting.status)).all())
@@ -764,8 +884,12 @@ def usage(days: int = Query(30, ge=1), admin: User = Depends(require_admin), db=
         "by_model": [{"task": r[0], "provider": r[1], "model": r[2], "calls": r[3], "input_tokens": r[4] or 0,
                       "cache_read_tokens": r[5] or 0, "cache_write_tokens": r[6] or 0, "output_tokens": r[7] or 0,
                       "audio_minutes": round((r[8] or 0) / 60, 1), "cost_usd": round(float(r[9] or 0), 4),
-                      "avg_latency_ms": int(r[10] or 0), "local_cache_hits": r[11] or 0} for r in by],
-        "daily": [{"day": d.date().isoformat(), "cost_usd": round(float(c or 0), 4)} for d, c in daily],
+                      "avg_latency_ms": int(r[10] or 0), "local_cache_hits": r[11] or 0,
+                      # $0 from calls the price table has no price for is not free: say so
+                      "priced": r[11] == r[3] or f"{r[1]}:{r[2]}" in pricing.LLM | pricing.STT} for r in by],
+        # every day of the period, so quiet days show as gaps in the chart. The connection's time zone is the office's
+        "daily": [{"day": d.isoformat(), "cost_usd": round(spent.get(d, 0.0), 4)}
+                  for d in (today - timedelta(days=i) for i in range(days - 1, -1, -1))],
     }
 
 

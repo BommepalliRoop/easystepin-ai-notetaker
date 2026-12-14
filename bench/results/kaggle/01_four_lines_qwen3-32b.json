@@ -1,0 +1,11 @@
+{"what": "The app's exact notes request (prompt, schema, max_tokens 8000, reasoning_effort none) for a synthetic 4-line meeting, sent from the Kaggle console to Ollama's OpenAI-compatible endpoint",
+ "when": "2026-12-13", "model": "qwen3:32b-q4_K_M", "runtime": "Ollama 0.40.22, OLLAMA_CONTEXT_LENGTH=4096, OLLAMA_NUM_PARALLEL=1, 2x Tesla T4",
+ "cold_start": true, "seconds_total": 77.2, "finish_reason": "stop", "message_keys": ["role", "content"],
+ "usage": {"prompt_tokens": 1006, "cached_tokens": 0, "completion_tokens": 468, "total_tokens": 1474},
+ "content": {"title": "Dashboard Planning", "language": "en",
+  "summary": "The team discussed the timeline for completing the dashboard. Roop emphasized the need to finish by Friday. Ravi and Priya committed to completing their respective tasks by Thursday and Friday, with a final release planned for Monday.",
+  "key_points": [{"text": "The dashboard needs to be completed by Friday.", "refs": [0]}, {"text": "Ravi will complete the backend APIs by Thursday.", "refs": [1]}, {"text": "Priya will test the application on Friday.", "refs": [2]}, {"text": "The team agreed to release the dashboard on Monday.", "refs": [3]}],
+  "decisions": [{"text": "The team agreed to release the dashboard on Monday.", "refs": [3]}],
+  "action_items": [{"task": "Complete the backend APIs", "owner": "Ravi", "due": "2026-12-08", "due_text": "Thursday", "refs": [1]}, {"task": "Test the application", "owner": "Priya", "due": "2026-12-09", "due_text": "Friday", "refs": [2]}],
+  "open_questions": [{"text": "How will the team handle any delays in completing tasks before the release on Monday?", "refs": [0, 1, 2, 3]}],
+  "speaker_names": [{"tag": "S1", "name": "Roop", "evidence_ref": 0}, {"tag": "S2", "name": "Ravi", "evidence_ref": 1}, {"tag": "S3", "name": "Priya", "evidence_ref": 2}]}}

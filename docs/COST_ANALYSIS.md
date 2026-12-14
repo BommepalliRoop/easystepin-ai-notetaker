@@ -104,6 +104,27 @@ At 1,000 employees the whole LLM bill, Q&A included, is about $50 a month, so se
 choice, not a cost one**. The gateway supports it with one setting (`LLM_EXTRACT=openai:<model>` plus
 `OPENAI_BASE_URL`).
 
+Other providers the app supports, at their list prices (checked 2026-12-13) and the same token counts. Input is
+counted as uncached, and their tokenizers count differently, so these are estimates until `bench/run_bench.py`
+measures them with real keys:
+
+| Model | $ / meeting-hour |
+|---|---|
+| OpenAI gpt-6-luna | $0.0022 |
+| Groq gpt-oss-20b / gpt-oss-120b | $0.0029 / $0.0057 |
+| Mistral Small (`mistral-small-latest`) | $0.0031 |
+| OpenAI gpt-5.4-nano / gpt-5.4-mini | $0.0049 / $0.0181 |
+| DeepSeek `deepseek-flash`, peak hours (half off-peak) | $0.0062 |
+| Gemini 3.5 Flash-Lite | $0.0085 |
+| Gemini 3.8 Flash (doubles on 2027-01-01) | $0.0167 |
+| DeepSeek `deepseek-v4-pro`, peak hours | $0.0247 |
+| Qwen4-Max | $0.0280 |
+| Gemini 4 Carbon | $0.0892 |
+| OpenAI gpt-6.3-astra | $0.1784 |
+
+Qwen Plus and Flash and OpenRouter's models have no published price we could check. Their calls are recorded with
+tokens, and the admin page shows them as "not priced" rather than $0.
+
 ## Where to cut next (ranked by money)
 
 1. **The meeting bot, about 52% of the total at 1,000 employees.** Teams, Zoom and Meet can record natively

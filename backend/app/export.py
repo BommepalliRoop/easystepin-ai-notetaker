@@ -42,7 +42,7 @@ def docx(m, segments) -> bytes:
         d.add_paragraph(_clean("Participants: " + ", ".join(people)))
     heading("Summary")
     d.add_paragraph(_clean(n.get("summary")))
-    heading("Action items")
+    heading("Tasks")
     if items := n.get("action_items"):
         t = d.add_table(rows=1, cols=4, style="Light Grid Accent 1")
         for c, label in zip(t.rows[0].cells, ("Owner", "Task", "Due", "Status")):
@@ -53,7 +53,7 @@ def docx(m, segments) -> bytes:
             for c, v in zip(t.add_row().cells, row):
                 c.text = _clean(v)
     else:
-        d.add_paragraph("No action items were agreed.")
+        d.add_paragraph("No tasks were agreed.")
     for key, label in (("decisions", "Decisions"), ("key_points", "Key points"), ("open_questions", "Open questions")):
         if n.get(key):
             heading(label)

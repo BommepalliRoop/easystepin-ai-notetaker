@@ -1,0 +1,424 @@
+[
+ {
+  "meeting_id": 8,
+  "title": "Mobile app release review",
+  "model_reply_owner_due_said": [
+   [
+    "Daniel",
+    "2026-12-14",
+    "Thursday"
+   ],
+   [
+    "Flo",
+    "2026-12-08",
+    "tomorrow"
+   ],
+   [
+    "Aman",
+    "2026-12-11",
+    "Monday"
+   ]
+  ],
+  "notes_saved": {
+   "title": "Mobile app release review",
+   "summary": "The team reviewed the mobile app release status and decided to delay it from December 20th to the 27th to allow more QA time. Daniel will fix a payment screen crash by Thursday. Aman will confirm if the marketing team needs new screenshots.",
+   "language": "en",
+   "decisions": [
+    {
+     "refs": [
+      6
+     ],
+     "text": "The mobile app release will be delayed to December 27th to allow more time for QA.",
+     "confidence": "high"
+    }
+   ],
+   "key_points": [
+    {
+     "refs": [
+      1
+     ],
+     "text": "The new onboarding flow is complete, but the payment screen crashes on older Android phones.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      2
+     ],
+     "text": "The crash in the payment screen is caused by a memory issue in the image cache.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      6
+     ],
+     "text": "The team agreed to delay the app release from December 20th to December 27th to allow a full week for QA.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      4
+     ],
+     "text": "Daniel will fix the payment screen crash by Thursday.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      7
+     ],
+     "text": "Flo will update the release notes and inform the support team by tomorrow.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      9
+     ],
+     "text": "Aman will check with the marketing team about new screenshots by Monday.",
+     "confidence": "high"
+    }
+   ],
+   "action_items": [
+    {
+     "due": "2026-12-10",
+     "refs": [
+      4
+     ],
+     "task": "Fix the payment screen crash.",
+     "owner": "Daniel",
+     "due_text": "Thursday",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-08",
+     "refs": [
+      7
+     ],
+     "task": "Update the release notes and inform the support team.",
+     "owner": "Flo",
+     "due_text": "tomorrow",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-14",
+     "refs": [
+      9
+     ],
+     "task": "Check with the marketing team if new screenshots are needed.",
+     "owner": "Aman",
+     "due_text": "Monday",
+     "confidence": "high"
+    }
+   ],
+   "open_questions": [
+    {
+     "refs": [
+      8,
+      9
+     ],
+     "text": "Does the marketing team need new screenshots?",
+     "confidence": "high"
+    }
+   ]
+  },
+  "notes_meta": {
+   "model": "openai:qwen3:32b-q4_K_M",
+   "parts": 1,
+   "escalated": false,
+   "validation": {
+    "items": 11,
+    "bad_due": 2,
+    "dropped": 0,
+    "low_support": 0,
+    "unknown_owner": 0
+   },
+   "speaker_names": {
+    "S1": "Aman",
+    "S2": "Flo",
+    "S3": "Daniel"
+   },
+   "prompt_version": "notes-v4",
+   "stt_confidence": null,
+   "input_tokens_est": 260
+  }
+ },
+ {
+  "meeting_id": 7,
+  "title": "Customer portal planning",
+  "model_reply_owner_due_said": [
+   [
+    "S2=Rishi",
+    "2026-12-12",
+    "Wednesday"
+   ],
+   [
+    "S3=Karen",
+    "2027-01-18",
+    "Friday the eighteenth"
+   ],
+   [
+    "S2=Rishi",
+    "2026-12-10",
+    "Monday"
+   ]
+  ],
+  "notes_saved": {
+   "title": "Customer Portal Planning",
+   "summary": "The team discussed the customer portal's support load, login solution, and launch date. Password reset issues were identified as a main cause of increased support tickets, with action items to verify the mail domain and publish a help article. The decision was made to purchase a login solution rather than build one. The launch date was postponed to January 22 due to scheduling conflicts.",
+   "language": "en",
+   "decisions": [
+    {
+     "refs": [
+      17,
+      18,
+      19,
+      20
+     ],
+     "text": "The team decided to purchase a login solution rather than build it in-house, contingent on the vendor passing a security review.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      26,
+      27,
+      28,
+      29
+     ],
+     "text": "The portal will launch on January 22, not January 15, to avoid conflicts with the customer conference.",
+     "confidence": "high"
+    }
+   ],
+   "key_points": [
+    {
+     "refs": [
+      5
+     ],
+     "text": "Password reset tickets increased from 310 in October to 465 in November.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      6
+     ],
+     "text": "Reset emails are often sent to spam due to an unverified mail domain.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      8
+     ],
+     "text": "The team agreed not to hire additional support staff due to a frozen budget.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      11,
+      15
+     ],
+     "text": "Rishi will verify the mail domain by Wednesday.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      14
+     ],
+     "text": "Karen will publish a password reset help article by January 18.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      17,
+      18,
+      19
+     ],
+     "text": "The team decided to purchase a login solution at a cost of $4,000/year rather than build it in-house.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      24
+     ],
+     "text": "Rishi will send the vendor's security questionnaire by Monday.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      26,
+      27,
+      28,
+      29
+     ],
+     "text": "The portal launch date was moved from January 15 to January 22.",
+     "confidence": "high"
+    }
+   ],
+   "action_items": [
+    {
+     "due": "2026-12-16",
+     "refs": [
+      11,
+      15
+     ],
+     "task": "Verify the mail domain",
+     "owner": "S2",
+     "due_text": "Wednesday",
+     "confidence": "high"
+    },
+    {
+     "due": null,
+     "refs": [
+      13,
+      14
+     ],
+     "task": "Publish a password reset help article",
+     "owner": "S3",
+     "due_text": "Friday the eighteenth",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-14",
+     "refs": [
+      24
+     ],
+     "task": "Send the vendor's security questionnaire",
+     "owner": "S2",
+     "due_text": "Monday",
+     "confidence": "high"
+    }
+   ],
+   "open_questions": [
+    {
+     "refs": [
+      32,
+      33
+     ],
+     "text": "Do existing customers need to set a new password when the login is switched?",
+     "confidence": "high"
+    }
+   ]
+  },
+  "notes_meta": {
+   "model": "openai:qwen3:32b-q4_K_M",
+   "parts": 1,
+   "escalated": false,
+   "validation": {
+    "items": 14,
+    "bad_due": 3,
+    "dropped": 0,
+    "low_support": 0,
+    "unknown_owner": 0
+   },
+   "speaker_names": {
+    "S1": "Samantha",
+    "S2": "Rishi",
+    "S3": "Karen",
+    "S4": "Daniel"
+   },
+   "prompt_version": "notes-v4",
+   "stt_confidence": null,
+   "input_tokens_est": 748
+  }
+ },
+ {
+  "meeting_id": 6,
+  "title": "New office move",
+  "model_reply_owner_due_said": [
+   [
+    "S2=Rishi",
+    "2026-12-11",
+    "tomorrow"
+   ],
+   [
+    "S1=Lekha",
+    "2026-12-14",
+    "Monday"
+   ]
+  ],
+  "notes_saved": {
+   "title": "New office move",
+   "summary": "Lekha and Rishi discussed the new office setup and confirmed the relocation date. Rishi will contact the internet company to resolve the connection issue. Lekha will send the new address to everyone by Monday.",
+   "language": "en",
+   "decisions": [
+    {
+     "refs": [
+      5,
+      6
+     ],
+     "text": "The office will move to the new location on January 1st.",
+     "confidence": "high"
+    }
+   ],
+   "key_points": [
+    {
+     "refs": [
+      1
+     ],
+     "text": "Rishi reports that the new office internet connection is still not working.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      3
+     ],
+     "text": "Rishi will call the internet company to address the issue.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      4
+     ],
+     "text": "Lekha will send the new office address to everyone by Monday.",
+     "confidence": "high"
+    },
+    {
+     "refs": [
+      5,
+      6
+     ],
+     "text": "The team confirmed that the office move is scheduled for January 1st.",
+     "confidence": "high"
+    }
+   ],
+   "action_items": [
+    {
+     "due": "2026-12-11",
+     "refs": [
+      3
+     ],
+     "task": "Call the internet company to resolve the connection issue.",
+     "owner": "S2",
+     "due_text": "tomorrow",
+     "confidence": "high"
+    },
+    {
+     "due": "2026-12-14",
+     "refs": [
+      4
+     ],
+     "task": "Send the new office address to everyone by Monday.",
+     "owner": "S1",
+     "due_text": "Monday",
+     "confidence": "high"
+    }
+   ],
+   "open_questions": []
+  },
+  "notes_meta": {
+   "model": "openai:qwen3:32b-q4_K_M",
+   "parts": 1,
+   "escalated": false,
+   "validation": {
+    "items": 7,
+    "bad_due": 0,
+    "dropped": 0,
+    "low_support": 0,
+    "unknown_owner": 0
+   },
+   "speaker_names": {
+    "S1": "Lekha",
+    "S2": "Rishi"
+   },
+   "prompt_version": "notes-v4",
+   "stt_confidence": null,
+   "input_tokens_est": 459
+  }
+ }
+]
