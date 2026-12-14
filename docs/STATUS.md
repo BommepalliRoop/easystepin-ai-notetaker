@@ -71,8 +71,9 @@ hosted provider.
 | `teams-recordings` | Teams meetings without Recall.ai: Teams' own recording and transcript, through Microsoft Graph | 2 commits, 125 tests pass, no pull request |
 | `claude/meet-recordings-a9613c` | The same for Google Meet, through the Meet REST API and Drive | 2 commits, 125 tests pass, no pull request |
 | `claude/zoom-recordings-2b1dac` | The same for Zoom cloud recordings, through a Server-to-Server OAuth app | 2 commits, 125 tests pass, no pull request |
+| `meeting-recordings` | The three above merged together, on top of `self-hosted-llm` | 130 tests pass, the web app type-checks, no pull request |
 
-The three recording branches are cut from `self-hosted-llm` and haven't been merged with each other. Why they exist:
+The three recording branches are cut from `self-hosted-llm`; `meeting-recordings` combines them. Why they exist:
 the owner didn't want to depend on Recall.ai, a paid bot service. Instead, the meeting platform records the meeting
 itself and the app downloads the recording afterwards. The limits:
 - someone has to record, by hand or with the platform's auto-record option;
@@ -82,13 +83,16 @@ itself and the app downloads the recording afterwards. The limits:
 None of the three has been tried against a real account, since no keys were set. Their research and merge notes are in
 `docs/handover/`.
 
-**Merging them:** merge pull request #1 first, then the three. They touch the same few places in `worker.py`,
-`integrations.py`, `main.py` and `web/src/App.tsx`. Each conflict is one line per platform; the handover notes list
-them. Pick one form for `download()`: Meet and Zoom pass a `headers` dict, Teams passes an `access` token.
+**Merging them:** done in `meeting-recordings`. Merge pull request #1 first, then `meeting-recordings`. In the merge:
+- `download()` takes a `headers` dict.
+- All three book a meeting with no bot the same way, with the consent `platform_recording_notice`.
+- Teams' check, and "Process again", fetch only Teams meetings; a test covers this, as Meet and Zoom have checks of their own.
+
+The handover notes in `docs/handover/` were written before the merge.
 
 ## Next steps
 
-1. Merge pull request #1, then the three recording branches.
+1. Merge pull request #1, then `meeting-recordings`.
 2. Approve the permissions and add the keys (Microsoft, Google, Zoom), then try one real recorded meeting per platform.
 3. Decide where the model runs for real use: a GPU server of the company's own, or a hosted provider.
 4. Work through "Still wrong" above.
