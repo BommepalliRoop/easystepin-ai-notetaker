@@ -34,14 +34,15 @@ For Zoom, the consent message in the chat needs **Continuous Meeting Chat** to b
    - `MICROSOFT_TENANT`: the **tenant id**. Don't use `organizations`, or any company's accounts could sign in.
 
 **Teams meetings without the Recall.ai bot.** With `RECALL_API_KEY` empty, Teams meetings still get notes: Teams
-records the meeting itself, and once the call has ended the worker downloads that recording through Graph, plus
-Teams' transcript for the speakers' names. No bot joins, and nothing is paid to Recall.ai.
+records the meeting itself, and once the call has ended the worker downloads that recording through Graph and keeps
+only its sound. Teams' transcript gives the speakers' names. No bot joins, and nothing is paid to Recall.ai.
 
 - Teams has to record the meeting. Someone in the call presses Record (Record and transcribe, for names), or the
   organiser turns on "Record and transcribe automatically" in the meeting options. Your Teams meeting policy must
   allow cloud recording, and transcription for names.
 - Teams lets only the meeting's organiser download its recording. So only meetings organised by someone who has
-  signed in to the app, with recording turned on in the app, are fetched.
+  signed in to the app with Microsoft, with Record turned on in the app's calendar, are fetched. An attendee who
+  turns Record on is told this.
 - The worker looks every 10 minutes after the call ends. After 12 hours with no recording, the meeting says
   "Nobody recorded this meeting in Teams". If it turns up later, Process again fetches it.
 

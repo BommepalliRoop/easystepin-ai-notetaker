@@ -135,7 +135,7 @@ def me(user: User = Depends(current_user), db=Depends(get_db)):
             "calendar_connected": bool(user.refresh_token_enc),
             "calendar_lost": user.idp in ("microsoft", "google") and not user.refresh_token_enc, "auto_join": org.pol("auto_join"),
             "consent_message": org.pol("consent_message"), "max_upload_mb": settings().max_upload_mb,
-            "notetaker_ready": bool(settings().recall_api_key)}
+            "notetaker_ready": bool(settings().recall_api_key), "teams_recordings": user.idp == "microsoft"}
 
 
 # ------------------------------------------------------------------ meetings
@@ -676,6 +676,9 @@ def toggle_record(eid: int, body: RecordToggle, user: User = Depends(current_use
             ev.meeting_id = None  # the earlier record was deleted
         if not ev.meeting_id and not worker.book_notetaker(db, user, org, ev):
             note = "A notetaker is already booked for this meeting. Ask the organiser to share the notes with you."
+        elif not ev.meeting_id and ev.platform == "teams" and not settings().recall_api_key:
+            note = ("Teams lets only the meeting's organiser fetch its recording. This meeting gets notes once its organiser "
+                    "turns recording on here.")
     db.commit()
     return {"ok": True, "note": note}
 

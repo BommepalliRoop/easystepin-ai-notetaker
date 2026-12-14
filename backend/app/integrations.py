@@ -400,7 +400,7 @@ def list_events(provider: str, access: str, days: int = 7) -> list[dict]:
         r = httpx.get("https://graph.microsoft.com/v1.0/me/calendarView", timeout=30,
                       headers={"Authorization": f"Bearer {access}", "Prefer": 'outlook.timezone="UTC"'},
                       params={"startDateTime": _iso(t0), "endDateTime": _iso(t1), "$top": 250,
-                              "$select": "id,subject,start,end,onlineMeeting,attendees,organizer,isCancelled,bodyPreview,location"})
+                              "$select": "id,subject,start,end,onlineMeeting,attendees,organizer,isOrganizer,isCancelled,bodyPreview,location"})
         r.raise_for_status()
         for ev in r.json().get("value", []):
             if ev.get("isCancelled"):
@@ -412,7 +412,8 @@ def list_events(provider: str, access: str, days: int = 7) -> list[dict]:
                         "join_url": url,
                         "attendees": [{"name": a["emailAddress"].get("name", ""),
                                        "email": a["emailAddress"].get("address", ""),
-                                       **({"organizer": True} if a is ev.get("organizer") else {})}
+                                       # only on the calendar owner's own meetings: only they may download Teams' recording
+                                       **({"organizer": True} if a is ev.get("organizer") and ev.get("isOrganizer") else {})}
                                       for a in [*ev.get("attendees", []), ev.get("organizer") or {}]
                                       if a.get("emailAddress")]})
     return out

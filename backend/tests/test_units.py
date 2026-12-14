@@ -4,7 +4,6 @@ import hashlib
 import hmac
 import json
 import re
-import shutil
 import subprocess
 import time
 from datetime import date, datetime, timedelta
@@ -515,26 +514,29 @@ TEAMS_LINK = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40threa
 def teams_user(email, monkeypatch):
     """Signed in with Microsoft, no Recall.ai key: Teams records meetings itself."""
     monkeypatch.setattr(config.settings(), "recall_api_key", "")
-    login(email)
+    client = login(email)
     with SessionLocal()() as db:
         u = db.scalar(select(User).where(User.email == email))
         u.idp, u.refresh_token_enc = "microsoft", encrypt("refresh")
         org = db.get(Org, u.org_id)
         org.policy = {**org.policy, "auto_join": "all"}
         db.commit()
-        return u.id
+        return u.id, client
 
 
 def fake_graph(monkeypatch, pages: dict, vtt: str = "", status: int = 200) -> list:
-    """Graph's online meetings API, answered from `pages` by path. Only the Teams-scoped token is accepted."""
+    """Graph's calendar and online meetings APIs, answered from `pages` by path. Each needs its own token."""
     seen = []
     monkeypatch.setattr(integrations, "_token", lambda idp, rt, scope="offline_access Calendars.ReadWrite":
                         ("teams-token" if scope == integrations.TEAMS_SCOPES else "calendar-token", None))
 
     def get(url, params=None, headers=None, **kw):
+        req = httpx.Request("GET", url)
+        if url.endswith("/me/calendarView"):
+            assert headers["Authorization"] == "Bearer calendar-token"
+            return httpx.Response(200, json=pages["calendar"], request=req)
         assert headers["Authorization"] == "Bearer teams-token"
         seen.append((url.removeprefix(integrations._MEETINGS), params))
-        req = httpx.Request("GET", url)
         if url.endswith("/content"):
             return httpx.Response(status, text=vtt, request=req)
         return httpx.Response(status, json=pages[url.removeprefix(integrations._MEETINGS)], request=req)
@@ -543,13 +545,15 @@ def fake_graph(monkeypatch, pages: dict, vtt: str = "", status: int = 200) -> li
 
 
 def test_teams_meeting_is_fetched_from_teams_without_a_bot(db, wav, monkeypatch):
-    uid = teams_user("priya@teamsown.com", monkeypatch)
+    uid, client = teams_user("priya@teamsown.com", monkeypatch)
     start = (now() - timedelta(hours=2)).replace(microsecond=0)
-    me, rahul = {"name": "Priya Sharma", "email": "priya@teamsown.com"}, {"name": "Rahul", "email": "rahul@teamsown.com"}
-    events = [{"external_id": "mine", "title": "Standup", "start": start, "end": start + timedelta(hours=1), "join_url": TEAMS_LINK,
-               "attendees": [rahul, {**me, "organizer": True}]},
-              {"external_id": "theirs", "title": "Rahul's call", "start": start, "end": start + timedelta(hours=1),
-               "join_url": TEAMS_LINK.replace("abc", "xyz"), "attendees": [me, {**rahul, "organizer": True}]}]
+    me, rahul = {"name": "Priya Sharma", "address": "priya@teamsown.com"}, {"name": "Rahul", "address": "rahul@teamsown.com"}
+    at = lambda t: {"dateTime": t.strftime("%Y-%m-%dT%H:%M:%S.0000000"), "timeZone": "UTC"}  # noqa: E731
+
+    def event(eid, link, organiser, guest, mine):  # as Graph's calendarView sends it
+        return {"id": eid, "subject": eid, "start": at(start), "end": at(start + timedelta(hours=1)), "onlineMeeting": {"joinUrl": link},
+                "attendees": [{"emailAddress": guest}], "organizer": {"emailAddress": organiser}, "isOrganizer": mine}
+    calendar = {"value": [event("mine", TEAMS_LINK, me, rahul, True), event("theirs", TEAMS_LINK.replace("abc", "xyz"), rahul, me, False)]}
     iso = lambda t: t.strftime("%Y-%m-%dT%H:%M:%S.0000000Z")  # noqa: E731 - Graph's seven decimals
     recs = [{"id": "R-last-week", "meetingId": "MID", "contentCorrelationId": "C0",  # same series, same link: not this call
              "createdDateTime": iso(start - timedelta(days=7)), "endDateTime": iso(start - timedelta(days=7, hours=-3))},
@@ -559,18 +563,23 @@ def test_teams_meeting_is_fetched_from_teams_without_a_bot(db, wav, monkeypatch)
            {"id": "T1", "contentCorrelationId": "C1", "createdDateTime": iso(start + timedelta(seconds=5))}]  # started 5 s after
     vtt = ("WEBVTT\n\nf00d-1/0-0\n00:00:00.000 --> 00:00:05.000\n<v Priya  Sharma>Good morning.</v>\n\n"
            "f00d-1/1-0\n00:00:05.000 --> 00:00:15.000\n<v Rahul>Morning, all ready.</v>\n")
-    seen = fake_graph(monkeypatch, {"": {"value": [{"id": "MID"}]}, "/MID/recordings": {"value": recs},
+    seen = fake_graph(monkeypatch, {"calendar": calendar, "": {"value": [{"id": "MID"}]}, "/MID/recordings": {"value": recs},
                                     "/MID/transcripts": {"value": trs}}, vtt)
-    monkeypatch.setattr(integrations, "list_events", lambda idp, access, days=7: events)
     worker.sync_user_calendar(db, db.get(User, uid))
     ours = db.scalar(select(CalendarEvent).where(CalendarEvent.user_id == uid, CalendarEvent.external_id == "mine"))
     theirs = db.scalar(select(CalendarEvent).where(CalendarEvent.user_id == uid, CalendarEvent.external_id == "theirs"))
     assert ours.meeting_id and not theirs.meeting_id  # only the organiser may download Teams' recording
+    assert "only the meeting's organiser" in client.post(f"/api/calendar/{theirs.id}/record", json={"record": True}).json()["note"]
+    assert client.get("/api/me").json()["teams_recordings"]  # so the Record switch works without the notetaker's key
     m = db.get(Meeting, ours.meeting_id)
     assert (m.status, m.bot_id, m.consent["method"]) == ("scheduled", None, "teams_recording")
 
     got = []
-    monkeypatch.setattr(integrations, "download", lambda url, dest, access=None: got.append((url, access)) or shutil.copy(wav, dest))
+
+    def download(url, dest, access=None):  # Teams' recording: a video with its sound in AAC
+        got.append((url, access))
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(wav), "-c:a", "aac", str(dest)], check=True)
+    monkeypatch.setattr(integrations, "download", download)
     stt.fake_segments = [{"speaker": "S1", "start": 0, "end": 10, "text": "Good morning."},
                          {"speaker": "S2", "start": 10, "end": 20, "text": "Morning, all ready."}]
     ai.fake_responder = lambda s, u, sc: {"title": "T", "language": "en", "summary": "S", "key_points": [], "decisions": [],
@@ -579,7 +588,8 @@ def test_teams_meeting_is_fetched_from_teams_without_a_bot(db, wav, monkeypatch)
     while worker.run_once(db):
         pass
     db.refresh(m)
-    assert m.status == "ready" and m.audio_path.endswith(".mp4")
+    assert m.status == "ready" and m.audio_path.endswith(".m4a")  # sound only: the video is not kept
+    assert not list(Path(m.audio_path).parent.glob(f"{m.id}_*.mp4"))
     assert got == [(integrations._MEETINGS + "/MID/recordings/R1/content", "teams-token")]
     assert seen[0] == ("", {"$filter": f"JoinWebUrl eq '{TEAMS_LINK}'"})  # the link as Graph gave it
     # Without the 5 s shift, S1 would share its time with Rahul and get no name.
@@ -587,7 +597,7 @@ def test_teams_meeting_is_fetched_from_teams_without_a_bot(db, wav, monkeypatch)
 
 
 def test_teams_meeting_nobody_recorded_or_teams_refused_says_why(db, monkeypatch):
-    uid = teams_user("ravi@teamsnone.com", monkeypatch)
+    uid, _ = teams_user("ravi@teamsnone.com", monkeypatch)
     u = db.get(User, uid)
 
     def meeting(hours_ago):

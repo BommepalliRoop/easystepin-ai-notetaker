@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, fmtDate, fmtDay, fmtTime, overdue, useApi } from "./api";
-import { A, Band, notetakerOff, Wait, type Me } from "./App";
+import { A, Band, notetakerOff, recordOff, Wait, type Me } from "./App";
 
 export type Cite = { key: string; meeting_id: number; segment: number | null };
 export type QA = { answer: string; citations: Cite[] };
@@ -209,7 +209,7 @@ export function CalendarPage({ me }: { me: Me }) {
               <div className="mmeta">
                 {e.platform && (
                   <label className="check">
-                    <input type="checkbox" checked={e.record} disabled={!!off} aria-label={`Record ${e.title}`}
+                    <input type="checkbox" checked={e.record} disabled={!!recordOff(me, e.platform)} aria-label={`Record ${e.title}`}
                       onChange={() => { setErr(null); run(api(`/api/calendar/${e.id}/record`, { body: { record: !e.record } }).then((r) => setErr(r.note))); }} />
                     Record
                   </label>
@@ -231,7 +231,7 @@ export function CalendarPage({ me }: { me: Me }) {
             <select id="cm" name="minutes" defaultValue="30">{[15, 30, 45, 60, 90].map((m) => <option key={m} value={m}>{m} minutes</option>)}</select></div>
           <div><label htmlFor="ca">Attendees' emails</label><input id="ca" name="attendees" placeholder={`team@${me.org.domain}`} /></div>
         </div>
-        <label className="check" style={{ marginTop: 14 }}><input type="checkbox" name="record" defaultChecked disabled={!!off} /> Send the notetaker</label>
+        <label className="check" style={{ marginTop: 14 }}><input type="checkbox" name="record" defaultChecked disabled={!!recordOff(me, "teams")} /> Send the notetaker</label>
         <button className="primary" disabled={busy} style={{ marginTop: 12 }}>{busy ? "Scheduling…" : "Schedule meeting"}</button>
       </form>
       </div>

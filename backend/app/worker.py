@@ -9,6 +9,7 @@ import logging
 import re
 import shutil
 import signal
+import subprocess
 import time
 import uuid
 from contextlib import contextmanager
@@ -501,8 +502,7 @@ def book_notetaker(db, u: User, org: Org, ev: CalendarEvent) -> bool:
         ev.meeting_id = m.id
     elif ev.record and settings().recall_api_key:  # no key yet: the first sync after it's added books the bot
         schedule_bot(db, u, org, ev)
-    elif ev.record and ev.platform == "teams" and u.idp == "microsoft" and any(
-            a.get("organizer") and a["email"].lower() == u.email for a in ev.attendees or []):
+    elif ev.record and ev.platform == "teams" and u.idp == "microsoft" and any(a.get("organizer") for a in ev.attendees or []):
         schedule_bot(db, u, org, ev)  # no bot: Teams' own recording, which only the organiser may download
     db.flush()
     return True
@@ -626,6 +626,7 @@ def teams_token(db, m: Meeting) -> str:
     access, rotated = integrations._token("microsoft", decrypt(u.refresh_token_enc), integrations.TEAMS_SCOPES)
     if rotated:
         u.refresh_token_enc = encrypt(rotated)
+        db.commit()
     return access
 
 
@@ -647,8 +648,14 @@ def _fetch_teams(db, m: Meeting):
             m.status, m.error = "failed", "Nobody recorded this meeting in Teams."
         db.commit()
         return
-    dest = storage() / f"{m.id}_{uuid.uuid4().hex}.mp4"
-    integrations.download(integrations.teams_content_url(rec), dest, access)
+    video = storage() / f"{m.id}_{uuid.uuid4().hex}.mp4"
+    integrations.download(integrations.teams_content_url(rec), video, access)
+    dest = video.with_suffix(".m4a")
+    try:  # sound only, like the bot's: nobody's camera or shared screen is kept
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *stt.ONLY, "-i", str(video), "-vn", "-c:a", "copy",
+                        str(dest)], check=True)
+    finally:
+        video.unlink(missing_ok=True)
     m.audio_path, m.audio_sha256, m.status = str(dest), stt.sha256_file(dest), "queued"
     enqueue(db, "process_meeting", meeting_id=m.id)
     db.commit()
