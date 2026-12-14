@@ -58,8 +58,15 @@ PROVIDERS = {
     "mistral": dict(name="Mistral", url="https://api.mistral.ai/v1"),
     "groq": dict(name="Groq", url="https://api.groq.com/openai/v1"),
     "openrouter": dict(name="OpenRouter", url="https://openrouter.ai/api/v1"),
+    "own": dict(name="Self-hosted server", url=""),  # one of OWN_AI_SERVERS, picked by an admin
 }
 NAMES = {"anthropic": "Anthropic (Claude)"} | {k: v["name"] for k, v in PROVIDERS.items()}
+
+
+def own_servers() -> list[str]:
+    """OWN_AI_SERVERS, the only addresses an admin may pick for "own": any address would let an admin make this server
+    call machines inside its network."""
+    return [u.strip().rstrip("/") for u in settings().own_ai_servers.split(",") if u.strip()]
 
 
 @lru_cache
@@ -91,6 +98,9 @@ def _creds(db, provider: str, org_id) -> tuple[str, str]:
     own = (db.get(Org, org_id, populate_existing=True).ai if org_id else None) or {}
     url = PROVIDERS.get(provider, {}).get("url", "")
     if own.get("provider") == provider:
+        if provider == "own" and own.get("url", "").rstrip("/") not in own_servers():  # taken off the list since
+            raise LLMError("This organisation's self-hosted server is no longer in the server's OWN_AI_SERVERS. "
+                           "An admin must pick another under Admin, AI provider.")
         try:
             key = security.decrypt(own["key"])
         except InvalidToken:
@@ -153,8 +163,8 @@ def _call_openai(client, provider, model, system, user, schema, max_tokens):
     s = settings()
     # OpenAI's newer models refuse max_tokens; every other server wants it (Ollama ignores the newer name: no limit at all)
     tokens = "max_completion_tokens" if client.base_url.host == "api.openai.com" else "max_tokens"
-    extra = (json.loads(s.openai_extra_body) if provider == "openai" and s.openai_extra_body
-             and str(client.base_url).rstrip("/") == s.openai_base_url.rstrip("/") else None)
+    extra = (json.loads(s.openai_extra_body) if s.openai_extra_body and (provider == "own" or provider == "openai"
+             and str(client.base_url).rstrip("/") == s.openai_base_url.rstrip("/")) else None)
     plain = bool(schema) and (p.get("json") == "object" or (provider, model) in _plain)
 
     def scrub(s):  # the service's own words, without the key or the SDK's "Error code: 401 - " in front
@@ -193,7 +203,8 @@ def _call_openai(client, provider, model, system, user, schema, max_tokens):
     # A server of your own may cut a prompt too long for its window and still answer (Ollama does); services refuse one.
     # ponytail: bytes/4 is under every count measured, so this catches a cut of over half: the window setting prevents the rest
     sent = len((system + user).encode()) // 4
-    if provider == "openai" and client.base_url.host != "api.openai.com" and u.prompt_tokens and u.prompt_tokens < sent // 2:
+    yours = provider == "own" or provider == "openai" and client.base_url.host != "api.openai.com"
+    if yours and u.prompt_tokens and u.prompt_tokens < sent // 2:
         raise LLMError(f"{provider} read only {u.prompt_tokens} of about {sent} prompt tokens: its context window is too small. "
                        "Raise it (Ollama: OLLAMA_CONTEXT_LENGTH) and set MAP_REDUCE_THRESHOLD_TOKENS to half of it")
     # Cache reads: OpenAI, Gemini and Qwen in prompt_tokens_details; DeepSeek in prompt_cache_hit_tokens.

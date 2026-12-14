@@ -769,9 +769,10 @@ class AIChoice(BaseModel):
 
 def _ai_view(db, org: Org) -> dict:
     """Never the key: only its last four characters."""
-    own = org.ai or {}
+    own, servers = org.ai or {}, ai.own_servers()
     return {"providers": [{"id": p, "name": n, "models": [k.split(":", 1)[1] for k in pricing.LLM if k.startswith(p + ":")],
-                           "address": bool(ai.PROVIDERS.get(p, {}).get("hosts"))} for p, n in ai.NAMES.items()],
+                           "address": bool(ai.PROVIDERS.get(p, {}).get("hosts")), "servers": servers if p == "own" else []}
+                          for p, n in ai.NAMES.items() if p != "own" or servers],  # offered once the server lists one
             "own": {k: own.get(k, "") for k in ("provider", "model", "strong_model", "url", "hint")} if own else None,
             "server": ai.models(db, None)}
 
@@ -791,11 +792,15 @@ def put_ai(body: AIChoice, request: Request, admin: User = Depends(require_admin
         raise HTTPException(422, "Pick one of the listed AI providers")
     hosts = ai.PROVIDERS.get(body.provider, {}).get("hosts")
     at = urlsplit(body.url)
-    # Only the provider's own domain: any address would let an admin make the server call machines inside its network
-    if body.url and not (hosts and at.scheme == "https" and (at.hostname or "").endswith(hosts)):
+    # Only the provider's own domain, or for "own" a server listed in OWN_AI_SERVERS: any address would let an admin
+    # make the server call machines inside its network
+    if body.provider == "own":
+        if body.url.rstrip("/") not in ai.own_servers():
+            raise HTTPException(422, "Pick one of the servers listed in the server's OWN_AI_SERVERS")
+    elif body.url and not (hosts and at.scheme == "https" and (at.hostname or "").endswith(hosts)):
         raise HTTPException(422, f"The address must start with https:// and end in {hosts}" if hosts else f"{name} takes no address")
-    try:
-        saved = security.decrypt(old["key"]) if old.get("provider") == body.provider else None
+    try:  # a saved key goes only to the provider and address it was entered for
+        saved = security.decrypt(old["key"]) if (old.get("provider"), old.get("url", "")) == (body.provider, body.url) else None
     except InvalidToken:  # the server's FERNET_KEY changed
         saved = None
     key = body.key or saved

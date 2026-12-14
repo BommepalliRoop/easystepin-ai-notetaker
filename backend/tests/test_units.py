@@ -14,7 +14,8 @@ import pytest
 
 from app import ai, config, integrations, models, notes, pricing, search, stt
 from app.stt import Seg
-from conftest import chat, fake_service
+from conftest import chat, fake_service, login
+from sqlalchemy import select
 
 
 def test_silence_trim_and_timestamp_mapping(wav, tmp):
@@ -421,6 +422,39 @@ def test_a_service_that_refuses_a_schema_or_a_limit_is_asked_the_other_way(db, m
         ai.complete(db, "qa", "openai:qwen3:32b-q4_K_M", "S" * 37_999, "U", schema=search.QA_SCHEMA, use_cache=False)
     # A service refuses a prompt too long for it, and may count Hindi in far fewer tokens: no check there
     assert ai.complete(db, "qa", "groq:llama-x", "S" * 37_999, "U", schema=search.QA_SCHEMA, use_cache=False).data["answer"] == "ok"
+
+
+def test_an_admin_can_pick_only_a_server_listed_in_own_ai_servers(db, monkeypatch):
+    s = config.settings()
+    monkeypatch.setattr(s, "openai_extra_body", '{"reasoning_effort": "none"}')  # Qwen3: answer without thinking first
+    seen = fake_service(monkeypatch, lambda req, body: chat(
+        '{"ok": true}' if 'Reply {"ok": true}' in body["messages"][1]["content"] else '{"answer": "ok", "citations": []}'))
+    a = login("lead@ownserver.in")  # the first person in an organisation is its admin
+    put = lambda url, key="sk-own-1": a.put("/api/admin/ai", json={  # noqa: E731
+        "provider": "own", "model": "qwen3:32b-q4_K_M", "key": key, "url": url})
+    offered = lambda: [p["servers"] for p in a.get("/api/admin/ai").json()["providers"] if p["id"] == "own"]  # noqa: E731
+    assert offered() == [] and put("http://10.0.0.5:11434/v1").status_code == 422  # none listed: not offered
+
+    monkeypatch.setattr(s, "own_ai_servers", "http://10.0.0.5:11434/v1, https://ai.example.in/v1/")
+    assert offered() == [["http://10.0.0.5:11434/v1", "https://ai.example.in/v1"]]
+    for url in ("", "http://10.0.0.6:11434/v1", "http://169.254.169.254/latest", "https://ai.example.in.evil.com/v1"):
+        assert put(url).status_code == 422
+    assert not seen  # nothing was called
+
+    assert put("http://10.0.0.5:11434/v1").status_code == 200
+    org_id = db.scalar(select(models.User.org_id).where(models.User.email == "lead@ownserver.in"))
+    ask = lambda: ai.complete(db, "qa", ai.models(db, org_id)["qa"], "S", "U", schema=search.QA_SCHEMA,  # noqa: E731
+                              use_cache=False, org_id=org_id)
+    assert ask().data["answer"] == "ok"
+    sent = [(str(r.url), r.headers["authorization"], json.loads(r.content)) for r in seen]  # the test call, the question
+    assert [(u, k, b["reasoning_effort"], "max_tokens" in b) for u, k, b in sent] == [
+        ("http://10.0.0.5:11434/v1/chat/completions", "Bearer sk-own-1", "none", True)] * 2
+    assert put("https://ai.example.in/v1", key="").status_code == 422  # another server: the saved key isn't sent there
+
+    monkeypatch.setattr(s, "own_ai_servers", "https://ai.example.in/v1")  # taken off the list: its calls stop
+    with pytest.raises(ai.LLMError, match="OWN_AI_SERVERS"):
+        ask()
+    assert len(seen) == 2
 
 
 def test_the_token_guess_covers_what_qwen3_counted():

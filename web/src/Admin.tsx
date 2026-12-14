@@ -11,7 +11,7 @@ type Usage = { days: number; total_cost_usd: number; meeting_hours: number; cost
 type Policy = { auto_join: string; consent_message: string; audio_retention_days: number; transcript_retention_days: number;
   auto_share: string; share_external: boolean; redact_pii: boolean; processing_mode: string; summary_language: string; terms: string[] };
 type Choice = { provider: string; model: string; strong_model: string; url: string; key: string };
-type AIView = { providers: { id: string; name: string; models: string[]; address: boolean }[];
+type AIView = { providers: { id: string; name: string; models: string[]; address: boolean; servers: string[] }[];
   own: (Omit<Choice, "key"> & { hint: string }) | null; server: { extract: string; escalate: string; qa: string } };
 type U = { id: number; email: string; name: string; role: string; active: boolean; last_login: string | null };
 type Audit = { at: string; user: string | null; action: string; target: string; detail: Record<string, unknown>; ip: string | null };
@@ -184,7 +184,7 @@ function AITab() {
   const f: Choice = edit ?? { provider: v.own?.provider ?? "openai", model: v.own?.model ?? "", strong_model: v.own?.strong_model ?? "",
     url: v.own?.url ?? "", key: "" };
   const p = v.providers.find((x) => x.id === f.provider) ?? v.providers[0];
-  const kept = v.own?.provider === f.provider; // its saved key stays unless a new one is typed
+  const kept = v.own?.provider === f.provider && v.own?.url === f.url; // its saved key stays unless a new one is typed
   const unpriced = [f.model, f.strong_model].filter((m) => m && !p.models.includes(m));
   const set = (k: keyof Choice, val: string) => { setEdit({ ...f, [k]: val }); setMsg(null); setErr(null); };
   const said = (key: string) => { const [id, m] = key.split(/:(.*)/s); return `${v.providers.find((x) => x.id === id)?.name ?? id} ${m}`; };
@@ -225,9 +225,16 @@ function AITab() {
           placeholder="https://….maas.aliyuncs.com/compatible-mode/v1" aria-describedby="aiuh" />
         <p id="aiuh" className="small muted" style={{ margin: "4px 0 0" }}>From Workspace Details in the Model Studio console. Leave empty for the international address.</p>
       </>}
+      {p.servers.length > 0 && <>
+        <label htmlFor="aiv">Server</label>
+        <select id="aiv" required value={f.url} onChange={(e) => set("url", e.target.value)}>
+          <option value="">Pick one</option>
+          {p.servers.map((u) => <option key={u}>{u}</option>)}
+        </select>
+      </>}
       <label htmlFor="aik">API key</label>
       <input id="aik" type="password" required={!kept} value={f.key} onChange={(e) => set("key", e.target.value)} autoComplete="off"
-        placeholder={kept ? `Saved, ending in …${v.own?.hint}. Type a new key to replace it.` : ""} />
+        placeholder={kept ? `Saved, ending in …${v.own?.hint}. Type a new key to replace it.` : p.servers.length ? "The key your server checks" : ""} />
       <p className="small muted" style={{ margin: "8px 0 0" }}>Saving makes a small test call. The key is stored encrypted and never shown again.
         Meeting transcripts and questions are sent to this provider. Economy processing works with Claude only.</p>
       {err && <p className="error" role="alert">{err}</p>}
