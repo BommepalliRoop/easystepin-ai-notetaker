@@ -6,7 +6,7 @@ import json
 import re
 import subprocess
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -246,6 +246,7 @@ def test_key_checker_tells_right_from_wrong_and_prints_no_key(monkeypatch, capsy
             "LLM_QA": "groq:openai/gpt-oss-120b", "GROQ_API_KEY": "KEY-groq"}
     for k, v in keys.items():
         monkeypatch.setenv(k, v)
+    monkeypatch.setattr(check_keys, "settings", config.settings.__wrapped__)  # or these keys stay cached for the tests after
 
     def reply(method, url, **kw):
         return httpx.Response(code, json={"error": "invalid_grant" if code == 200 else "KEY-echoed back"}, request=httpx.Request(method, url))
@@ -502,3 +503,137 @@ def test_a_deadline_stated_for_the_team_makes_nobody_its_owner():
                                  seg_speaker={i: sp for i, (sp, _) in enumerate(lines)})
     assert [a["owner"] for a in out["action_items"]] == [None, "Ravi", "Priya", None, "Priya", None, "Ravi"]
     assert report["unknown_owner"] == 3
+
+
+# ------------------------------------------------------------------ Google Meet records the call itself, no bot
+
+MEET_URL = "https://meet.google.com/abc-defg-hij"
+
+
+def _meet_team(db, monkeypatch, domain):
+    """An organizer and a guest who signed in with Google, no Recall.ai key, and calendars that answer with `cal`."""
+    from sqlalchemy import select
+    from app.security import encrypt
+    from conftest import login
+    people = [f"organizer@{domain}", f"guest@{domain}"]
+    for e in people:
+        login(e)
+    org = db.scalar(select(models.Org).where(models.Org.domain == domain))
+    org.policy = {**org.policy, "auto_join": "all"}
+    for u in db.scalars(select(models.User).where(models.User.org_id == org.id)):
+        u.idp, u.refresh_token_enc = "google", encrypt(u.email)  # the token is the email, so the fakes know who asks
+    db.commit()
+    cal = {}
+    monkeypatch.setattr(config.settings(), "recall_api_key", "")
+    monkeypatch.setattr(integrations, "_recall", lambda *a, **k: pytest.fail("Recall.ai was called"))
+    monkeypatch.setattr(integrations, "_token", lambda idp, token: (token, None))
+    monkeypatch.setattr(integrations, "list_events", lambda idp, access, days=7: cal.get(access, []))
+    user = lambda e: db.scalar(select(models.User).where(models.User.email == e))
+    meetings = lambda: db.scalars(select(models.Meeting).where(models.Meeting.org_id == org.id)).all()
+    return people, cal, user, meetings
+
+
+def _meet_event(start, *people):
+    return {"external_id": "ev-1", "title": "Design review", "start": start, "end": start + timedelta(hours=1),
+            "join_url": MEET_URL + "?authuser=0", "attendees": [{"name": "", "email": e} for e in people]}
+
+
+def test_meet_recording_is_fetched_from_the_organizers_drive_without_a_bot(db, wav, tmp, monkeypatch):
+    import shutil
+    from sqlalchemy import update
+    from app import worker
+    (organizer, guest), cal, user, meetings = _meet_team(db, monkeypatch, "meetrec.com")
+    start = (models.now() + timedelta(days=1)).replace(microsecond=0)
+    cal.update({e: [_meet_event(start, organizer, guest)] for e in (organizer, guest)})
+    for e in (guest, organizer):  # the guest books it, though only the organizer's account can see the call
+        worker.sync_user_calendar(db, user(e))
+    [m] = meetings()
+    assert m.source == "bot" and m.bot_id is None and m.status == "scheduled"
+    past = models.now() - timedelta(hours=2)  # the meeting has happened
+    m.started_at = past
+    db.execute(update(models.CalendarEvent).where(models.CalendarEvent.meeting_id == m.id).values(start=past, end=past + timedelta(hours=1)))
+    db.commit()
+
+    t0, state, asked = past + timedelta(minutes=2), {"rec": "ENDED"}, []
+    at = lambda s: integrations._iso(t0 + timedelta(seconds=s))
+    entry = lambda p, s, e: {"participant": f"conferenceRecords/c1/participants/{p}", "text": "...", "startTime": at(s), "endTime": at(e)}
+
+    def google(url, params=None, headers=None, **kw):
+        who, path = headers["Authorization"].removeprefix("Bearer "), url.removeprefix(integrations.MEET_API + "/")
+        asked.append((who, path, params))
+        call = {"name": "conferenceRecords/c1", "startTime": integrations._iso(past), "endTime": integrations._iso(past + timedelta(hours=1))}
+        body = {
+            "conferenceRecords": {"conferenceRecords": [call]} if who == organizer else {},
+            "conferenceRecords/c1/recordings": {"recordings": [{"name": "conferenceRecords/c1/recordings/r1", "state": state["rec"],
+                                                                "startTime": at(0), "endTime": at(2400), "driveDestination": {"file": "f1"}}]},
+            "conferenceRecords/c1/participants": {"participants": [
+                {"name": "conferenceRecords/c1/participants/p1", "signedinUser": {"displayName": "Priya  Sharma"}},
+                {"name": "conferenceRecords/c1/participants/p2", "anonymousUser": {"displayName": "Rahul"}},
+                {"name": "conferenceRecords/c1/participants/p3", "phoneUser": {"displayName": "+91 ***-***-12"}}]},
+            "conferenceRecords/c1/transcripts": {"transcripts": [{"name": "conferenceRecords/c1/transcripts/t1"}]},
+            "conferenceRecords/c1/transcripts/t1/entries": {"transcriptEntries": [entry("p2", 10, 19), entry("p3", 20, 30)]}
+            if params.get("pageToken") == "2" else {"transcriptEntries": [entry("p1", 0, 9)], "nextPageToken": "2"},
+        }[path]
+        return httpx.Response(200, json=body, request=httpx.Request("GET", url))
+    monkeypatch.setattr(integrations.httpx, "get", google)
+    video = tmp / "meet.mp4"  # what Meet saves: picture and sound
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=64x64:d=12", "-i", str(wav),
+                    "-c:v", "mpeg4", "-c:a", "aac", "-shortest", str(video)], check=True)
+    fetched = []
+    monkeypatch.setattr(integrations, "download", lambda url, dest, headers=None: fetched.append((url, headers)) or shutil.copy(video, dest))
+    stt.fake_segments = [{"speaker": "S1", "start": 0, "end": 9, "text": "Shall we start?"}, {"speaker": "S2", "start": 10, "end": 19, "text": "Yes."},
+                         {"speaker": "S3", "start": 20, "end": 30, "text": "I'm on the phone."}]
+    ai.fake_responder = lambda s, u, sc: {"title": "T", "language": "en", "summary": "S", "key_points": [], "decisions": [],
+                                          "action_items": [], "open_questions": [], "speaker_names": []}
+
+    worker.check_meet_recordings(db)  # the call is over, but Meet is still saving the file
+    db.refresh(m)
+    assert m.status == "recording" and not fetched
+    looked = next(p["filter"] for who, path, p in asked if path == "conferenceRecords" and who == organizer)
+    assert looked == (f'space.meeting_code = "abc-defg-hij" AND start_time >= "{integrations._iso(past - timedelta(minutes=15))}"'
+                      f' AND start_time <= "{integrations._iso(past + timedelta(hours=1))}"')
+    state["rec"] = "FILE_GENERATED"
+    worker.check_meet_recordings(db)
+    db.refresh(m)
+    assert fetched == [("https://www.googleapis.com/drive/v3/files/f1?alt=media", {"Authorization": f"Bearer {organizer}"})]
+    assert m.status == "queued" and m.audio_path.endswith(".m4a")
+    kinds = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", m.audio_path],
+                           capture_output=True, text=True, check=True).stdout.split()
+    assert kinds == ["audio"]  # nobody's camera or screen is kept
+    while worker.run_once(db):
+        pass
+    db.refresh(m)
+    assert m.status == "ready" and m.speaker_map == {"S1": "Priya Sharma", "S2": "Rahul"}  # a phone shows no name
+
+
+def test_meet_meeting_without_a_bot_moves_cancels_and_says_why_nothing_came(db, monkeypatch):
+    from app import worker
+    (organizer, _), cal, user, meetings = _meet_team(db, monkeypatch, "meetnone.com")
+    start = (models.now() + timedelta(days=1)).replace(microsecond=0)
+    for when in (start, start + timedelta(hours=3)):  # booked, then moved
+        cal[organizer] = [_meet_event(when, organizer)]
+        worker.sync_user_calendar(db, user(organizer))
+        [m] = meetings()
+        db.refresh(m)
+        assert m.started_at == when and m.bot_id is None and m.consent["method"] == "platform_recording_notice"
+    cal[organizer] = []  # cancelled
+    worker.sync_user_calendar(db, user(organizer))
+    assert meetings() == []
+
+    def held_13_hours_ago(calls):
+        u = user(organizer)
+        m = models.Meeting(org_id=u.org_id, owner_id=u.id, source="bot", platform="meet", meeting_url=MEET_URL,
+                           started_at=models.now() - timedelta(hours=13), status="scheduled")
+        db.add(m)
+        db.flush()
+        db.add(models.CalendarEvent(org_id=u.org_id, user_id=u.id, external_id=f"old-{m.id}", start=m.started_at,
+                                    end=m.started_at + timedelta(hours=1), meeting_id=m.id))
+        db.commit()
+        monkeypatch.setattr(integrations, "meet_calls", lambda access, url, start, end: calls)
+        worker.check_meet_recordings(db)
+        db.refresh(m)
+        assert m.status == "failed"
+        return m.error
+    assert held_13_hours_ago([{"name": "conferenceRecords/c9", "endTime": "2026-01-01T10:00:00Z", "recordings": []}]) == \
+        "Nobody recorded this meeting in Google Meet."
+    assert "organizer" in held_13_hours_ago([])  # Google shows the call only to its organizer

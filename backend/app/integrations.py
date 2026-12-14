@@ -151,6 +151,8 @@ def create_bot(meeting_url: str, consent_message: str, join_at: datetime | None 
 
 def move_bot(bot_id: str, meeting_url: str, consent_message: str, join_at: datetime) -> str:
     """Move a bot that has not joined yet. Returns the id of the bot that will join."""
+    if not bot_id:  # the platform records this meeting itself: nothing to move
+        return None
     try:
         _recall("PATCH", f"/bot/{bot_id}/", json={"meeting_url": meeting_url,
                                                  "join_at": join_at.astimezone(timezone.utc).isoformat()})
@@ -165,6 +167,8 @@ def move_bot(bot_id: str, meeting_url: str, consent_message: str, join_at: datet
 
 def cancel_bot(bot_id: str):
     """Remove a bot that has not joined yet."""
+    if not bot_id:
+        return
     try:
         _recall("DELETE", f"/bot/{bot_id}/")
     except httpx.HTTPStatusError as e:
@@ -284,13 +288,66 @@ def verify_svix(secret: str, headers, body: bytes, tolerance_s: int = 300) -> bo
     return any(hmac.compare_digest(expected, s.split(",", 1)[-1]) for s in sigs.split())
 
 
-def download(url: str, dest) -> None:
-    with httpx.stream("GET", url, timeout=600, follow_redirects=True) as r:
+def download(url: str, dest, headers: dict | None = None) -> None:
+    with httpx.stream("GET", url, headers=headers, timeout=600, follow_redirects=True) as r:
         if not r.is_success:  # not raise_for_status: it quotes the URL, which is signed, and this text is logged and shown
             raise RuntimeError(f"the recording could not be downloaded ({r.status_code})")
         with open(dest, "wb") as f:
             for chunk in r.iter_bytes(1 << 20):
                 f.write(chunk)
+
+
+# ------------------------------------------------------------------ Google Meet's own recordings (no bot)
+
+MEET_API = "https://meet.googleapis.com/v2"
+
+
+def _meet(access: str, path: str, key: str, **params) -> list[dict]:
+    """Every page of a Meet API list."""
+    out, params = [], {"pageSize": 100, **params}
+    while True:
+        r = httpx.get(f"{MEET_API}/{path}", params=params, timeout=30, headers={"Authorization": f"Bearer {access}"})
+        r.raise_for_status()
+        j = r.json()
+        out += j.get(key, [])
+        if not j.get("nextPageToken"):
+            return out
+        params["pageToken"] = j["nextPageToken"]
+
+
+def meet_calls(access: str, join_url: str, start: datetime, end: datetime) -> list[dict]:
+    """The calls held on this Meet link that began between `start` (less 15 minutes) and `end`, each with its "recordings".
+    Recurring meetings reuse one link, hence the window. Google shows a call only to its organizer."""
+    code = re.sub(r"[^\w-]", "", urlsplit(join_url).path)
+    calls = _meet(access, "conferenceRecords", "conferenceRecords", filter=(
+        f'space.meeting_code = "{code}" AND start_time >= "{_iso(start - timedelta(minutes=15))}" AND start_time <= "{_iso(end)}"'))
+    for c in calls:
+        c["recordings"] = _meet(access, f"{c['name']}/recordings", "recordings")
+    return calls
+
+
+def meet_recording(calls: list[dict]) -> dict | None:
+    """The longest recording, once every call has ended and Meet has saved every recording to Drive."""
+    recs = [r | {"call": c["name"]} for c in calls for r in c["recordings"]]
+    if recs and all(c.get("endTime") for c in calls) and all(r.get("state") == "FILE_GENERATED" for r in recs):
+        return max(recs, key=lambda r: _parse(r["endTime"]) - _parse(r["startTime"]))
+    return None
+
+
+def meet_download(access: str, rec: dict, dest) -> None:
+    """The recording is an MP4 in the organizer's Drive."""
+    download(f"https://www.googleapis.com/drive/v3/files/{rec['driveDestination']['file']}?alt=media", dest,
+             {"Authorization": f"Bearer {access}"})
+
+
+def meet_speaker_timeline(access: str, rec: dict) -> list[tuple[str, float, float]]:
+    """Who spoke when, in seconds from the start of the recording, from Meet's own transcript (when someone turned it on)."""
+    shown = lambda p: (p.get("signedinUser") or p.get("anonymousUser") or {}).get("displayName")  # a phone shows only digits
+    names = {p["name"]: _display_name({"name": shown(p)}) for p in _meet(access, f"{rec['call']}/participants", "participants")}
+    t0 = _parse(rec["startTime"])
+    return [(n, (_parse(e["startTime"]) - t0).total_seconds(), (_parse(e["endTime"]) - t0).total_seconds())
+            for t in _meet(access, f"{rec['call']}/transcripts", "transcripts")
+            for e in _meet(access, f"{t['name']}/entries", "transcriptEntries") if (n := names.get(e.get("participant")))]
 
 
 # ------------------------------------------------------------------ calendars

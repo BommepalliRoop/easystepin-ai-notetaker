@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, fmtTime, isoDay, overdue, useApi } from "./api";
-import { A, notetakerOff, type Me } from "./App";
+import { A, notetakerOff, recordOff, type Me } from "./App";
 import { TaskList, type Ev, type Task } from "./Pages";
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -63,7 +63,7 @@ export function Overview({ me, ahead, failed }: {
               <span>{e.meeting_id ? <A to={`/meetings/${e.meeting_id}`}>{e.title}</A> : e.title}</span>
               {e.platform && (
                 <label className="check">
-                  <input type="checkbox" checked={e.record} disabled={!!notetakerOff(me)} onChange={() => record(e)}
+                  <input type="checkbox" checked={e.record} disabled={!!recordOff(me, e.platform)} onChange={() => record(e)}
                     aria-label={`Send the notetaker to ${e.title}`} />
                   Notetaker
                 </label>

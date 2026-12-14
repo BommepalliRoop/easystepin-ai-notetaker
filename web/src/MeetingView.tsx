@@ -85,6 +85,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
   const canEdit = m.role !== "viewer";
   const notes = translated ?? m.notes;
   const inCall = m.status === "recording" && m.step !== "fetching"; // after the call, the recording is being fetched
+  const noBot = m.consent?.method === "platform_recording_notice"; // the meeting app records it itself
 
   function jump(segId: number) {
     const el = document.getElementById(`s${segId}`);
@@ -143,7 +144,9 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
   };
   const manage = (
     <section className="small muted noprint">
-      <p>Consent: {m.consent?.method === "bot_chat_announcement" ? "the notetaker announced the recording in the meeting chat" : `confirmed by ${m.consent?.by ?? "the uploader"} at upload`}.</p>
+      <p>Consent: {m.consent?.method === "bot_chat_announcement" ? "the notetaker announced the recording in the meeting chat"
+        : m.consent?.method === "platform_recording_notice" ? "the meeting app told everyone in the call that it was recording"
+        : `confirmed by ${m.consent?.by ?? "the uploader"} at upload`}.</p>
       {m.role === "owner" && m.has_audio && !m.transcript_purged && (
         <form className="row" style={{ marginBottom: 12 }} onSubmit={(e) => { e.preventDefault(); again(String(new FormData(e.currentTarget).get("language"))); }}>
           <label htmlFor="al" style={{ margin: 0 }}>Wrong language or speakers?</label>
@@ -219,7 +222,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
           {m.notes && <a className="btn ghost" href={`/api/meetings/${m.id}/export.docx`} download>Word</a>}
           {m.notes && <button className="ghost" onClick={() => window.print()}>Print or PDF</button>}
           {m.notes && <a className="btn ghost" href={`/api/meetings/${m.id}/export.md`} download={`${m.title}.md`}>Text</a>}
-          {m.role === "owner" && inCall && (
+          {m.role === "owner" && inCall && !noBot && (
             <button className="ghost" onClick={() => api(`/api/meetings/${m.id}/stop-bot`, { method: "POST" }).then(reload).catch(tell)}>Stop recording</button>
           )}
           {m.role === "owner" && <button className="lime" onClick={() => setPanel(panel ? null : "share")} aria-expanded={panel === "share"}
@@ -244,10 +247,12 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
       </>)}
       {!["ready", "failed"].includes(m.status) && (
         <div className="panel">
-          <h2>{inCall ? "Recording in progress" : m.status === "scheduled" ? "Notetaker scheduled" : "Creating your notes"}</h2>
+          <h2>{inCall ? "Recording in progress" : m.status === "scheduled" ? (noBot ? "Waiting for the meeting" : "Notetaker scheduled") : "Creating your notes"}</h2>
           <Progress m={m} />
           <p className="muted">
-            {inCall ? "The notetaker is in the meeting. Notes are created automatically when it ends."
+            {noBot && (inCall || m.status === "scheduled") ? "Someone in the call must press Record in the meeting app, unless the organizer turned on "
+                + "auto-recording. Notes are created once the app has saved the recording."
+              : inCall ? "The notetaker is in the meeting. Notes are created automatically when it ends."
               : m.status === "scheduled" ? "The notetaker will join when the meeting starts."
               : "You can leave this page. The meeting list shows when it's done."}
           </p>

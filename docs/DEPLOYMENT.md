@@ -34,9 +34,26 @@ For Zoom, the consent message in the chat needs **Continuous Meeting Chat** to b
 
 1. In Google Cloud console, create an OAuth client of type Web application. Set the redirect URI to
    `https://<domain>/auth/callback/google`.
-2. Configure the consent screen as Internal, with scopes `openid`, `email`, `profile` and
-   `https://www.googleapis.com/auth/calendar.events`.
-3. Put the values in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+2. Under APIs and services, enable the Google Calendar API, the Google Meet REST API and the Google Drive API.
+3. Configure the consent screen as Internal, with scopes `openid`, `email`, `profile`,
+   `https://www.googleapis.com/auth/calendar.events`, `https://www.googleapis.com/auth/meetings.space.readonly`
+   and `https://www.googleapis.com/auth/drive.meet.readonly`. The last one is a restricted scope: if your Workspace
+   admin limits apps' access to Drive, mark this app as trusted (admin console, Security, API controls) **before**
+   deploying, or Google refuses the whole sign-in, not only the Meet part.
+4. Put the values in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+
+**Google Meet without the Recall.ai bot.** When `RECALL_API_KEY` is empty, a Meet meeting that someone chose to record is
+not joined by a bot. Meet records the call itself, and about every 10 minutes after it starts the app looks for the
+recording and, once Meet has saved it, downloads it from the organizer's Drive. Only the sound is kept. If Meet made a
+transcript too, speakers get their names from it. For this to work:
+
+- Someone in the call must press Record, or the organizer turns on auto-recording in the calendar event (Video call
+  options, Meeting records, Record the meeting). Auto-recording starts only when the host or a co-host joins from a
+  browser. Nothing recorded within 12 hours: the meeting shows "Nobody recorded this meeting in Google Meet."
+- Recording needs Business Standard or higher (or Enterprise, Essentials, Education Plus, Workspace Individual), and
+  the admin must allow it. Speaker names need transcripts, which Essentials and Enterprise Essentials don't have.
+- The meeting's **organizer** must sign in to the app with Google: Google shows a call and its recording only to its organizer.
+- Anyone who signed in before these scopes were added must sign out and in again: their old sign-in doesn't cover Meet.
 
 ## 2. Configure
 
