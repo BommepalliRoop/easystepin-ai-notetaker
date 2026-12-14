@@ -16,7 +16,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 
@@ -151,6 +151,8 @@ def create_bot(meeting_url: str, consent_message: str, join_at: datetime | None 
 
 def move_bot(bot_id: str, meeting_url: str, consent_message: str, join_at: datetime) -> str:
     """Move a bot that has not joined yet. Returns the id of the bot that will join."""
+    if not bot_id:  # the platform records this meeting itself: nothing to move
+        return None
     try:
         _recall("PATCH", f"/bot/{bot_id}/", json={"meeting_url": meeting_url,
                                                  "join_at": join_at.astimezone(timezone.utc).isoformat()})
@@ -165,6 +167,8 @@ def move_bot(bot_id: str, meeting_url: str, consent_message: str, join_at: datet
 
 def cancel_bot(bot_id: str):
     """Remove a bot that has not joined yet."""
+    if not bot_id:
+        return
     try:
         _recall("DELETE", f"/bot/{bot_id}/")
     except httpx.HTTPStatusError as e:
@@ -284,13 +288,88 @@ def verify_svix(secret: str, headers, body: bytes, tolerance_s: int = 300) -> bo
     return any(hmac.compare_digest(expected, s.split(",", 1)[-1]) for s in sigs.split())
 
 
-def download(url: str, dest) -> None:
-    with httpx.stream("GET", url, timeout=600, follow_redirects=True) as r:
+def download(url: str, dest, headers: dict | None = None) -> None:
+    with httpx.stream("GET", url, headers=headers, timeout=600, follow_redirects=True) as r:
         if not r.is_success:  # not raise_for_status: it quotes the URL, which is signed, and this text is logged and shown
             raise RuntimeError(f"the recording could not be downloaded ({r.status_code})")
         with open(dest, "wb") as f:
             for chunk in r.iter_bytes(1 << 20):
                 f.write(chunk)
+
+
+# ------------------------------------------------------------------ Zoom's own cloud recordings (no bot)
+# Someone records the meeting to the Zoom cloud (or automatic cloud recording is on), and the file is read afterwards
+# through a Server-to-Server OAuth app that the Zoom account's admin creates. See docs/DEPLOYMENT.md.
+
+def zoom_ready() -> bool:
+    s = settings()
+    return bool(s.zoom_account_id and s.zoom_client_id and s.zoom_client_secret)
+
+
+def zoom_number(url: str | None) -> str | None:
+    """The meeting number of a zoom.us/j/... link, which Zoom's API is asked by."""
+    key = meeting_key(url) if url else ""
+    return key.removeprefix("zoom:") if key.startswith("zoom:") else None
+
+
+def _zoom(token: str, path: str, **params) -> httpx.Response | None:
+    """None for 404: a call not held yet, nothing recorded, or a meeting hosted in another company's Zoom account."""
+    r = httpx.get(f"https://api.zoom.us/v2{path}", params=params, timeout=30, headers={"Authorization": f"Bearer {token}"})
+    if r.status_code == 404:
+        return None
+    r.raise_for_status()
+    return r
+
+
+def zoom_recording(join_url: str, start: datetime) -> tuple[dict | None, str]:
+    """The cloud recording of the call held on this link nearest `start`, and the token its files download with.
+    One link serves many calls (a recurring meeting, someone's personal room), so the call is picked by its start time,
+    never "the latest": that could be the next call on the link, and its recording would go to this meeting's people."""
+    s = settings()
+    r = httpx.post("https://zoom.us/oauth/token", timeout=30, auth=(s.zoom_client_id, s.zoom_client_secret),
+                   data={"grant_type": "account_credentials", "account_id": s.zoom_account_id})
+    r.raise_for_status()
+    token = r.json()["access_token"]
+    r = _zoom(token, f"/past_meetings/{zoom_number(join_url)}/instances")  # calls that have ended
+    calls = [(abs(_parse(c["start_time"]) - start), c["uuid"]) for c in (r.json().get("meetings", []) if r else [])
+             if start - timedelta(minutes=30) <= _parse(c["start_time"]) < start + timedelta(hours=1)]
+    if not calls:
+        return None, token
+    uid = min(calls)[1]
+    uid = quote(quote(uid, safe=""), safe="") if uid.startswith("/") or "//" in uid else quote(uid, safe="")  # as Zoom asks
+    r = _zoom(token, f"/meetings/{uid}/recordings", include_fields="download_access_token")
+    rec = r.json() if r else None
+    return rec, (rec or {}).get("download_access_token") or token
+
+
+def zoom_files(rec: dict | None) -> tuple[dict | None, dict | None]:
+    """(sound, transcript): the sound-only file (the video if there is none) once Zoom has prepared it, and the audio
+    transcript that goes with it, if the account makes one."""
+    files = (rec or {}).get("recording_files", [])
+    # ponytail: recording stopped and started again makes several parts; only the longest is used. Join them with ffmpeg if that happens often
+    sound = max((f for f in files if f.get("file_type") == "M4A"), key=lambda f: f.get("file_size") or 0, default=None) or \
+        max((f for f in files if f.get("file_type") == "MP4"), key=lambda f: f.get("file_size") or 0, default=None)
+    if not sound or sound.get("status") != "completed":
+        return None, None
+    return sound, next((f for f in files if f.get("file_type") == "TRANSCRIPT" and f.get("status") == "completed"
+                        and f.get("recording_start") == sound.get("recording_start")), None)
+
+
+_CUE = re.compile(r"([\d:.]+) --> ([\d:.]+)[^\n]*\n(.+?): ")  # 00:00:01.480 --> 00:00:04.960 / Priya Sharma: Good morning
+
+
+def zoom_speaker_timeline(join_url: str, start: datetime) -> list[tuple[str, float, float]]:
+    """Who spoke when, in seconds from the start of the recording, from Zoom's audio transcript."""
+    rec, token = zoom_recording(join_url, start)
+    text = zoom_files(rec)[1]
+    if not text:
+        return []
+    r = httpx.get(text["download_url"], timeout=60, follow_redirects=True, headers={"Authorization": f"Bearer {token}"})
+    if not r.is_success:  # not raise_for_status: it quotes the URL
+        raise RuntimeError(f"Zoom's transcript could not be downloaded ({r.status_code})")
+    secs = lambda t: sum(float(x) * 60 ** i for i, x in enumerate(reversed(t.split(":"))))  # noqa: E731
+    return [(n, secs(a), secs(b)) for a, b, who in _CUE.findall(r.text)
+            if (n := _display_name({"name": who})) and n != "Unknown Speaker"]
 
 
 # ------------------------------------------------------------------ calendars

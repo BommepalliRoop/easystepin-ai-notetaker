@@ -10,6 +10,7 @@ Outside services are simulated in these tests. **What only real recordings and a
 | Upload a recording | Transcript with speakers, summary, decisions, tasks with owner and date, open questions | `test_full_flow_and_access_control` |
 | Ten people in one meeting all turn recording on | One notetaker joins, and all ten share one record | `test_ten_attendees_late_joiner_reschedule_and_cancel` |
 | A recurring call on the same link | One record for each call | `test_recurring_calls_on_one_link_get_one_record_each` |
+| A Zoom meeting recorded to the Zoom cloud, with no Recall.ai key | No bot joins. Once Zoom has prepared the recording, its sound-only file is downloaded into one record for all attendees, with the speakers' names from Zoom's transcript. Never the recording of another call held on the same link | `test_zoom_cloud_recording_is_fetched_without_a_bot` |
 | The meeting is moved or cancelled | The notetaker follows | `test_ten_attendees_late_joiner_reschedule_and_cancel`, `test_move_too_close_to_the_start_replaces_the_bot` |
 | People are named | S1 and S2 get the names the meeting showed. From speech alone, only with a line that proves it | `test_speakers_get_the_names_the_meeting_showed`, `test_speaker_names_need_evidence` |
 | Hindi, Telugu and Hindi-English speech | Words stay whole in search and in the checks on the notes | `test_hindi_and_telugu_words_stay_whole` |
@@ -61,6 +62,7 @@ Jokes, "if we had time", declined requests, finished work and reversed decisions
 | Scenario | Result | Checked by |
 |---|---|---|
 | Nobody lets it in, the host removes it, the link is wrong, sign-in is required | The meeting says which of these happened | `test_bot_that_never_recorded_says_why` |
+| Nobody records a Zoom meeting to the Zoom cloud | After 12 hours the meeting says so. While Zoom is still preparing a recording, it waits | `test_zoom_meeting_nobody_recorded_says_so` |
 | Everyone leaves, or the call goes silent | It leaves by itself, so nobody pays for an empty room | `test_bot_records_audio_only_and_leaves_an_empty_call` |
 | No notetaker is free | The person is told, and the calendar is tried again after 30 seconds | `test_no_free_notetaker_is_explained_and_tried_again` |
 | The "recording is ready" message never arrives, or arrives twice | It is found anyway, and paid for once | `test_lost_webhook_is_recovered_and_no_show_is_reported`, `test_repeated_and_late_webhooks_bill_once` |

@@ -4,17 +4,21 @@ import hashlib
 import hmac
 import json
 import re
+import shutil
 import subprocess
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import httpx
 import pytest
 
-from app import ai, config, integrations, models, notes, pricing, search, stt
+from sqlalchemy import select
+
+from app import ai, config, integrations, models, notes, pricing, search, stt, worker
+from app.security import encrypt
 from app.stt import Seg
-from conftest import chat, fake_service
+from conftest import chat, fake_service, login
 
 
 def test_silence_trim_and_timestamp_mapping(wav, tmp):
@@ -235,6 +239,7 @@ def test_mistyped_time_zone_is_explained_at_start(monkeypatch):
     finally:
         monkeypatch.undo()
         config.settings.cache_clear()
+        config.settings()  # the test settings again: an empty cache would keep whatever the next test's environment says
 
 
 @pytest.mark.parametrize("code, mark", [(200, "OK"), (401, "FIX"), (500, "FIX")])
@@ -502,3 +507,108 @@ def test_a_deadline_stated_for_the_team_makes_nobody_its_owner():
                                  seg_speaker={i: sp for i, (sp, _) in enumerate(lines)})
     assert [a["owner"] for a in out["action_items"]] == [None, "Ravi", "Priya", None, "Priya", None, "Ravi"]
     assert report["unknown_owner"] == 3
+
+
+# ------------------------------------------------------------------ Zoom's own cloud recordings (no bot)
+
+def zoom(monkeypatch, wav, calls, files, transcript=""):
+    """Zoom set up, no Recall.ai key, and Zoom's API answering as its docs describe. Returns the requests made."""
+    for k in ("account_id", "client_id", "client_secret"):
+        monkeypatch.setattr(config.settings(), f"zoom_{k}", f"zoom-{k}")
+    monkeypatch.setattr(config.settings(), "recall_api_key", "")
+    seen = []
+
+    def reply(method, url, **kw):
+        seen.append((method, url, kw))
+        if url.endswith("/transcript"):
+            return httpx.Response(200, text=transcript, request=httpx.Request(method, url))
+        body = ({"access_token": "api-token"} if url.endswith("/oauth/token") else {"meetings": calls} if url.endswith("/instances")
+                else files and {"recording_files": files, "download_access_token": "file-token"})
+        return httpx.Response(200 if body else 404, json=body or {"code": 3301}, request=httpx.Request(method, url))
+    monkeypatch.setattr(integrations.httpx, "post", lambda url, **kw: reply("POST", url, **kw))
+    monkeypatch.setattr(integrations.httpx, "get", lambda url, **kw: reply("GET", url, **kw))
+    monkeypatch.setattr(integrations, "download", lambda url, dest, headers=None: seen.append(("DOWNLOAD", url, headers)) or shutil.copy(wav, dest))
+    return seen
+
+
+def zoom_team(db, monkeypatch, domain, start, *people):
+    """People who signed in, each with the same Zoom meeting on their calendar, recording on for everyone."""
+    for p in people:
+        login(f"{p}@{domain}")
+    org = db.scalar(select(models.Org).where(models.Org.domain == domain))
+    org.policy = {**org.policy, "auto_join": "all"}
+    users = db.scalars(select(models.User).where(models.User.org_id == org.id).order_by(models.User.id)).all()
+    for u in users:
+        u.refresh_token_enc = encrypt(u.email)
+    db.commit()
+    cal = {u.email: [{"external_id": f"ev-{u.email}", "title": "Client call", "start": start, "end": start + timedelta(minutes=30),
+                      "join_url": f"https://us02web.zoom.us/j/85012345678?pwd={u.id}",  # each invitee's link has its own passcode
+                      "attendees": [{"name": "", "email": x.email} for x in users]}] for u in users}
+    monkeypatch.setattr(integrations, "_token", lambda idp, token: (token, None))
+    monkeypatch.setattr(integrations, "list_events", lambda idp, access, days=7: cal[access])
+    for u in users:
+        worker.sync_user_calendar(db, u)
+    return cal, users, db.scalars(select(models.Meeting).where(models.Meeting.org_id == org.id)).all()
+
+
+def test_zoom_cloud_recording_is_fetched_without_a_bot(db, wav, monkeypatch):
+    start = models.now().replace(microsecond=0) - timedelta(hours=1)
+    at = lambda d: (start + d).isoformat().replace("+00:00", "Z")  # noqa: E731
+    files = [{"file_type": t, "status": "completed", "recording_start": at(timedelta(minutes=4)), "file_size": n,
+              "download_url": f"https://us02web.zoom.us/rec/download/{t.lower()}"} for t, n in (("MP4", 900), ("M4A", 90), ("TRANSCRIPT", 1))]
+    files[2]["download_url"] = "https://us02web.zoom.us/rec/download/transcript"
+    seen = zoom(monkeypatch, wav, files=files, calls=[
+        {"uuid": "/a//b==", "start_time": at(timedelta(minutes=3))},
+        {"uuid": "next-call", "start_time": at(timedelta(minutes=50))},  # the next call on the same link: never this meeting's
+        {"uuid": "last-week", "start_time": at(timedelta(days=-7))}],
+        transcript="WEBVTT\n\n1\n00:00:00.000 --> 00:00:09.000\nPriya  Sharma: Good morning, everyone.\n\n"
+                   "2\n00:00:10.000 --> 00:00:19.000\nRahul: Morning.\n\n3\n00:00:20.000 --> 00:00:21.000\nUnknown Speaker: Hi.\n")
+    _, _, (m,) = zoom_team(db, monkeypatch, "zoomcloud.com", start, "a", "b")  # two attendees, one record
+    assert m.bot_id is None and m.status == "scheduled" and m.consent["method"] == "platform_recording_notice"
+    stt.fake_segments = [{"speaker": "S1", "start": 0, "end": 10, "text": "Good morning, everyone."},
+                         {"speaker": "S2", "start": 10, "end": 20, "text": "Morning."}]
+    ai.fake_responder = lambda s, u, sc: {"title": "T", "language": "en", "summary": "S", "key_points": [], "decisions": [],
+                                          "action_items": [], "open_questions": [], "speaker_names": []}
+    worker.check_zoom_recordings(db)
+    while worker.run_once(db):
+        pass
+    db.refresh(m)
+    assert m.status == "ready" and m.audio_path.endswith(".m4a")  # the sound-only file, not the video
+    assert m.speaker_map == {"S1": "Priya Sharma", "S2": "Rahul"}
+    token = next(kw for method, url, kw in seen if url == "https://zoom.us/oauth/token")
+    assert token["auth"] == ("zoom-client_id", "zoom-client_secret")
+    assert token["data"] == {"grant_type": "account_credentials", "account_id": "zoom-account_id"}
+    urls = [url for _, url, _ in seen]
+    assert "https://api.zoom.us/v2/past_meetings/85012345678/instances" in urls
+    assert "https://api.zoom.us/v2/meetings/%252Fa%252F%252Fb%253D%253D/recordings" in urls  # Zoom asks for this UUID encoded twice
+    assert ("DOWNLOAD", "https://us02web.zoom.us/rec/download/m4a", {"Authorization": "Bearer file-token"}) in seen
+
+
+def test_zoom_meeting_nobody_recorded_says_so(db, wav, monkeypatch):
+    start = models.now().replace(microsecond=0) + timedelta(days=1)
+    zoom(monkeypatch, wav, calls=[], files=[])
+    cal, (a, b), (m,) = zoom_team(db, monkeypatch, "zoomnone.com", start, "a", "b")
+    cal[a.email][0]["start"] = start + timedelta(days=1)  # moved: no bot to move, the record follows
+    worker.sync_user_calendar(db, a)
+    db.refresh(m)
+    assert m.started_at == start + timedelta(days=1) and m.bot_id is None
+    m.started_at = models.now() - timedelta(hours=13)  # held yesterday, and nobody pressed Record
+    db.commit()
+    worker.check_zoom_recordings(db)
+    db.refresh(m)
+    assert m.status == "failed" and m.error.startswith("Nobody recorded this meeting to the Zoom cloud")
+
+    late = models.now() - timedelta(hours=1)
+    files = [{"file_type": "M4A", "status": "processing", "recording_start": late.isoformat(), "download_url": "https://us02web.zoom.us/rec/x"}]
+    zoom(monkeypatch, wav, calls=[{"uuid": "u1", "start_time": late.isoformat()}], files=files)
+    m.status, m.started_at = "scheduled", late
+    db.commit()
+    worker.check_zoom_recordings(db)
+    db.refresh(m)
+    assert m.status == "recording" and [s for s, _ in m.progress["steps"]] == ["fetching"]  # Zoom is still preparing it: wait
+    cal[a.email], cal[b.email] = [], []  # cancelled: nothing to call off at a vendor
+    m.status, m.started_at = "scheduled", start + timedelta(days=1)
+    db.commit()
+    worker.sync_user_calendar(db, a)
+    worker.sync_user_calendar(db, b)
+    assert db.get(models.Meeting, m.id) is None
