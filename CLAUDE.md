@@ -13,7 +13,8 @@ the benchmark results, the open pull request and the branches waiting to be merg
 
 - Commit or push only when asked. **Push commits together, not one by one**: CI runs on pull requests and on pushes
   to `main`, and the free GitHub Actions minutes are limited.
-- Stage files by name; never `git add -A`. Never commit `docs/superpowers/` (local planning notes) or `.env`.
+- Stage files by name; never `git add -A`. Never commit `.env`. `docs/superpowers/` holds the plans and the
+  12 December review of the app.
 - `.env` is not in git. It holds real keys and `ENV=production`: don't edit it for local tests, use separate settings.
 - Keep changes small: the shortest diff that works, plus one runnable check (a test in `backend/tests/test_units.py`).
 - Write for people in plain words: what changed, what was measured, what is still wrong.
