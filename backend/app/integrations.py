@@ -312,13 +312,8 @@ def zoom_number(url: str | None) -> str | None:
     return key.removeprefix("zoom:") if key.startswith("zoom:") else None
 
 
-def _zoom(token: str, path: str, **params) -> httpx.Response | None:
-    """None for 404: a call not held yet, nothing recorded, or a meeting hosted in another company's Zoom account."""
-    r = httpx.get(f"https://api.zoom.us/v2{path}", params=params, timeout=30, headers={"Authorization": f"Bearer {token}"})
-    if r.status_code == 404:
-        return None
-    r.raise_for_status()
-    return r
+def _zoom(token: str, path: str, **params) -> httpx.Response:
+    return httpx.get(f"https://api.zoom.us/v2{path}", params=params, timeout=30, headers={"Authorization": f"Bearer {token}"})
 
 
 def zoom_recording(join_url: str, start: datetime) -> tuple[dict | None, str]:
@@ -330,16 +325,24 @@ def zoom_recording(join_url: str, start: datetime) -> tuple[dict | None, str]:
                    data={"grant_type": "account_credentials", "account_id": s.zoom_account_id})
     r.raise_for_status()
     token = r.json()["access_token"]
-    r = _zoom(token, f"/past_meetings/{zoom_number(join_url)}/instances")  # calls that have ended
-    calls = [(abs(_parse(c["start_time"]) - start), c["uuid"]) for c in (r.json().get("meetings", []) if r else [])
-             if start - timedelta(minutes=30) <= _parse(c["start_time"]) < start + timedelta(hours=1)]
-    if not calls:
+    near = lambda t: bool(t) and start - timedelta(minutes=30) <= _parse(t) < start + timedelta(hours=1)  # noqa: E731
+    # Calls that have ended. Refused (say the app lacks that scope) counts as none listed: the fallback below stays safe.
+    r = _zoom(token, f"/past_meetings/{zoom_number(join_url)}/instances")
+    calls = sorted((abs(_parse(c["start_time"]) - start), c["uuid"]) for c in (r.json().get("meetings", []) if r.is_success else [])
+                   if near(c.get("start_time")))
+    if calls:
+        uid = calls[0][1]
+        path = quote(quote(uid, safe=""), safe="") if uid.startswith("/") or "//" in uid else quote(uid, safe="")  # as Zoom asks
+    else:  # ponytail: Zoom's docs don't say whether one-off meetings are listed; if not, its latest call, if it began in time
+        path = zoom_number(join_url)
+    r = _zoom(token, f"/meetings/{path}/recordings", include_fields="download_access_token")
+    if r.status_code == 404:  # code 3301: nobody recorded it. Also a meeting hosted in another company's Zoom account
         return None, token
-    uid = min(calls)[1]
-    uid = quote(quote(uid, safe=""), safe="") if uid.startswith("/") or "//" in uid else quote(uid, safe="")  # as Zoom asks
-    r = _zoom(token, f"/meetings/{uid}/recordings", include_fields="download_access_token")
-    rec = r.json() if r else None
-    return rec, (rec or {}).get("download_access_token") or token
+    r.raise_for_status()
+    rec = r.json()
+    if not calls and not near(rec.get("start_time")):
+        return None, token
+    return rec, rec.get("download_access_token") or token
 
 
 def zoom_files(rec: dict | None) -> tuple[dict | None, dict | None]:

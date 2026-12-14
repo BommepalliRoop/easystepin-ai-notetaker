@@ -54,8 +54,12 @@ What it needs:
 
 Set it up (a Zoom account admin does this):
 1. On marketplace.zoom.us, choose Develop, then Build App, then **Server-to-Server OAuth**. Give it a name.
-2. Under Scopes, add `cloud_recording:read:list_recording_files:admin` and
-   `meeting:read:list_past_instances:admin`. Then activate the app.
+2. Under Scopes, add `cloud_recording:read:list_recording_files:admin`.
+   - Also add the scope that lists a meeting's past calls (`meeting:read:list_past_instances:admin`, if Zoom names it so).
+     It lets the app find the right call on a link used again and again, such as a recurring meeting or a personal
+     meeting room. Without it, a recording is taken only if it is the link's latest call and began near the calendar time.
+   - Then activate the app. The admin who creates it needs the role permission to view recording content, so the files
+     can be downloaded.
 3. Put the app's Account ID, Client ID and Client Secret in `ZOOM_ACCOUNT_ID`, `ZOOM_CLIENT_ID` and `ZOOM_CLIENT_SECRET`.
 4. Optional, under Settings, Recording, Advanced cloud recording settings:
    - **Create audio transcript** lets the app put real names on the speakers.

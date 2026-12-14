@@ -511,7 +511,7 @@ def test_a_deadline_stated_for_the_team_makes_nobody_its_owner():
 
 # ------------------------------------------------------------------ Zoom's own cloud recordings (no bot)
 
-def zoom(monkeypatch, wav, calls, files, transcript=""):
+def zoom(monkeypatch, wav, calls, files, transcript="", latest=None):
     """Zoom set up, no Recall.ai key, and Zoom's API answering as its docs describe. Returns the requests made."""
     for k in ("account_id", "client_id", "client_secret"):
         monkeypatch.setattr(config.settings(), f"zoom_{k}", f"zoom-{k}")
@@ -523,11 +523,15 @@ def zoom(monkeypatch, wav, calls, files, transcript=""):
         if url.endswith("/transcript"):
             return httpx.Response(200, text=transcript, request=httpx.Request(method, url))
         body = ({"access_token": "api-token"} if url.endswith("/oauth/token") else {"meetings": calls} if url.endswith("/instances")
-                else files and {"recording_files": files, "download_access_token": "file-token"})
+                else files and {"recording_files": files, "download_access_token": "file-token", "start_time": latest})
         return httpx.Response(200 if body else 404, json=body or {"code": 3301}, request=httpx.Request(method, url))
     monkeypatch.setattr(integrations.httpx, "post", lambda url, **kw: reply("POST", url, **kw))
     monkeypatch.setattr(integrations.httpx, "get", lambda url, **kw: reply("GET", url, **kw))
-    monkeypatch.setattr(integrations, "download", lambda url, dest, headers=None: seen.append(("DOWNLOAD", url, headers)) or shutil.copy(wav, dest))
+    def download(url, dest, headers=None):  # what Zoom sends: the meeting's sound, and here a picture too
+        seen.append(("DOWNLOAD", url, headers))
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=size=64x64:duration=12", "-i", str(wav),
+                        "-c:v", "mpeg4", "-c:a", "aac", "-shortest", str(dest)], check=True)
+    monkeypatch.setattr(integrations, "download", download)
     return seen
 
 
@@ -573,7 +577,10 @@ def test_zoom_cloud_recording_is_fetched_without_a_bot(db, wav, monkeypatch):
     while worker.run_once(db):
         pass
     db.refresh(m)
-    assert m.status == "ready" and m.audio_path.endswith(".m4a")  # the sound-only file, not the video
+    assert m.status == "ready" and m.audio_path.endswith(".m4a")
+    video = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=index", "-of", "csv=p=0",
+                            m.audio_path], capture_output=True, check=True).stdout
+    assert video == b""  # sound only, as with the bot: nobody's camera or shared screen is kept
     assert m.speaker_map == {"S1": "Priya Sharma", "S2": "Rahul"}
     token = next(kw for method, url, kw in seen if url == "https://zoom.us/oauth/token")
     assert token["auth"] == ("zoom-client_id", "zoom-client_secret")
@@ -581,12 +588,13 @@ def test_zoom_cloud_recording_is_fetched_without_a_bot(db, wav, monkeypatch):
     urls = [url for _, url, _ in seen]
     assert "https://api.zoom.us/v2/past_meetings/85012345678/instances" in urls
     assert "https://api.zoom.us/v2/meetings/%252Fa%252F%252Fb%253D%253D/recordings" in urls  # Zoom asks for this UUID encoded twice
-    assert ("DOWNLOAD", "https://us02web.zoom.us/rec/download/m4a", {"Authorization": "Bearer file-token"}) in seen
+    assert ("DOWNLOAD", "https://us02web.zoom.us/rec/download/m4a", {"Authorization": "Bearer file-token"}) in seen  # not the video
 
 
 def test_zoom_meeting_nobody_recorded_says_so(db, wav, monkeypatch):
     start = models.now().replace(microsecond=0) + timedelta(days=1)
-    zoom(monkeypatch, wav, calls=[], files=[])
+    lost = [{"file_type": "M4A", "status": "completed", "download_url": "https://us02web.zoom.us/rec/lost"}]
+    zoom(monkeypatch, wav, calls=[], files=lost, latest=(start - timedelta(days=8)).isoformat())  # only last week's call
     cal, (a, b), (m,) = zoom_team(db, monkeypatch, "zoomnone.com", start, "a", "b")
     cal[a.email][0]["start"] = start + timedelta(days=1)  # moved: no bot to move, the record follows
     worker.sync_user_calendar(db, a)
@@ -600,7 +608,7 @@ def test_zoom_meeting_nobody_recorded_says_so(db, wav, monkeypatch):
 
     late = models.now() - timedelta(hours=1)
     files = [{"file_type": "M4A", "status": "processing", "recording_start": late.isoformat(), "download_url": "https://us02web.zoom.us/rec/x"}]
-    zoom(monkeypatch, wav, calls=[{"uuid": "u1", "start_time": late.isoformat()}], files=files)
+    zoom(monkeypatch, wav, calls=[], files=files, latest=late.isoformat())  # Zoom listed no call: its latest one began in time
     m.status, m.started_at = "scheduled", late
     db.commit()
     worker.check_zoom_recordings(db)

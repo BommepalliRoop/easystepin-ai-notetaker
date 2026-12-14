@@ -9,6 +9,7 @@ import logging
 import re
 import shutil
 import signal
+import subprocess
 import time
 import uuid
 from contextlib import contextmanager
@@ -666,8 +667,14 @@ def _fetch_zoom(db, m: Meeting) -> str | None:
     sound = integrations.zoom_files(rec)[0]
     if not sound:
         return "Zoom didn't finish preparing the recording."
-    dest = storage() / f"{m.id}_{uuid.uuid4().hex}.{'mp4' if sound['file_type'] == 'MP4' else 'm4a'}"
-    integrations.download(sound["download_url"], dest, {"Authorization": f"Bearer {token}"})
+    dest = storage() / f"{m.id}_{uuid.uuid4().hex}.m4a"
+    video = dest.with_suffix(".mp4")  # the video when Zoom made no sound-only file
+    try:
+        integrations.download(sound["download_url"], video, {"Authorization": f"Bearer {token}"})
+        # Sound only, as with the bot: nobody's camera or shared screen is kept.
+        subprocess.run(["ffmpeg", "-v", "error", "-y", *stt.ONLY, "-i", str(video), "-vn", "-c:a", "copy", str(dest)], check=True)
+    finally:
+        video.unlink(missing_ok=True)
     m.audio_path, m.audio_sha256, m.status = str(dest), stt.sha256_file(dest), "queued"
     enqueue(db, "process_meeting", meeting_id=m.id)
     return None
