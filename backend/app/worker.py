@@ -199,10 +199,11 @@ def transcribe_meeting(db, m: Meeting, org: Org, fresh: bool = False):
 
 def name_speakers(db, m: Meeting):
     """The meeting platform knows who was speaking when, so S1 and S2 can get real names without guessing."""
-    if not m.bot_id and not (m.source == "bot" and m.platform == "meet"):
+    if not m.bot_id and not (m.source == "bot" and m.platform in ("meet", "zoom")):
         return
     try:  # asked for again: Recall's links expire
-        turns = integrations.speaker_timeline(integrations.bot_details(m.bot_id)) if m.bot_id else meet_turns(db, m)
+        turns = (integrations.speaker_timeline(integrations.bot_details(m.bot_id)) if m.bot_id else meet_turns(db, m)
+                 if m.platform == "meet" else integrations.zoom_speaker_timeline(m.meeting_url, m.started_at))
     except Exception:  # noqa: BLE001 - nice to have; the notes still work with S1, S2
         log.exception("speaker timeline unavailable for meeting %s", m.id)
         return
@@ -500,6 +501,8 @@ def book_notetaker(db, u: User, org: Org, ev: CalendarEvent) -> bool:
         schedule_bot(db, u, org, ev)
     elif ev.record and ev.platform == "meet" and u.idp == "google":  # no bot: Meet records it, check_meet_recordings fetches it
         schedule_bot(db, u, org, ev, bot=False)
+    elif ev.record and integrations.zoom_ready() and integrations.zoom_number(ev.join_url):  # no bot: Zoom records it
+        schedule_bot(db, u, org, ev, bot=False)  # and check_zoom_recordings fetches it
     db.flush()
     return True
 
@@ -704,6 +707,51 @@ def delete_bot_media(db, bot_id: str):
     integrations.delete_bot_media(bot_id)
 
 
+# ------------------------------------------------------------------ Zoom records the call itself (no bot)
+
+def check_zoom_recordings(db):
+    """Zoom meetings with no Recall.ai bot: someone records to the Zoom cloud (or automatic cloud recording is on), and
+    the file is downloaded once Zoom has prepared it. Zoom tells us nothing, so this looks every 10 minutes."""
+    for mid in db.scalars(select(Meeting.id).where(Meeting.source == "bot", Meeting.platform == "zoom", Meeting.bot_id.is_(None),
+                                                    Meeting.status.in_(WITH_BOT), Meeting.started_at < now())).all():
+        with held(f"meeting:{mid}") as mine:
+            m = db.get(Meeting, mid, populate_existing=True)
+            if not (mine and m and m.status in WITH_BOT and not m.audio_path):
+                continue
+            try:
+                why = _fetch_zoom(db, m)
+            except Exception:  # noqa: BLE001 - tried again on the next round
+                log.exception("Zoom recording download failed for meeting %s", mid)
+                db.rollback()
+                why = "The recording couldn't be downloaded from Zoom."
+            if why and m.started_at < now() - timedelta(hours=12):  # "Process again" looks once more
+                m.status, m.error = "failed", why
+            db.commit()
+
+
+def _fetch_zoom(db, m: Meeting) -> str | None:
+    """Downloads the recording once Zoom has prepared it. Until then, returns what to tell people if it never comes."""
+    rec, token = integrations.zoom_recording(m.meeting_url, m.started_at)
+    if not rec:
+        return "Nobody recorded this meeting to the Zoom cloud, or it was hosted in another company's Zoom account."
+    m.status = "recording"
+    step(db, m, "fetching")  # the call is over, and was recorded
+    sound = integrations.zoom_files(rec)[0]
+    if not sound:
+        return "Zoom didn't finish preparing the recording."
+    dest = storage() / f"{m.id}_{uuid.uuid4().hex}.m4a"
+    video = dest.with_suffix(".mp4")  # the video when Zoom made no sound-only file
+    try:
+        integrations.download(sound["download_url"], video, {"Authorization": f"Bearer {token}"})
+        # Sound only, as with the bot: nobody's camera or shared screen is kept.
+        subprocess.run(["ffmpeg", "-v", "error", "-y", *stt.ONLY, "-i", str(video), "-vn", "-c:a", "copy", str(dest)], check=True)
+    finally:
+        video.unlink(missing_ok=True)
+    m.audio_path, m.audio_sha256, m.status = str(dest), stt.sha256_file(dest), "queued"
+    enqueue(db, "process_meeting", meeting_id=m.id)
+    return None
+
+
 HANDLERS = {
     "delete_bot_media": delete_bot_media,
     "process_meeting": process_meeting,
@@ -715,6 +763,7 @@ HANDLERS = {
     "fetch_bot_recording": fetch_bot_recording,
     "check_bots": check_bots,
     "check_meet_recordings": check_meet_recordings,
+    "check_zoom_recordings": check_zoom_recordings,
 }
 
 
@@ -734,7 +783,7 @@ def main():
     init_db()
     db = SessionLocal()()
     periodic = {"retention": (6 * 3600, 0.0), "sync_calendars": (600, 0.0), "check_bots": (600, 0.0),
-                "check_meet_recordings": (600, 0.0)}
+                "check_meet_recordings": (600, 0.0), "check_zoom_recordings": (600, 0.0)}
     log.info("worker started")
     while not stopping:
         t = time.time()

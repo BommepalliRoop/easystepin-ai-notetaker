@@ -10,6 +10,7 @@ That setup handles a few hundred employees. Scaling notes are at the end.
 | AI for the notes | Anthropic (console.anthropic.com → API keys) by default, or OpenAI, Google Gemini, DeepSeek, Alibaba Qwen, Mistral, Groq or OpenRouter: set `LLM_EXTRACT`, `LLM_ESCALATE` and `LLM_QA` to `<provider>:<model>` (examples in `.env.example`). Each company's admin can also enter its own key under Admin, AI provider, which needs `FERNET_KEY` | `ANTHROPIC_API_KEY`, or that provider's `<PROVIDER>_API_KEY` |
 | Speech-to-text | AssemblyAI, Deepgram or Sarvam dashboard. For Sarvam, **first** set Settings → Workspace → Data policy → Model APIs to **No retention**: it keeps data indefinitely until you do, and the change does not reach older data | `STT_PROVIDER`, and `ASSEMBLYAI_API_KEY`, `DEEPGRAM_API_KEY` or `SARVAM_API_KEY` |
 | Meeting bot | Recall.ai dashboard, API keys page: create an API key **and** a verification secret (`whsec_...`; it can be shown only once). Then add a webhook endpoint `https://<domain>/webhooks/recall` and subscribe it to the bot status events. Accounts from before 2025-12-15 use the endpoint's own signing secret | `RECALL_API_KEY`, `RECALL_REGION`, `RECALL_WEBHOOK_SECRET` |
+| Zoom recordings, without the bot (optional) | A Server-to-Server OAuth app made by your Zoom account's admin: see [Zoom cloud recordings](#zoom-cloud-recordings-optional-no-bot) | `ZOOM_ACCOUNT_ID`, `ZOOM_CLIENT_ID`, `ZOOM_CLIENT_SECRET` |
 | Email | Any SMTP relay (Microsoft 365, Google Workspace, SES, SendGrid) | `SMTP_*` |
 
 **Which speech service for which language?** AssemblyAI (the default) is the cheapest for English, Hindi and the Hindi-English mix.
@@ -54,6 +55,36 @@ transcript too, speakers get their names from it. For this to work:
   the admin must allow it. Speaker names need transcripts, which Essentials and Enterprise Essentials don't have.
 - The meeting's **organizer** must sign in to the app with Google: Google shows a call and its recording only to its organizer.
 - Anyone who signed in before these scopes were added must sign out and in again: their old sign-in doesn't cover Meet.
+
+### Zoom cloud recordings (optional, no bot)
+
+Zoom records the meeting itself, and the app downloads that recording once the meeting is over. No bot joins, and
+Recall.ai isn't needed. This is used for Zoom meetings while `RECALL_API_KEY` is empty.
+
+What it needs:
+- **Someone records to the cloud.** The host presses Record, then Record to the cloud, or the admin turns on
+  Settings, Recording, **Automatic recording**, "In the cloud". Zoom tells everyone in the call that it is recording.
+- **Zoom Pro, Business, Education or Enterprise.** The free plan has no cloud recording.
+- **The meeting is hosted in your company's Zoom account.** Calls hosted by other companies can't be fetched.
+- **The meeting is on a signed-in person's Outlook or Google calendar, with Record ticked.** Only `zoom.us/j/...`
+  links are covered; personal links such as `zoom.us/my/name` are not.
+
+Set it up (a Zoom account admin does this):
+1. On marketplace.zoom.us, choose Develop, then Build App, then **Server-to-Server OAuth**. Give it a name.
+2. Under Scopes, add `cloud_recording:read:list_recording_files:admin`.
+   - Also add the scope that lists a meeting's past calls (`meeting:read:list_past_instances:admin`, if Zoom names it so).
+     It lets the app find the right call on a link used again and again, such as a recurring meeting or a personal
+     meeting room. Without it, a recording is taken only if it is the link's latest call and began near the calendar time.
+   - Then activate the app. The admin who creates it needs the role permission to view recording content, so the files
+     can be downloaded.
+3. Put the app's Account ID, Client ID and Client Secret in `ZOOM_ACCOUNT_ID`, `ZOOM_CLIENT_ID` and `ZOOM_CLIENT_SECRET`.
+4. Optional, under Settings, Recording, Advanced cloud recording settings:
+   - **Create audio transcript** lets the app put real names on the speakers.
+   - **Record an audio only file** makes the download much smaller than the video.
+
+The app looks every 10 minutes after a meeting starts. Notes follow once Zoom has prepared the recording, which
+can take from minutes to hours. If no recording appears within 12 hours, the meeting says so in plain words. The app
+leaves Zoom's own copy alone, and Zoom's retention settings apply to it.
 
 ## 2. Configure
 
@@ -161,6 +192,7 @@ Changes are recorded in the audit log.
 
 - [ ] A recording of over 100 MB uploaded through the HTTPS proxy (the app refuses requests that don't say how large they are)
 - [ ] One real Teams, one Meet and one Zoom call recorded by the bot end to end
+- [ ] If `ZOOM_*` is set: one real Zoom meeting recorded to the cloud and fetched end to end (the Zoom calls follow Zoom's docs but have not run against a real account)
 - [ ] `python bench/run_bench.py --baseline` on real recordings, with results copied into COST_ANALYSIS.md
 - [ ] The same with `--noise 10`, and `UNCLEAR` in `backend/app/main.py` set from the measured `stt_confidence`
 - [ ] Hindi-English code-switched recording tested with each STT provider you hold a key for

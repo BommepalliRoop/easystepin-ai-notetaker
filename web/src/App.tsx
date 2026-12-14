@@ -11,15 +11,17 @@ import Ribbon, { color, type Seg } from "./Ribbon";
 export type Me = {
   id: number; email: string; name: string; role: "admin" | "member";
   org: { name: string; domain: string }; calendar_connected: boolean; calendar_lost: boolean; auto_join: string; consent_message: string;
-  max_upload_mb: number; notetaker_ready: boolean; meet_recordings: boolean;
+  max_upload_mb: number; notetaker_ready: boolean; meet_recordings: boolean; zoom_recordings: boolean;
 };
 /** Why the meeting notetaker can't be sent, or null when it can. */
 export const notetakerOff = (me: Me) => me.auto_join === "off" ? "Your organisation has turned the meeting notetaker off."
   : !me.notetaker_ready ? "The meeting notetaker isn't set up yet: an administrator needs to add its key. Until then, upload a recording of the meeting."
   : null;
-/** Why a calendar meeting can't be recorded, or null. Google Meet records the call itself, so it needs no notetaker key. */
+/** Why a calendar meeting can't be recorded, or null. Google Meet and Zoom record the call themselves, so they need no
+ * notetaker key. */
 export const recordOff = (me: Me, platform: string | null) =>
-  platform === "meet" && me.meet_recordings && me.auto_join !== "off" ? null : notetakerOff(me);
+  ((platform === "meet" && me.meet_recordings) || (platform === "zoom" && me.zoom_recordings)) && me.auto_join !== "off"
+    ? null : notetakerOff(me);
 
 const Logo = () => <img src="/brand/logo.png" alt="EasyStepIn" width={480} height={168} />;
 
