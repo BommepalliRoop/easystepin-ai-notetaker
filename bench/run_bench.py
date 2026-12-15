@@ -254,7 +254,10 @@ def main():
         m = Meeting(org_id=org.id, owner_id=user.id, title=ref.get("title", audio.stem), audio_path=str(dest),
                     audio_sha256=uuid.uuid4().hex * 2,  # unique on purpose: the bench must not hit the dedupe path
                     started_at=datetime.fromisoformat(ref["date"]), participants=ref.get("participants", []),
-                    consent={"method": "benchmark"})
+                    consent={"method": "benchmark"},
+                    # The notes' checks run when the notes are in the language heard: the made-up Telugu and Hindi
+                    # meetings, with English notes, must not be heard as English, the fake speech-to-text's default.
+                    language=ref.get("language") if s.stt_provider == "fake" else None)
         # a fixed notes language lets a multilingual meeting be scored against its reference
         org.policy = {**org.policy, "summary_language": ref.get("notes_language", "auto"), "terms": ref.get("terms", [])}
         db.add(m)

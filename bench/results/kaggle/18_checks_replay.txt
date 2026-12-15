@@ -1,0 +1,59 @@
+1. Dates in the notes, which must be said in the lines they cite (English notes of the meetings in English or
+   in Hindi and English, runs 07, 09 and 13; heard as English)
+run 07 Mobile app release review          dates 4, taken out or marked 0
+run 07 Customer portal planning           dates 6, taken out or marked 0
+run 07 New office move                    dates 2, taken out or marked 0
+run 09 Operations review, 5 minutes       dates 2, taken out or marked 0
+run 09 Operations review, 30 minutes      dates 2, taken out or marked 1
+    marked: decisions: The quarterly review will be moved to January 14.  (cites: I looked at the notifications numbers, nothing unusual there | Page load time for search is 2.6 seconds on average. Most qu)
+run 09 Operations review, 60 minutes      dates 3, taken out or marked 0
+run 09 Operations review, 180 minutes     dates 1, taken out or marked 0
+run 13 Operations review, 5 minutes       dates 3, taken out or marked 0
+run 13 Operations review, 30 minutes      dates 3, taken out or marked 0
+run 13 Operations review, 60 minutes      dates 1, taken out or marked 0
+run 13 Operations review, 180 minutes     dates 2, taken out or marked 0
+all: 29 dates, 1 taken out or marked
+
+2. The checks, now on for English notes of a meeting heard as English (runs 07, 09 and 13)
+run 07 Mobile app release review          items  8, marked "check this" 0 ->  0, stronger model asked again: False -> False
+run 07 Customer portal planning           items 11, marked "check this" 0 ->  0, stronger model asked again: False -> False
+run 07 New office move                    items  6, marked "check this" 0 ->  0, stronger model asked again: False -> False
+run 09 Operations review, 5 minutes       items 12, marked "check this" 0 ->  0, stronger model asked again: False -> False
+run 09 Operations review, 30 minutes      items 16, marked "check this" 0 ->  3, stronger model asked again: False -> False
+    marked: key_points: The meeting concluded with two main decisions and three action items, including moving the quarterly
+    marked: decisions: The quarterly review will be moved to January 14.
+    marked: decisions: The current pricing will remain unchanged for existing customers.
+run 09 Operations review, 60 minutes      items 24, marked "check this" 0 ->  2, stronger model asked again: False -> False
+    marked: key_points: Most user questions were related to inviting colleagues, downloading receipts, exporting reports, an
+    marked: key_points: Support ticket counts varied across features, with some showing decreases and others increases.
+run 09 Operations review, 180 minutes     items 85, marked "check this" 0 ->  7, stronger model asked again: False -> False
+    marked: key_points: Most frequently asked questions across features centered on inviting colleagues, changing languages,
+    marked: key_points: Support ticket numbers varied across features, with some showing an increase and others remaining st
+    marked: key_points: The dashboard needs to be completed by Friday.
+    marked: decisions: We will stop the weekly status email and use the dashboard instead (1343).
+    marked: action_items: Prepare the hiring plan for the support team.
+    marked: action_items: Check backup restore on the staging server
+    marked: action_items: Complete the dashboard
+run 13 Operations review, 5 minutes       items 11, marked "check this" 0 ->  0, stronger model asked again: False -> False
+run 13 Operations review, 30 minutes      items 15, marked "check this" 0 ->  2, stronger model asked again: False -> False
+    marked: key_points: User activity data shows fluctuations in feature usage, particularly in the admin panel, data export
+    marked: key_points: Feedback from teams and users is generally positive, with common questions focusing on language sett
+run 13 Operations review, 60 minutes      items 29, marked "check this" 0 ->  3, stronger model asked again: False -> False
+    marked: key_points: User activity varies across features, with the highest daily usage in notifications (up to 885 peopl
+    marked: key_points: Most user questions across multiple features focus on exporting reports and downloading receipts.
+    marked: open_questions: What can be done to reduce the number of questions about exporting reports and downloading receipts?
+run 13 Operations review, 180 minutes     items 75, marked "check this" 0 ->  6, stronger model asked again: False -> False
+    marked: key_points: The mobile app has seen increased daily active users, reaching 852 users per day.
+    marked: key_points: Several action items were assigned, including fixing the search timeout and addressing failed refund
+    marked: key_points: Support ticket trends showed mixed changes, with some modules seeing increases and others decreases.
+    marked: action_items: Call the payment gateway about failed refunds
+    marked: action_items: Send the invoice report to finance
+    marked: open_questions: How can the mobile app's usability be improved to address export-related questions?
+all: the stronger model asked again in 0 meetings with the check off, 0 with it on
+
+3. Meetings in another language, or two, heard as English by mistake: the checks without and with the rule that
+   leaves out lines in another script (run 07's Hindi and English meeting and run 08)
+run 07 New office move        items  6; without: marked  2, dates 0, stronger model asked again True; with: marked  0, dates 0, stronger model asked again False
+run 08 Website relaunch       items 11; without: marked 11, dates 4, stronger model asked again True; with: marked  0, dates 0, stronger model asked again False
+run 08 December sales review  items  8; without: marked  8, dates 2, stronger model asked again True; with: marked  0, dates 0, stronger model asked again False
+run 08 Sprint planning        items  9; without: marked  0, dates 0, stronger model asked again False; with: marked  0, dates 0, stronger model asked again False

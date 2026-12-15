@@ -164,6 +164,19 @@ def support(item_text: str, src: str) -> float:
     return len(w & _words(src)) / len(w) if w else 1.0
 
 
+def _latin(t: str) -> float:
+    letters = [c for c in t if c.isalpha()]
+    return sum(c < "\u0250" for c in letters) / len(letters) if letters else 1.0
+
+
+def _other_script(text: str, said: str) -> bool:
+    """Lines partly in another script, such as Hindi lines between English ones, share no words with the notes: the
+    checks leave such an item alone. In the made-up Hindi and English office move (run 07), heard as English, they
+    marked 2 of its 6 items "check this" and asked the stronger model again (run 18). ponytail: Hindi in Latin letters
+    is still compared."""
+    return abs(_latin(text) - _latin(said)) > 0.2
+
+
 def _norm(n: str) -> str:
     return re.sub(r"\s+", " ", n or "").strip().lower()
 
@@ -273,12 +286,15 @@ def _check_dates(notes: dict, seg_text: dict[int, str]) -> int:
     date nobody said is marked low confidence. ponytail: English month names and number words only."""
     dues = {(d.month, d.day) for a in notes["action_items"] if a.get("due") for d in [date.fromisoformat(a["due"])]}
     n = 0
-    if notes.get("summary"):  # no refs: the whole meeting counts as said
-        notes["summary"], n, _ = _unsaid_dates(notes["summary"], " ".join(seg_text.values()), dues)
+    whole = " ".join(seg_text.values())
+    if notes.get("summary") and not _other_script(notes["summary"], whole):  # no refs: the whole meeting is said
+        notes["summary"], n, _ = _unsaid_dates(notes["summary"], whole, dues)
     for key in LIST_KEYS:
         field = "task" if key == "action_items" else "text"
         for it in notes[key]:
             said = " ".join(seg_text.get(r + d, "") for r in it["refs"] for d in (-1, 0, 1))
+            if _other_script(it[field], said):
+                continue
             it[field], taken, left = _unsaid_dates(it[field], said, dues)
             if left:
                 it["confidence"] = "low"
@@ -304,7 +320,7 @@ def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_
             it = dict(it, refs=refs, confidence="high")
             if same_language:
                 ctx = " ".join(seg_text.get(r + d, "") for r in refs for d in (-1, 0, 1))
-                if support(text, ctx) < 0.2:
+                if not _other_script(text, ctx) and support(text, ctx) < 0.2:
                     it["confidence"] = "low"
                     report["low_support"] += 1
             if key == "action_items":

@@ -94,7 +94,13 @@ nothing about the 32B's quality.
 - The grounding check when the notes language is fixed (fixed on 15 December, branch
   `claude/compassionate-goldberg-h5ucis`): it and the date check now stay on when the fixed language is the one
   speech-to-text heard, such as English notes for an English meeting. Still off when they differ (English notes of a
-  Hindi meeting), and with Whisper (`openai_compat`), which names the language in full ("english").
+  Hindi meeting), and with Whisper (`openai_compat`), which names the language in full ("english"). Replayed on the
+  saved English notes of runs 07, 09 and 13 (run 18 in `bench/results/kaggle/README.md`): 0 to 7 items a meeting are
+  now marked "check this", mostly key points that sum up many lines and a few that cite the wrong lines, and none of
+  the 11 meetings asks the stronger model again. Lines in another script, such as Hindi between English lines, are
+  left out of both checks: they share no words with English notes. Without that, run 07's Hindi and English meeting,
+  heard as English, would have 2 of 6 items marked and ask the stronger model again, and run 08's Hindi and Telugu
+  meetings every item. Hindi written in Latin letters is still compared, and would be marked.
 - A stated deadline that the model didn't make a task (fixed on 15 December, branch
   `claude/compassionate-goldberg-h5ucis`): it was dropped from the decisions and then was nowhere in the notes. Now
   it moves to the key points. Replayed on the saved notes of runs 07, 08, 09 and 13: the decisions are unchanged, and
@@ -111,8 +117,10 @@ nothing about the 32B's quality.
   all 22 calendar dates left in the summaries and key points, in the saved Kaggle notes and the Mac test, were right.
   Now a date in the summary, a key point, a decision, a task or an open question must also be said in the lines it
   cites, or be a task's checked deadline. If it isn't, a date after a weekday is taken out ("by Wednesday", as said),
-  and any other is marked "check this". Still wrong: English month names and number words only, and off when the
-  notes language differs from the spoken one. Tested on made-up lines, not yet on a real run.
+  and any other is marked "check this". Replayed on the saved notes of runs 07, 09 and 13 (run 18): of 29 dates,
+  none taken out and 1 marked, a right date on a decision that cites the wrong lines ("The quarterly review will be
+  moved to January 14."). Still wrong: English month names and number words only, and off when the notes language
+  differs from the spoken one.
 - Transcription can merge two voices into one speaker. In the Mac test, AssemblyAI heard 3 of the 4 voices and put
   Karen's lines under Samantha, so Karen's task went to Samantha.
 
@@ -125,7 +133,7 @@ nothing about the 32B's quality.
 | `claude/meet-recordings-a9613c` | The same for Google Meet, through the Meet REST API and Drive | 2 commits, 125 tests pass, in `main` through `meeting-recordings` |
 | `claude/zoom-recordings-2b1dac` | The same for Zoom cloud recordings, through a Server-to-Server OAuth app | 2 commits, 125 tests pass, in `main` through `meeting-recordings` |
 | `meeting-recordings` | The three above merged together, on top of `self-hosted-llm`, and notes emailed from the sender's own Microsoft mailbox (`Mail.Send`) | Merged into `main` (pull request #2), 132 tests pass, the web app builds |
-| `claude/compassionate-goldberg-h5ucis` | Notes that Microsoft won't send go by SMTP, and the owner is told when they can't go at all; dates in the notes checked against what was said; the checks kept on for English notes of an English meeting; a stated deadline kept as a key point; merged with `main`'s 15 December key point fix | Pull request into `main`, 137 tests pass, the web app builds |
+| `claude/compassionate-goldberg-h5ucis` | Notes that Microsoft won't send go by SMTP, and the owner is told when they can't go at all; dates in the notes checked against what was said; the checks kept on for English notes of an English meeting, and off for lines in another script; a stated deadline kept as a key point; merged with `main`'s 15 December key point fix | Pull request into `main`, 138 tests pass, the web app builds |
 
 The three recording branches are cut from `self-hosted-llm`; `meeting-recordings` combines them. Why they exist:
 the owner didn't want to depend on Recall.ai, a paid bot service. Instead, the meeting platform records the meeting

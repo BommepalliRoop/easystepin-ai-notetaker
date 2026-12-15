@@ -604,6 +604,20 @@ def test_checks_stay_on_when_the_fixed_notes_language_is_the_one_spoken(db):
     assert flags("hi") == flags(None) == ["high", "high"]  # off: nothing to compare English notes with
 
 
+def test_lines_in_another_script_are_not_compared_with_english_notes():
+    """A meeting that mixes Hindi and English, heard as English: a Hindi line has no words to match English notes."""
+    lines = ["Hi Lekha, Rishi here. The office internet is still not working.",
+             "Can you call the internet company about it?", "Yes, I will call them tomorrow.",
+             "ठीक है। नया ऑफिस पहली जनवरी को खुलेगा।", "सबको नया पता सोमवार तक भेज दीजिए।"]
+    raw = {"key_points": [{"text": "The new office opens on January 1st.", "refs": [3]}],  # said in Hindi words
+           "action_items": [{"task": "Send everyone the new address", "refs": [4]}],
+           "decisions": [{"text": "Hire three more engineers", "refs": [0]}]}  # made up, cites English lines
+    out, report = notes.validate(raw, dict(enumerate(lines)), set(), {}, [], date(2026, 12, 15), True)
+    assert out["key_points"] == [{"text": "The new office opens on January 1st.", "refs": [3], "confidence": "high"}]
+    assert [x["confidence"] for k in ("action_items", "decisions") for x in out[k]] == ["high", "low"]
+    assert (report["low_support"], report["dates"]) == (1, 0)
+
+
 def test_a_deadline_stated_for_the_team_makes_nobody_its_owner():
     # Qwen3-32B on Kaggle made Roop the owner of "complete the dashboard", because he said the team needs it by Friday
     lines = [("S1", "We need to complete the dashboard by Friday."), ("S2", "I will complete the backend APIs by Thursday."),

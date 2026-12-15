@@ -131,11 +131,12 @@ def long_meeting(minutes: int):
     return f"Operations review, {minutes} minutes", PEOPLE, lines, actions, decisions
 
 
-def write(out: Path, name: str, case, seconds_per_line: float):
+def write(out: Path, name: str, case, seconds_per_line: float, language: str):
     title, people, lines, actions, decisions = case
     segs = [{"speaker": s, "start": round(i * seconds_per_line, 1), "end": round((i + 1) * seconds_per_line - 0.5, 1),
              "text": t} for i, (s, t) in enumerate(lines)]
-    ref = {"date": f"{DAY}T10:00:00+05:30", "title": title, "notes_language": "en",
+    # language: what the fake speech-to-text reports, as a real one would hear it (else it says "en")
+    ref = {"date": f"{DAY}T10:00:00+05:30", "title": title, "language": language, "notes_language": "en",
            "participants": [{"name": n, "email": f"{n.lower()}@example.com"} for n in people.values()],
            "speaker_names": people, "segments": segs, "decisions": decisions,
            "action_items": [{"task": t, "owner": o, "due": due(said)} for t, o, said in actions]}
@@ -149,8 +150,8 @@ if __name__ == "__main__":
     out = Path(sys.argv[1])
     (out / "languages").mkdir(parents=True, exist_ok=True)
     (out / "long").mkdir(exist_ok=True)
-    for name, case in [("telugu", TELUGU), ("hindi", HINDI), ("telugu_english", TENGLISH)]:
-        write(out / "languages", name, case, 6)
+    for name, case, language in [("telugu", TELUGU, "te"), ("hindi", HINDI, "hi"), ("telugu_english", TENGLISH, "te")]:
+        write(out / "languages", name, case, 6, language)
     for minutes in SIZE:
-        write(out / "long", f"meeting_{minutes:03d}_min", long_meeting(minutes), 5)
+        write(out / "long", f"meeting_{minutes:03d}_min", long_meeting(minutes), 5, "en")
     print("cases in", out / "languages", "and", out / "long")
