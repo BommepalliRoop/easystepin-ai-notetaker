@@ -1,5 +1,6 @@
 import array
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -156,7 +157,7 @@ def test_validate_owners_and_dates():
     a = out["action_items"]
     assert [(x["owner"], x["due"]) for x in a] == [("Rahul Mehta", "2026-12-10"), ("Priya Nair", None), (None, None)]
     assert rep == {"dropped": 1, "low_support": 0, "unknown_owner": 1, "bad_due": 2, "repeats": 0, "deadlines": 0,
-                   "repeated_points": 0, "items": 3}
+                   "repeated_points": 0, "dates": 0, "items": 3}
 
 
 def test_escalation_rule():
@@ -552,7 +553,70 @@ def test_a_stated_deadline_is_not_a_decision():
     raw = {"decisions": [{"text": t, "refs": [i]} for i, t in enumerate(said)]}
     out, report = notes.validate(raw, dict(enumerate(said)), set(), {}, [], date(2026, 12, 9), False)
     assert [d["text"] for d in out["decisions"]] == said[1:]
-    assert (report["deadlines"], report["items"], report["dropped"]) == (1, 2, 0)
+    # In run 13 it was no task either: dropped, the deadline was nowhere in the notes. Now it is a key point.
+    assert [(k["text"], k["refs"]) for k in out["key_points"]] == [(said[0], [0])]
+    assert (report["deadlines"], report["items"], report["dropped"]) == (1, 3, 0)
+    out, report = notes.validate(raw | {"key_points": [{"text": said[0], "refs": [0]}]}, dict(enumerate(said)), set(), {},
+                                 [], date(2026, 12, 9), False)  # the model had it as a key point too: once
+    assert [k["text"] for k in out["key_points"]] == said[:1] and report["items"] == 3
+
+
+def test_a_date_nobody_said_is_taken_out_of_a_sentence_or_flagged():
+    # Qwen3-8B on the development Mac, portal planning meeting, Tuesday 15 Dec: "by Wednesday, January 14th" in key points
+    seg = {14: "I'll publish the password reset help article by Friday the eighteenth.",
+           15: "Sorry, about my date. Tuesday is a holiday for us. Make it Wednesday for the mail domain.",
+           29: "Okay, so we change it. The portal launches on the twenty second of January, not the fifteenth."}
+    raw = {"summary": "Rishi verifies the mail domain by Wednesday, January 14th, and the portal launches on 22 January.",
+           "key_points": [{"text": "Rishi will verify the mail domain by Wednesday, January 14th.", "refs": [15]},
+                          {"text": "Karen will publish the help article by Friday the 18th.", "refs": [14]},
+                          {"text": "The portal launches on January 22nd instead of January 15th.", "refs": [29]},
+                          {"text": "The mail domain must be verified by January 14th.", "refs": [15]}],
+           "decisions": [{"text": "The portal launches on the 22nd of February.", "refs": [29]}],
+           "action_items": [{"task": "Verify the mail domain by Wednesday (December 16th)", "due": "2026-12-16",
+                             "due_text": "Wednesday", "refs": [15]}]}
+    out, report = notes.validate(raw, seg, set(), {}, [], date(2026, 12, 15))
+    assert out["summary"] == "Rishi verifies the mail domain by Wednesday, and the portal launches on 22 January."
+    assert [(k["text"], k["confidence"]) for k in out["key_points"]] == [
+        ("Rishi will verify the mail domain by Wednesday.", "high"),  # as said
+        ("Karen will publish the help article by Friday the 18th.", "high"),  # "eighteenth"
+        ("The portal launches on January 22nd instead of January 15th.", "high"),
+        ("The mail domain must be verified by January 14th.", "low")]  # no weekday to fall back on: flagged
+    assert out["decisions"][0]["confidence"] == "low"  # the day was said, but with another month
+    assert out["action_items"][0]["task"] == "Verify the mail domain by Wednesday (December 16th)"  # the checked deadline
+    assert report["dates"] == 4
+    out, report = notes.validate(raw, seg, set(), {}, [], date(2026, 12, 15), False)  # notes in another language
+    assert out["summary"] == raw["summary"] and report["dates"] == 0
+
+
+def test_checks_stay_on_when_the_fixed_notes_language_is_the_one_spoken(db):
+    """An admin fixed the notes in English: an English meeting is still checked, a Hindi one can't be compared."""
+    models.init_db()
+    rows = [(0, "S1", 0.0, "Let's move the release to Friday."), (1, "S2", 5.0, "Fine by me.")]
+    ai.fake_responder = lambda s, u, sc: {
+        "title": "Release", "language": "en", "summary": "The release moves to Friday.", "key_points": [],
+        "action_items": [], "open_questions": [], "speaker_names": [],
+        "decisions": [{"text": "Move the release to Friday", "refs": [0]}, {"text": "Hire three more engineers", "refs": [1]}]}
+
+    def flags(spoken):
+        out, _ = notes.extract(db, rows=rows, speaker_map={}, title="Release", when=datetime(2026, 12, 12, 10),
+                               participants=[], out_lang="en", spoken=spoken)
+        return [d["confidence"] for d in out["decisions"]]
+    assert flags("en") == flags("en_us") == ["high", "low"]  # the made-up hire is flagged
+    assert flags("hi") == flags(None) == ["high", "high"]  # off: nothing to compare English notes with
+
+
+def test_lines_in_another_script_are_not_compared_with_english_notes():
+    """A meeting that mixes Hindi and English, heard as English: a Hindi line has no words to match English notes."""
+    lines = ["Hi Lekha, Rishi here. The office internet is still not working.",
+             "Can you call the internet company about it?", "Yes, I will call them tomorrow.",
+             "ठीक है। नया ऑफिस पहली जनवरी को खुलेगा।", "सबको नया पता सोमवार तक भेज दीजिए।"]
+    raw = {"key_points": [{"text": "The new office opens on January 1st.", "refs": [3]}],  # said in Hindi words
+           "action_items": [{"task": "Send everyone the new address", "refs": [4]}],
+           "decisions": [{"text": "Hire three more engineers", "refs": [0]}]}  # made up, cites English lines
+    out, report = notes.validate(raw, dict(enumerate(lines)), set(), {}, [], date(2026, 12, 15), True)
+    assert out["key_points"] == [{"text": "The new office opens on January 1st.", "refs": [3], "confidence": "high"}]
+    assert [x["confidence"] for k in ("action_items", "decisions") for x in out[k]] == ["high", "low"]
+    assert (report["low_support"], report["dates"]) == (1, 0)
 
 
 def test_a_deadline_stated_for_the_team_makes_nobody_its_owner():
@@ -819,6 +883,7 @@ def test_zoom_meeting_nobody_recorded_says_so(db, wav, monkeypatch):
 
 
 TEAMS_LINK = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0?context=%7b%22Tid%22%3a%22t1%22%7d"
+ZOOM_LINK = "https://us02web.zoom.us/j/85012345678"
 
 
 def teams_user(email, monkeypatch):
@@ -953,6 +1018,214 @@ def test_teams_meeting_nobody_recorded_or_teams_refused_says_why(db, monkeypatch
     assert m.status == "failed" and "administrator may need to approve" in m.error
 
 
+def test_a_recording_stopped_and_started_again_is_joined_in_order(db, wav, tmp, monkeypatch):
+    """Someone stops recording and starts it again: Teams, Meet and Zoom each save two parts. Only the longest was used,
+    so the rest of the meeting was missing from the notes. Now both are joined in order, and whoever speaks in the
+    second part is named at the right moment, even when a service's own times for a part are off."""
+    uid, _ = teams_user("lead@parts.com", monkeypatch)
+    u = db.get(User, uid)
+    t0 = (now() - timedelta(hours=6)).replace(microsecond=0)
+    meetings = [Meeting(org_id=u.org_id, owner_id=uid, title="Weekly", source="bot", platform=p, meeting_url=url, started_at=t0,
+                        status="recording") for p, url in (("teams", TEAMS_LINK), ("meet", MEET_URL), ("zoom", ZOOM_LINK))]
+    db.add_all(meetings)
+    db.flush()
+    db.add(CalendarEvent(org_id=u.org_id, user_id=uid, external_id="weekly", start=t0, end=t0 + timedelta(hours=1),
+                         meeting_id=meetings[0].id))
+    db.commit()
+    iso = lambda s: (t0 + timedelta(seconds=s)).strftime("%Y-%m-%dT%H:%M:%S.0000000Z")  # noqa: E731 - as Graph writes it
+    vtt = lambda line: f"WEBVTT\n\n1\n00:00:00.000 --> 00:00:09.000\n{line}\n"  # noqa: E731 - each part's transcript starts at 0
+    parts = ((2, 600, 12), (1, 0, 20))  # (part, start, length as the service reports it), the newest first here. Each file
+    # holds 12 s: part 1's reported 20 s would put everyone in part 2 eight seconds late
+    pages = {  # Graph's, then Meet's, then Zoom's
+        "": {"value": [{"id": "MID"}]},
+        "/MID/recordings": {"value": [{"id": f"R{i}", "meetingId": "MID", "contentCorrelationId": f"C{i}",
+                                       "createdDateTime": iso(s), "endDateTime": iso(s + n)} for i, s, n in (*parts, (3, 3 * 3600, 12))]},
+        # R3: a meeting 3 hours later on the same link, also recorded. Never part of this one
+        "/MID/transcripts": {"value": [{"id": f"T{i}", "contentCorrelationId": f"C{i}", "createdDateTime": iso(s)} for i, s, _ in parts]},
+        "/MID/transcripts/T1/content": vtt("<v Priya Sharma>Shall we start?</v>"),
+        "/MID/transcripts/T2/content": vtt("<v Rahul>We are back.</v>"),
+        "conferenceRecords/c1/participants": {"participants": [{"name": "p1", "signedinUser": {"displayName": "Priya Sharma"}},
+                                                               {"name": "p2", "signedinUser": {"displayName": "Rahul"}}]},
+        "conferenceRecords/c1/transcripts": {"transcripts": [{"name": "conferenceRecords/c1/transcripts/t1"}]},
+        "conferenceRecords/c1/transcripts/t1/entries": {"transcriptEntries": [  # one transcript, in clock time, across both
+            {"participant": p, "startTime": iso(s), "endTime": iso(s + 9)} for p, s in (("p1", 0), ("p2", 600))]},
+        "https://zoom.test/1.vtt": vtt("Priya Sharma: Shall we start?"), "https://zoom.test/2.vtt": vtt("Rahul: We are back."),
+    }
+
+    def get(url, params=None, headers=None, **kw):
+        page, req = pages[url.removeprefix(integrations._MEETINGS).removeprefix(integrations.MEET_API + "/")], httpx.Request("GET", url)
+        return httpx.Response(200, text=page, request=req) if isinstance(page, str) else httpx.Response(200, json=page, request=req)
+    monkeypatch.setattr(integrations.httpx, "get", get)
+    monkeypatch.setattr(worker, "teams_token", lambda db, m: "teams-token")
+    calls = [{"name": "conferenceRecords/c1", "endTime": iso(700), "recordings": [
+        {"name": f"r{i}", "state": "FILE_GENERATED", "startTime": iso(s), "endTime": iso(s + n), "driveDestination": {"file": f"f{i}"}}
+        for i, s, n in parts]}]
+    monkeypatch.setattr(worker, "_meet_calls", lambda db, m: ("meet-token", calls) if m.id == meetings[1].id else (None, []))
+    zoom_rec = {"recording_files": [  # each part has a video too, timed a second apart: never its sound twice
+        {"file_type": kind, "status": "completed", "recording_start": iso(s + early), "recording_end": iso(s + n), "file_size": size,
+         "download_url": f"https://zoom.test/{i}.{ext}", "token": "file-token"} for i, s, n in parts for kind, ext, size, early in
+        (("MP4", "mp4", 900, -1), ("M4A", "m4a", 90, 0), ("TRANSCRIPT", "vtt", 1, 0))]}
+    monkeypatch.setattr(integrations, "zoom_recording", lambda url, start, end: (zoom_rec, "file-token") if url == ZOOM_LINK else (None, ""))
+    part = tmp / "part.mp4"  # what each part holds: a picture and 12 s of sound
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=64x64:d=12", "-i", str(wav),
+                    "-c:v", "mpeg4", "-c:a", "aac", "-shortest", str(part)], check=True)
+    got = []
+    monkeypatch.setattr(integrations, "download", lambda url, dest, headers=None: got.append(url) or shutil.copy(part, dest))
+    stt.fake_segments = [{"speaker": "S1", "start": 0, "end": 9, "text": "Shall we start?"},
+                         {"speaker": "S2", "start": 13, "end": 22, "text": "We are back."}]  # in the second part
+    ai.fake_responder = lambda s, u, sc: {"title": "T", "language": "en", "summary": "S", "key_points": [], "decisions": [],
+                                          "action_items": [], "open_questions": [], "speaker_names": []}
+    worker.fetch_bot_recording(db, meetings[0].id)  # as check_bots does once the call has ended
+    worker.check_meet_recordings(db)
+    worker.check_zoom_recordings(db)
+    while worker.run_once(db):
+        pass
+    assert got == [integrations._MEETINGS + "/MID/recordings/R1/content", integrations._MEETINGS + "/MID/recordings/R2/content",
+                   integrations.meet_file({"driveDestination": {"file": "f1"}}), integrations.meet_file({"driveDestination": {"file": "f2"}}),
+                   "https://zoom.test/1.m4a", "https://zoom.test/2.m4a"]
+    for m in meetings:
+        db.refresh(m)
+        kinds = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", m.audio_path],
+                               capture_output=True, text=True, check=True).stdout.split()
+        assert (m.status, round(m.duration_s), kinds) == ("ready", 24, ["audio"])  # both parts, and their sound only
+        assert m.speaker_map == {"S1": "Priya Sharma", "S2": "Rahul"}, m.platform  # Rahul spoke 12 s in, in the second part
+        assert [round(x) for x in m.progress["parts"]] == [12, 12]  # as measured, kept for naming again
+        assert not list(Path(m.audio_path).parent.glob(f"{m.id}_*.mp4"))
+
+
+def test_a_zoom_meeting_started_again_is_joined_but_never_the_next_meeting_in_a_room(db, monkeypatch):
+    """Everyone leaves a Zoom meeting, and it is started again: Zoom keeps a second call, with recordings of its own. On a
+    scheduled meeting's own link it is this meeting's, and is joined. In a personal room, or on a link with no fixed
+    time, the next call may be another meeting, so only the nearest call is taken."""
+    start = (now() - timedelta(days=1)).replace(microsecond=0)  # booked for an hour
+    at = lambda minutes: (start + timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")  # noqa: E731
+    calls = {"c1": 2, "c2": 31, "c4": 45, "c3": 62}  # c2: started again. c4: nobody recorded it. c3: after the booked hour
+    room = {}
+    monkeypatch.setattr(integrations.httpx, "post", lambda url, **kw: httpx.Response(200, json={"access_token": "api-token"},
+                                                                                       request=httpx.Request("POST", url)))
+
+    def api(token, path, **params):  # Zoom's API, as its docs describe it
+        req = httpx.Request("GET", "https://api.zoom.us/v2" + path)
+        if path.endswith("/instances"):
+            return httpx.Response(200, json={"meetings": [{"uuid": u, "start_time": at(t)} for u, t in calls.items()]}, request=req)
+        uid = path.split("/")[2]
+        if uid == "c4":
+            return httpx.Response(404, json={"code": 3301}, request=req)
+        return httpx.Response(200, request=req, json={
+            "type": room["type"], "start_time": at(calls[uid]), "download_access_token": f"token-{uid}", "recording_files": [
+                {"file_type": "M4A", "status": "completed", "recording_start": at(calls[uid]), "recording_end": at(calls[uid] + 20),
+                 "download_url": f"https://zoom.test/{uid}.m4a"}]})
+    monkeypatch.setattr(integrations, "_zoom", api)
+
+    def fetched(end):
+        rec, _ = integrations.zoom_recording(ZOOM_LINK, start, end)
+        return [(sound["download_url"].rsplit("/", 1)[1], sound["token"]) for sound, _ in integrations.zoom_files(rec)]
+    for room["type"], joined in ((2, ["c1", "c2"]), (8, ["c1", "c2"]), (4, ["c1"]), (3, ["c1"])):  # 4: personal room
+        assert fetched(start + timedelta(hours=1)) == [(f"{u}.m4a", f"token-{u}") for u in joined], room  # each its own token
+    room["type"] = 2
+    assert fetched(None) == [("c1.m4a", "token-c1")]  # no booked time to go by: the nearest call only
+
+    # Zoom lists a call only once it is over: on a meeting's own link, the recording is fetched after the booked end
+    login("host@zoomagain.com")
+    u = db.scalar(select(User).where(User.email == "host@zoomagain.com"))
+    link = "https://us02web.zoom.us/j/85000000001"
+    m = Meeting(org_id=u.org_id, owner_id=u.id, title="Again", source="bot", platform="zoom", meeting_url=link,
+                started_at=now() - timedelta(minutes=40), status="recording")
+    db.add(m)
+    db.flush()
+    booked = CalendarEvent(org_id=u.org_id, user_id=u.id, external_id="again", start=m.started_at, end=now() + timedelta(minutes=20),
+                           meeting_id=m.id)
+    db.add(booked)
+    db.commit()
+    asked = []
+
+    def download(url, dest, headers=None):
+        asked.append(url)
+        raise RuntimeError("seen: enough for this test")
+    monkeypatch.setattr(integrations, "download", download)
+    first = {"type": 2, "recording_files": [{"file_type": "M4A", "status": "completed", "recording_start": at(0),
+                                             "download_url": "https://zoom.test/again.m4a", "token": "t"}]}
+    monkeypatch.setattr(integrations, "zoom_recording", lambda url, start, end: (first, "t") if url == link else (None, ""))
+    worker.check_zoom_recordings(db)
+    assert asked == []  # the first call is over, but the meeting is booked for 20 minutes more
+    first["type"] = 4  # a personal room: nothing to wait for
+    worker.check_zoom_recordings(db)
+    assert asked == ["https://zoom.test/again.m4a"]
+    first["type"], booked.end = 2, now() - timedelta(minutes=1)
+    db.commit()
+    worker.check_zoom_recordings(db)
+    assert asked == ["https://zoom.test/again.m4a"] * 2  # after the booked end
+    m.status = "failed"  # done with: other tests' checks leave it alone
+    db.commit()
+
+
+def test_a_broken_download_leaves_nothing_and_a_full_disk_is_not_filled(db, tmp, monkeypatch):
+    """A download cut off halfway stayed on disk, another copy at each retry, and a Teams video can be gigabytes. And a
+    recording fetched while the disk was nearly full could take the last space the database needs."""
+    class Reply:  # a server that sends a little, then maybe breaks off
+        is_success, status_code = True, 200
+
+        def __init__(self, cut=False, size=None):
+            self.cut, self.headers = cut, {"content-length": str(size)} if size else {}
+
+        def iter_bytes(self, size):
+            yield b"x" * 1000
+            if self.cut:
+                raise httpx.ReadError("connection reset")
+    dest = tmp / "broken.mp4"
+    monkeypatch.setattr(integrations.httpx, "stream", lambda *a, **kw: contextlib.nullcontext(Reply(cut=True)))
+    with pytest.raises(httpx.ReadError):
+        integrations.download("https://x.test/rec", dest)
+    assert not dest.exists()
+
+    monkeypatch.setattr(integrations.httpx, "stream", lambda *a, **kw: contextlib.nullcontext(Reply(size=1 << 60)))
+    with pytest.raises(integrations.DiskFull):  # a recording bigger than the disk: nothing written, no retry fills it
+        integrations.download("https://x.test/rec", dest)
+    assert not dest.exists()
+
+    monkeypatch.setattr(integrations.httpx, "stream", lambda *a, **kw: contextlib.nullcontext(Reply()))
+    monkeypatch.setattr(integrations, "KEEP_FREE", 1 << 60)  # no size given, and less than a GB would be left
+    with pytest.raises(integrations.DiskFull):
+        integrations.download("https://x.test/rec", dest)
+    assert not dest.exists()
+
+    uid, _ = teams_user("ops@diskfull.com", monkeypatch)
+    u = db.get(User, uid)
+    monkeypatch.setattr(worker, "teams_token", lambda db, m: "teams-token")
+    monkeypatch.setattr(integrations, "teams_recordings", lambda access, url, start, end: [{"meetingId": "MID", "id": "R1"}])
+    monkeypatch.setattr(integrations, "zoom_recording", lambda url, start, end: ({"recording_files": [
+        {"file_type": "M4A", "status": "completed", "recording_start": "2026-12-15T09:00:00Z", "download_url": "https://x.test/z",
+         "token": "t"}]}, "t") if url == ZOOM_LINK else (None, ""))
+    monkeypatch.setattr(integrations, "bot_details", lambda bot_id: {"recordings": [
+        {"media_shortcuts": {"audio_mixed": {"data": {"download_url": "https://x.test/bot"}}}}]})
+
+    def meeting(platform, hours_ago, bot_id=None):
+        m = Meeting(org_id=u.org_id, owner_id=uid, title="Ops", source="bot", platform=platform, bot_id=bot_id,
+                    meeting_url=ZOOM_LINK if platform == "zoom" else TEAMS_LINK, status="recording",
+                    started_at=now() - timedelta(hours=hours_ago))
+        db.add(m)
+        db.commit()
+        return m
+    teams = meeting("teams", 2)
+    worker.fetch_bot_recording(db, teams.id)
+    db.refresh(teams)
+    assert (teams.status, teams.error) == ("recording", None)  # Teams keeps the recording: asked for again in 10 minutes
+    teams.started_at = now() - timedelta(hours=13)
+    db.commit()
+    worker.fetch_bot_recording(db, teams.id)
+    zoom_m = meeting("zoom", 13)
+    worker.check_zoom_recordings(db)
+    bot = meeting("teams", 2, bot_id="bot-1")
+    j = worker.enqueue(db, "fetch_bot_recording", meeting_id=bot.id)
+    j.status, j.attempts = "running", worker.MAX_ATTEMPTS  # the last try
+    db.commit()
+    worker._run(db, j)
+    for m in (teams, zoom_m, bot):
+        db.refresh(m)
+        assert m.status == "failed" and m.error.startswith("The server's disk is nearly full"), m.platform
+        assert not list(worker.storage().glob(f"{m.id}_*"))  # no part, and no sound file
+
+
 def test_notes_go_out_from_a_microsoft_users_own_mailbox_and_by_smtp_for_anyone_else(db, monkeypatch):
     mira_id, _ = teams_user("mira@mailfrom.com", monkeypatch)  # signed in with Microsoft
     login("gita@mailfrom.com")
@@ -982,3 +1255,68 @@ def test_notes_go_out_from_a_microsoft_users_own_mailbox_and_by_smtp_for_anyone_
     assert mail["message"]["subject"] == "Meeting notes: Mira's sync" and "Agreed." in mail["message"]["body"]["content"]
     assert mail["message"]["toRecipients"] == [{"emailAddress": {"address": "ravi@mailfrom.com"}}]
     assert [(e["Subject"], e["To"]) for e in smtp] == [("Meeting notes: Gita's sync", "ravi@mailfrom.com")]  # Gita's, by SMTP
+
+
+def test_notes_microsoft_wont_send_go_by_smtp_and_the_owner_is_told_when_they_cant_go_at_all(db, monkeypatch):
+    """Microsoft refuses Mail.Send for someone who signed in before it was asked for, or without an admin's approval."""
+    mira_id, mira = teams_user("mira@mailno.com", monkeypatch)
+    ravi = login("ravi@mailno.com")
+    org_id = db.get(User, mira_id).org_id
+    m = Meeting(org_id=org_id, owner_id=mira_id, title="Sync", status="ready", started_at=now(), notes={"summary": "Agreed."})
+    db.add(m)
+    db.flush()
+    worker.grant(db, m, "mira@mailno.com", "owner")
+    worker.grant(db, m, "ravi@mailno.com", "viewer")
+    db.commit()
+    smtp, smtp_down = [], []
+
+    class SMTP:  # keeps what smtplib would have sent
+        def __init__(self, *a, **kw):
+            if smtp_down:
+                raise integrations.smtplib.SMTPConnectError(421, "busy")
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def starttls(self): pass
+        def send_message(self, msg): smtp.append(msg)
+    monkeypatch.setattr(integrations.smtplib, "SMTP", SMTP)
+
+    def microsoft(token: int = 200, send: int = 202):
+        """How Microsoft answers the token request and sendMail."""
+        def get_token(idp, rt, scope):
+            httpx.Response(token, request=httpx.Request("POST", "https://login.microsoftonline.com")).raise_for_status()
+            return "mail-token", None
+        monkeypatch.setattr(integrations, "_token", get_token)
+        monkeypatch.setattr(integrations.httpx, "post", lambda url, **kw: httpx.Response(send, request=httpx.Request("POST", url)))
+
+    def error():
+        db.expire_all()
+        return mira.get(f"/api/meetings/{m.id}").json()["email_error"]
+
+    monkeypatch.setattr(config.settings(), "smtp_host", "smtp.test")
+    microsoft(token=400)  # consent_required: no approval for Mail.Send
+    worker.share_notes(db, m.id)
+    assert sorted(smtp[0]["To"].split(", ")) == ["mira@mailno.com", "ravi@mailno.com"] and m.shared_at and error() is None  # by SMTP instead
+
+    monkeypatch.setattr(config.settings(), "smtp_host", "")
+    microsoft(send=403)  # the token has no Mail.Send in it
+    worker.share_notes(db, m.id, by_user_id=mira_id, emails=["ravi@mailno.com"])
+    assert len(smtp) == 1 and error().startswith("The notes weren't emailed. Microsoft didn't let EasyStepIn Notes send")
+    assert "email_error" not in ravi.get(f"/api/meetings/{m.id}").json()  # only the owner can share again
+
+    microsoft(send=503)  # Microsoft having a bad moment: the job is tried again
+    with pytest.raises(httpx.HTTPStatusError):
+        worker.share_notes(db, m.id)
+    db.rollback()
+
+    monkeypatch.setattr(config.settings(), "smtp_host", "smtp.test")
+    smtp_down.append(True)
+    microsoft(token=400)
+    j = worker.enqueue(db, "share_notes", meeting_id=m.id)
+    j.status, j.attempts = "running", worker.MAX_ATTEMPTS  # the last try
+    db.commit()
+    worker._run(db, j)
+    assert j.status == "failed" and "failed three times" in error() and db.get(Meeting, m.id).status == "ready"
+
+    smtp_down.clear()  # shared again by hand, and it works
+    worker.share_notes(db, m.id, by_user_id=mira_id, emails=["ravi@mailno.com"])
+    assert len(smtp) == 2 and error() is None

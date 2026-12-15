@@ -414,6 +414,7 @@ def get_meeting(mid: int, user: User = Depends(current_user), db=Depends(get_db)
                 out["uninvited"].append({"name": p["name"], "suggest": hits[0] if len(hits) == 1 else None})
         out["access"] = [{"email": a.email, "role": a.role} for a in
                          db.scalars(select(MeetingAccess).where(MeetingAccess.meeting_id == m.id))]
+        out["email_error"] = (m.notes_meta or {}).get("email_error")
     return out
 
 

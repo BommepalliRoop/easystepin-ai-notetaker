@@ -487,9 +487,42 @@ The 180-minute meetings now have 4 decisions (run 09) and 6 (run 13) against 4 r
 
 **Still wrong:**
 - In run 13 the dashboard deadline was not a task either, so now it is nowhere in the notes. The bench counts "not a
-  task" as right, since nobody owns it, but the deadline is lost.
+  task" as right, since nobody owns it, but the deadline is lost. *Fixed on 15 December: such a deadline moves to
+  the key points. Replaying the saved notes gives the same decisions as above, and run 13's 180-minute meeting now
+  has the dashboard line as a key point.*
 - Run 13's 2 made-up decisions ("The team agreed to continue monitoring…").
 - Only English: a deadline stated in another language stays a decision.
+
+## The checks of 15 December, on the saved notes (run 18)
+
+Three changes to the notes' checks, replayed on the saved notes of runs 07, 08, 09 and 13 with each meeting's lines
+numbered as the app numbers them (`18_checks_replay.py`). Run 17, the Kaggle run for the prompt fix in
+`docs/STATUS.md`, has not run yet.
+
+**Dates in the notes.** A date in the summary, a key point, a decision, a task or an open question must be said in the
+lines it cites, or be a task's checked deadline. If it isn't, a date after a weekday is taken out ("by Wednesday,
+January 14th" becomes "by Wednesday", as said), and any other is marked "check this". In runs 07, 09 and 13, 29 dates:
+none taken out, 1 marked, "The quarterly review will be moved to January 14." in run 09's 30-minute meeting. The date
+is right, but the decision cites two lines about other things.
+
+**The transcript check for English notes.** With the notes language fixed, the check that an item's words are in the
+lines it cites used to be off, and so was the date check. They now stay on when the meeting was heard in that
+language. In the 11 meetings of runs 07, 09 and 13, 0 to 7 items a meeting are marked "check this": mostly key points
+that sum up many lines ("Support ticket counts varied across features…"), and a few items that cite the wrong lines.
+None of the 11 asks the stronger model again.
+
+**Lines in another script.** Hindi or Telugu lines share no words with English notes, so both checks now leave out an
+item whose lines are partly in another script. It matters when speech-to-text calls a mixed meeting English:
+
+| Meeting, heard as English | Items | Without the rule | With it |
+|---|---|---|---|
+| Run 07, Hindi and English office move | 6 | 2 marked, stronger model asked again | none marked |
+| Run 08, Hindi website relaunch | 11 | all 11 marked, 4 dates taken out or marked, asked again | none marked |
+| Run 08, Telugu sales review | 8 | all 8 marked, 2 dates taken out or marked, asked again | none marked |
+| Run 08, Telugu and English sprint planning | 9 | none marked | none marked |
+
+**Still wrong:** Hindi written in Latin letters ("kal tak bhej dena") is still compared with English notes, and would be
+marked. Month names and number words are English only. None of this has run on a new meeting.
 
 ## Window sizes (run 10)
 
@@ -604,7 +637,7 @@ This is an upper bound:
 - **Other model sizes** (8B, 14B, R1-Distill). They need downloads, which the rules for this work ask to avoid.
 - **A 32,768 window with the 8-bit cache.** Run 11 showed that the cache setting works on T4.
 - **The rest of "What went wrong in the notes":** Hindi and Telugu deadline words, made-up decisions
-  and open questions, line references in the text, and the grounding check for a fixed notes language.
+  and open questions, and line references in the text. The grounding check for a fixed notes language: see run 18.
 - **Repeated live runs of the 180-minute meeting,** to see how often Qwen cites lines from other parts or makes the
   dashboard line a task. Run 13 is one sample, and it did neither.
 
@@ -638,3 +671,5 @@ This is an upper bound:
 - `15_decision_repeats_check.py` and `.txt`: the saved notes of runs 07, 08, 09 and 13 with repeated tasks (run 15)
   and stated deadlines (run 16) dropped from the decisions, and repeated tasks dropped from the key points
   (15 December, see `docs/STATUS.md`), and its output.
+- `18_checks_replay.py` and `.txt`: the saved notes of runs 07, 08, 09 and 13 through the checks of 15 December
+  (run 18), and its output.

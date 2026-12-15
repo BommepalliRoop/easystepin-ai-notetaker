@@ -74,13 +74,15 @@ nothing about the 32B's quality.
 - Long meetings: speaker names first-wins and `S1=Roop` tags, line references kept inside their part, at most
   5 open questions.
 - Dates: "today", "tomorrow" and a bare weekday are worked out from the meeting date.
-- Decisions: a decision that only repeats a task is dropped (run 15), and so is one that only states a deadline (run 16).
-- Key points (15 December): one that only repeats a task is dropped too, because only the task's date is checked. In the
-  Mac test, Qwen3-8B wrote "by Wednesday, January 14th" in the key point of a task due Wednesday 16 December. In the
-  saved Kaggle notes, 21 of 212 key points went this way, all of them repeats (`15_decision_repeats_check.py` lists
-  them), and one had a made-up date too.
+- Decisions: a decision that only repeats a task is dropped (run 15), and one that only states a deadline (run 16)
+  moves to the key points (15 December).
+- Key points (15 December): one that only repeats a task is dropped too: the task keeps the owner and the checked
+  date. In the Mac test, Qwen3-8B wrote "by Wednesday, January 14th" in the key point of a task due Wednesday
+  16 December. In the saved Kaggle notes, 21 of 212 key points went this way, all of them repeats
+  (`15_decision_repeats_check.py` lists them), and one had a made-up date too.
 - Short tasks (15 December): "Fix the login bug" or "Buy SSO" could make the app drop a real decision from the same
-  line. Such a task now drops nothing, so a key point that repeats it stays, with its date unchecked.
+  line. Such a task now drops nothing, so a key point that repeats it stays, and its date is checked only against
+  the lines it cites.
 
 ## Still wrong
 
@@ -89,16 +91,51 @@ nothing about the 32B's quality.
   the decisions is written but not in git: it is an uncommitted change to `backend/app/notes.py` on the development
   Mac, not on GitHub. Kaggle run 17, to measure it, never ran: its session waited in Kaggle's GPU queue on
   14 December and was gone on 15 December, so it needs a new session, which downloads the model again.
-- The grounding check is off when the notes language is fixed.
-- If the model didn't make a stated deadline a task, it is now nowhere in the notes.
+- The grounding check when the notes language is fixed (fixed on 15 December, branch
+  `claude/compassionate-goldberg-h5ucis`): it and the date check now stay on when the fixed language is the one
+  speech-to-text heard, such as English notes for an English meeting. Still off when they differ (English notes of a
+  Hindi meeting), and with Whisper (`openai_compat`), which names the language in full ("english"). Replayed on the
+  saved English notes of runs 07, 09 and 13 (run 18 in `bench/results/kaggle/README.md`): 0 to 7 items a meeting are
+  now marked "check this", mostly key points that sum up many lines and a few that cite the wrong lines, and none of
+  the 11 meetings asks the stronger model again. Lines in another script, such as Hindi between English lines, are
+  left out of both checks: they share no words with English notes. Without that, run 07's Hindi and English meeting,
+  heard as English, would have 2 of 6 items marked and ask the stronger model again, and run 08's Hindi and Telugu
+  meetings every item. Hindi written in Latin letters is still compared, and would be marked.
+- A stated deadline that the model didn't make a task (fixed on 15 December, branch
+  `claude/compassionate-goldberg-h5ucis`): it was dropped from the decisions and then was nowhere in the notes. Now
+  it moves to the key points. Replayed on the saved notes of runs 07, 08, 09 and 13: the decisions are unchanged, and
+  run 13's 3-hour meeting now has "The dashboard needs to be completed by Friday." as a key point. Not yet tried on
+  a new run.
 - The 3-hour meeting was run live only twice; repeated runs would show how stable it is.
-- Notes emailed through Microsoft Graph: if Graph refuses `Mail.Send` (for example for someone who signed in before it
-  was added), the email job retries three times and then drops the email without telling anyone. There is no fallback
-  to SMTP.
-- Dates in the summary and in the key points that stay aren't checked. All 22 calendar dates there, in the saved Kaggle
-  notes and the Mac test, were right: the made-up ones were in key points that repeated a task, which are now dropped.
+- Notes emailed through Microsoft Graph (fixed on 15 December, branch `claude/compassionate-goldberg-h5ucis`): when
+  Microsoft refuses `Mail.Send` (for example for someone who signed in before it was added), the notes now go by SMTP
+  straight away. If SMTP isn't set up either, or sending fails three times, the meeting's owner sees "The notes weren't
+  emailed" and why on the meeting, with a Share button to send them again. Tested with a fake Microsoft and SMTP only,
+  not against a real mailbox.
+- Dates in the notes (checked since 15 December, branch `claude/compassionate-goldberg-h5ucis`). The made-up dates
+  of the Mac test ("by Wednesday, January 14th") were in key points that repeated a task, which are now dropped, and
+  all 22 calendar dates left in the summaries and key points, in the saved Kaggle notes and the Mac test, were right.
+  Now a date in the summary, a key point, a decision, a task or an open question must also be said in the lines it
+  cites, or be a task's checked deadline. If it isn't, a date after a weekday is taken out ("by Wednesday", as said),
+  and any other is marked "check this". Replayed on the saved notes of runs 07, 09 and 13 (run 18): of 29 dates,
+  none taken out and 1 marked, a right date on a decision that cites the wrong lines ("The quarterly review will be
+  moved to January 14."). Still wrong: English month names and number words only, and off when the notes language
+  differs from the spoken one.
 - Transcription can merge two voices into one speaker. In the Mac test, AssemblyAI heard 3 of the 4 voices and put
   Karen's lines under Samantha, so Karen's task went to Samantha.
+- Recordings fetched from Teams, Meet and Zoom (fixed on 15 December, branch `claude/compassionate-goldberg-h5ucis`).
+  Someone who stopped recording and started again made several parts, and only the longest was used, so the rest of
+  the meeting was missing from the notes. Now every part is joined in order, and speakers in later parts get their
+  names at the right moments. A download that broke off stayed on disk, another copy at each retry; now it is
+  deleted. A recording is no longer fetched into the last 1 GB of disk: the meeting waits, and says so after
+  12 hours. Teams recordings are taken only from the meeting's calendar time, so another meeting on the same link is
+  never joined in. A Zoom meeting that everyone left and started again has its second call joined in, on a scheduled
+  meeting's own link: its recording is now fetched once the booked time is over, as Teams' is, so a meeting that ends
+  early gets its notes a little later. In a personal room the next call may be another meeting, so it is left out,
+  and the recording is fetched as soon as it is ready. Each part's length
+  is measured when the parts are joined, so names in later parts no longer drift with the services' own times. Tested
+  with fake services only. Still wrong: a part that someone starts recording after the calendar end time is left out,
+  and so is a second call in a Zoom personal room.
 
 ## Branches
 
@@ -109,6 +146,7 @@ nothing about the 32B's quality.
 | `claude/meet-recordings-a9613c` | The same for Google Meet, through the Meet REST API and Drive | 2 commits, 125 tests pass, in `main` through `meeting-recordings` |
 | `claude/zoom-recordings-2b1dac` | The same for Zoom cloud recordings, through a Server-to-Server OAuth app | 2 commits, 125 tests pass, in `main` through `meeting-recordings` |
 | `meeting-recordings` | The three above merged together, on top of `self-hosted-llm`, and notes emailed from the sender's own Microsoft mailbox (`Mail.Send`) | Merged into `main` (pull request #2), 132 tests pass, the web app builds |
+| `claude/compassionate-goldberg-h5ucis` | Notes that Microsoft won't send go by SMTP, and the owner is told when they can't go at all; dates in the notes checked against what was said; the checks kept on for English notes of an English meeting, and off for lines in another script; a stated deadline kept as a key point; merged with `main`'s 15 December key point fix; recordings stopped and started again joined, also a Zoom meeting started again, broken downloads deleted, a nearly full disk never filled | Pull request into `main`, 141 tests pass, the web app builds |
 
 The three recording branches are cut from `self-hosted-llm`; `meeting-recordings` combines them. Why they exist:
 the owner didn't want to depend on Recall.ai, a paid bot service. Instead, the meeting platform records the meeting

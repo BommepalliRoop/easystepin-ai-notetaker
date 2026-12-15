@@ -19,7 +19,7 @@ type Meeting = { id: number; title: string; started_at: string; duration_s: numb
   participants: { email: string; name: string }[]; access?: { email: string; role: string }[]; error: string | null;
   quality: { dropped: number; low_support: number } | null; escalated: boolean; has_audio: boolean; unclear: boolean;
   previous: { id: number; title: string; started_at: string; open: { task: string; owner: string; due: string | null }[] } | null;
-  uninvited?: { name: string; suggest: string | null }[];
+  uninvited?: { name: string; suggest: string | null }[]; email_error?: string | null;
   my_tasks: number[]; transcript_purged: boolean; consent: { method: string; by?: string } | null };
 
 /** A long title shows all its lines where the browser can't size a field to its text by itself (field-sizing).
@@ -263,6 +263,12 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
         <div className="note row noprint">
           <span>{m.uninvited.map((u) => u.name).join(", ")} joined but {m.uninvited.length > 1 ? "don't match anyone" : "doesn't match anyone"} on the invite, so can't see these notes.</span>
           <button onClick={() => setPanel("share")}>Choose who to share with</button>
+        </div>
+      )}
+      {m.email_error && panel !== "share" && (
+        <div className="alert row noprint" role="status">
+          <span>{m.email_error}</span>
+          <button onClick={() => setPanel("share")}>Share</button>
         </div>
       )}
       {m.previous && m.previous.open.length > 0 && (

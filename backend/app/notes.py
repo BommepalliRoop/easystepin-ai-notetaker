@@ -164,6 +164,19 @@ def support(item_text: str, src: str) -> float:
     return len(w & _words(src)) / len(w) if w else 1.0
 
 
+def _latin(t: str) -> float:
+    letters = [c for c in t if c.isalpha()]
+    return sum(c < "\u0250" for c in letters) / len(letters) if letters else 1.0
+
+
+def _other_script(text: str, said: str) -> bool:
+    """Lines partly in another script, such as Hindi lines between English ones, share no words with the notes: the
+    checks leave such an item alone. In the made-up Hindi and English office move (run 07), heard as English, they
+    marked 2 of its 6 items "check this" and asked the stronger model again (run 18). ponytail: Hindi in Latin letters
+    is still compared."""
+    return abs(_latin(text) - _latin(said)) > 0.2
+
+
 def _norm(n: str) -> str:
     return re.sub(r"\s+", " ", n or "").strip().lower()
 
@@ -217,11 +230,83 @@ def _fix_due(due: date, said: str | None, meeting: date) -> date | None:
     return None if len(named) == 1 and due.weekday() != named[0] else due
 
 
+_MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+           "november", "december")
+_MON = (r"(?-i:(?:January|February|March|April|May|June|July|August|September|October|November|December)\b"
+        r"|(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\b\.?)")  # with a capital: "we may", "we march" are no months
+_DAY = r"(?:[12]\d|3[01]|0?[1-9])(?:st|nd|rd|th)?\b"
+# "Wednesday, January 14th", "the 22nd of January", "2027-01-14", "Friday the 18th"; a weekday before it is kept apart
+_DATE = re.compile(rf"(?:(?P<wd>(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?:,\s*|\s*\(\s*|\s+))?"
+                   rf"(?:(?P<m1>{_MON})\s+(?P<d1>{_DAY})|(?:the\s+)?(?P<d2>{_DAY})\s+(?:of\s+)?(?P<m2>{_MON})"
+                   rf"|(?P<iso>\d{{4}}-\d\d-\d\d)|(?<=day )the\s+(?P<d3>{_DAY}))(?:,?\s+\d{{4}})?\)?", re.I)
+_NUM = ("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
+        "eighteen nineteen").split()
+_NTH = ("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth "
+        "fifteenth sixteenth seventeenth eighteenth nineteenth").split()
+
+
+def _date_said(day: int, month: int | None, said: str) -> bool:
+    """The day is in what was said, as digits or English words, and so is the month if those lines name any month."""
+    s = " " + " ".join(re.findall(r"[a-z]+|\d+", said.lower())) + " "  # "14th" -> "14 th", "twenty-second" -> "twenty second"
+    tens = ("", "", "twenty", "thirty")[day // 10]
+    spoken = ({_NUM[day - 1], _NTH[day - 1]} if day < 20 else {tens, tens[:-1] + "ieth"} if day % 10 == 0
+              else {f"{tens} {_NUM[day % 10 - 1]}", f"{tens} {_NTH[day % 10 - 1]}"})
+    if not any(f" {w} " in s for w in (str(day), *spoken)):
+        return False
+    named = {i for i, m in enumerate(_MONTHS, 1) if f" {m} " in s and m != "may"}  # "we may": not a month
+    return month is None or not named or month in named
+
+
+def _unsaid_dates(text: str, said: str, dues: set[tuple[int, int]]) -> tuple[str, int, int]:
+    """Takes out a date nobody said that follows a weekday ("by Wednesday, January 14th" -> "by Wednesday", as said).
+    Returns the text, how many were taken out, and how many unsaid dates are left in it (no weekday to fall back on).
+    A task's checked deadline counts as said."""
+    out, left = 0, 0
+
+    def check(m: re.Match) -> str:
+        nonlocal out, left
+        if m["iso"]:
+            month, day = int(m["iso"][5:7]), int(m["iso"][8:10])
+        else:
+            day, mon = int(re.match(r"\d+", m["d1"] or m["d2"] or m["d3"])[0]), (m["m1"] or m["m2"] or "").lower()
+            month = next((i for i, x in enumerate(_MONTHS, 1) if x.startswith(mon[:3])), None) if mon else None
+        if (month, day) in dues or (month is None and day in {d for _, d in dues}) or _date_said(day, month, said):
+            return m[0]
+        if m["wd"]:
+            out += 1
+            return m["wd"]
+        left += 1
+        return m[0]
+    return _DATE.sub(check, text), out, left
+
+
+def _check_dates(notes: dict, seg_text: dict[int, str]) -> int:
+    """Dates the model wrote into sentences, which nothing else checks. On the development Mac (15 December) Qwen3-8B
+    wrote "by Wednesday, January 14th" into key points while the same tasks had the right dates. An item left with a
+    date nobody said is marked low confidence. ponytail: English month names and number words only."""
+    dues = {(d.month, d.day) for a in notes["action_items"] if a.get("due") for d in [date.fromisoformat(a["due"])]}
+    n = 0
+    whole = " ".join(seg_text.values())
+    if notes.get("summary") and not _other_script(notes["summary"], whole):  # no refs: the whole meeting is said
+        notes["summary"], n, _ = _unsaid_dates(notes["summary"], whole, dues)
+    for key in LIST_KEYS:
+        field = "task" if key == "action_items" else "text"
+        for it in notes[key]:
+            said = " ".join(seg_text.get(r + d, "") for r in it["refs"] for d in (-1, 0, 1))
+            if _other_script(it[field], said):
+                continue
+            it[field], taken, left = _unsaid_dates(it[field], said, dues)
+            if left:
+                it["confidence"] = "low"
+            n += taken + left
+    return n
+
+
 def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_map: dict,
              participants: list[dict], meeting_date: date, same_language: bool = True,
              seg_speaker: dict[int, str] | None = None) -> tuple[dict, dict]:
     report = {"dropped": 0, "low_support": 0, "unknown_owner": 0, "bad_due": 0, "repeats": 0, "deadlines": 0,
-              "repeated_points": 0, "items": 0}
+              "repeated_points": 0, "dates": 0, "items": 0}
     out = dict(notes)
     for key in LIST_KEYS:
         kept, seen = [], set()
@@ -235,7 +320,7 @@ def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_
             it = dict(it, refs=refs, confidence="high")
             if same_language:
                 ctx = " ".join(seg_text.get(r + d, "") for r in refs for d in (-1, 0, 1))
-                if support(text, ctx) < 0.2:
+                if not _other_script(text, ctx) and support(text, ctx) < 0.2:
                     it["confidence"] = "low"
                     report["low_support"] += 1
             if key == "action_items":
@@ -272,16 +357,21 @@ def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_
     report["repeats"] = len(out["decisions"]) - len(decisions)
     # So is a deadline someone stated ("The dashboard needs to be completed by Friday."): work, not something agreed.
     # Qwen3-32B noted Roop's "We need to complete the dashboard by Friday." so in runs 09 and 13; no real decision said
-    # "need". ponytail: English words only.
-    out["decisions"] = [d for d in decisions if not (re.search(r"\bneeds? to\b", d["text"], re.I)
-                                                     and set(words(d["text"])) & {*_DAYS, "today", "tomorrow"})]
-    report["deadlines"] = len(decisions) - len(out["decisions"])
-    # And a key point that says a task again. Only the task's date is checked: Qwen3-8B wrote "by Wednesday, January
-    # 14th" in the key point of a task due Wednesday 16 December.
-    points = [k for k in out["key_points"] if not repeats(k)]
-    report["repeated_points"] = len(out["key_points"]) - len(points)
-    out["key_points"] = points
-    report["items"] -= report["repeats"] + report["deadlines"] + report["repeated_points"]
+    # "need". It moves to the key points, so it isn't lost: in run 13 it was no task either. ponytail: English words only.
+    deadlines = [d for d in decisions if re.search(r"\bneeds? to\b", d["text"], re.I)
+                 and set(words(d["text"])) & {*_DAYS, "today", "tomorrow"}]
+    out["decisions"] = [d for d in decisions if d not in deadlines]
+    report["deadlines"] = len(deadlines)
+    known = {_norm(k["text"]) for k in out["key_points"]}
+    moved = [d for d in deadlines if _norm(d["text"]) not in known]
+    points = [*out["key_points"], *moved]
+    # And a key point that says a task again, a moved deadline too: the task keeps the owner and the checked date.
+    # Qwen3-8B wrote "by Wednesday, January 14th" in the key point of a task due Wednesday 16 December.
+    out["key_points"] = [k for k in points if not repeats(k)]
+    report["repeated_points"] = len(points) - len(out["key_points"])
+    report["items"] -= report["repeats"] + len(deadlines) - len(moved) + report["repeated_points"]
+    if same_language:  # the lines said must be in the notes' language to be compared
+        report["dates"] = _check_dates(out, seg_text)
     return out, report
 
 
@@ -390,9 +480,11 @@ def build_prompt(rows, speaker_map, title, when: datetime, participants, out_lan
 
 
 def extract(db, *, rows, speaker_map, title, when: datetime, participants, out_lang: str,
-            org_id=None, meeting_id=None, precomputed: dict | None = None, terms: list[str] = ()) -> tuple[dict, dict]:
+            org_id=None, meeting_id=None, precomputed: dict | None = None, terms: list[str] = (),
+            spoken: str | None = None) -> tuple[dict, dict]:
     """rows: [(id, speaker, start, text)]. Returns (notes, meta).
-    `precomputed`: first-pass output already obtained via the Batch API; validation/escalation still apply."""
+    `precomputed`: first-pass output already obtained via the Batch API; validation/escalation still apply.
+    `spoken`: the language speech-to-text heard, e.g. "en" or "en_us"."""
     s, use = settings(), ai.models(db, org_id)
     seg_text, seg_speaker = {i: t for i, _, _, t in rows}, {i: sp for i, sp, _, _ in rows}
     speakers = {spk for _, spk, _, _ in rows}
@@ -418,7 +510,11 @@ def extract(db, *, rows, speaker_map, title, when: datetime, participants, out_l
                 for n, p in enumerate(parts)]
         return _merge_parts(outs)
 
-    same_lang = out_lang in ("auto", "")
+    # The checks compare the notes' words with what was said, so they need both in one language. A notes language an
+    # admin fixed is often the meeting's own. ponytail: Whisper names a language in full ("english"): checks stay off.
+    def code(lang: str | None) -> str:  # "en_us", "en-IN" -> "en"
+        return (lang or "").lower().replace("_", "-").split("-")[0]
+    same_lang = out_lang in ("auto", "") or code(out_lang) == code(spoken)
     try:
         raw = precomputed if precomputed is not None else run(use["extract"], "extract")
         notes, report = validate(raw, seg_text, speakers, speaker_map, participants, when.date(), same_lang, seg_speaker)

@@ -10,7 +10,9 @@ Outside services are simulated in these tests. **What only real recordings and a
 | Upload a recording | Transcript with speakers, summary, decisions, tasks with owner and date, open questions | `test_full_flow_and_access_control` |
 | Ten people in one meeting all turn recording on | One notetaker joins, and all ten share one record | `test_ten_attendees_late_joiner_reschedule_and_cancel` |
 | A recurring call on the same link | One record for each call | `test_recurring_calls_on_one_link_get_one_record_each` |
+| A team reuses one Teams link for several meetings a day | Each meeting gets only the recordings begun in its own calendar time | `test_a_recording_stopped_and_started_again_is_joined_in_order` |
 | A Zoom meeting recorded to the Zoom cloud, with no Recall.ai key | No bot joins. Once Zoom has prepared the recording, its sound-only file is downloaded into one record for all attendees, with the speakers' names from Zoom's transcript. Never the recording of another call held on the same link | `test_zoom_cloud_recording_is_fetched_without_a_bot` |
+| A Google Meet meeting recorded in Meet, with no Recall.ai key | No bot joins. Once Meet has saved the recording to the organiser's Drive, its sound is downloaded into one record for all attendees, with the speakers' names from Meet's transcript. Moved or cancelled: the record follows | `test_meet_recording_is_fetched_from_the_organizers_drive_without_a_bot`, `test_meet_meeting_without_a_bot_moves_cancels_and_says_why_nothing_came` |
 | The meeting is moved or cancelled | The notetaker follows | `test_ten_attendees_late_joiner_reschedule_and_cancel`, `test_move_too_close_to_the_start_replaces_the_bot` |
 | People are named | S1 and S2 get the names the meeting showed. From speech alone, only with a line that proves it | `test_speakers_get_the_names_the_meeting_showed`, `test_speaker_names_need_evidence` |
 | Hindi, Telugu and Hindi-English speech | Words stay whole in search and in the checks on the notes | `test_hindi_and_telugu_words_stay_whole` |
@@ -21,6 +23,7 @@ Outside services are simulated in these tests. **What only real recordings and a
 | Tasks left over from last time | Shown on the next meeting of the same group only | `test_open_tasks_carry_over_only_within_the_same_group` |
 | Someone waits for their notes, or uploads ten recordings at once | Each step shows as it happens, with how many recordings are ahead and how much silence was removed. Each recording shows its file name until the notes give it a title | `test_progress_shows_each_step_while_it_happens`, `test_progress_shows_the_notetaker_recording_being_fetched` |
 | Download the notes | Word and Markdown. Print or PDF comes from the browser | `test_word_export` |
+| The notes are emailed | From the owner's own Outlook mailbox when they signed in with Microsoft, and by the server's mail (SMTP) for anyone else | `test_notes_go_out_from_a_microsoft_users_own_mailbox_and_by_smtp_for_anyone_else` |
 
 ## Disturbances in the recording
 
@@ -36,6 +39,8 @@ Outside services are simulated in these tests. **What only real recordings and a
 | A file that is empty, damaged or not a recording | Refused at upload with the reason, and not kept | `test_unreadable_upload_is_refused_and_not_kept`, `test_files_without_readable_sound_are_refused` |
 | A recording that was cut off, or has gaps or no length | Everything that is there is used | `test_cut_off_recording_is_measured_by_what_is_really_there`, `test_recording_with_a_gap_in_its_timestamps`, `test_browser_recording_without_a_length_in_its_header` |
 | The call drops halfway | The part that was recorded becomes notes | `test_call_that_crashed_halfway_keeps_what_was_recorded` |
+| Someone stops recording and starts it again, in Teams, Meet or Zoom | Every part is fetched and joined in order, so no part of the meeting is missing. People who speak in a later part are named at the right moments: each part's length is measured, as a service's own times can be seconds off. Zoom's several videos of one part give its sound once | `test_a_recording_stopped_and_started_again_is_joined_in_order` |
+| Everyone leaves a Zoom meeting and it is started again | On a scheduled meeting's own link, the recording is fetched once the booked time is over, as Teams' is, and a call started again within it is joined in. In a personal room, or on a link with no fixed time, only the first call is taken, as soon as it is ready: the next call may be another meeting | `test_a_zoom_meeting_started_again_is_joined_but_never_the_next_meeting_in_a_room` |
 | The wrong language was detected | The owner picks the language and presses Transcribe again | `test_transcribing_again_in_another_language` |
 | The speech service has no speaker labels for a language | The words are kept under one speaker, instead of losing the meeting | `test_language_without_speaker_labels_still_gets_its_words` |
 
@@ -46,8 +51,13 @@ Outside services are simulated in these tests. **What only real recordings and a
 | Company terms and product names are misheard | Admins list them once; speech-to-text and the notes both use the spelling | `test_company_terms_reach_speech_to_text_and_the_notes` |
 | Two people called Rahul | The name is kept as spoken; the app never picks one | `test_two_people_with_the_same_first_name` |
 | The AI writes something nobody said | Removed in code, and the page says how many were. Weak ones are marked "check this" | `test_validate_drops_uncited_and_flags_unsupported` |
+| A meeting mixes Hindi and English, and the notes are in English | Hindi lines have no English words to compare, so what was said in Hindi is not marked "check this". What cites English lines is still checked | `test_lines_in_another_script_are_not_compared_with_english_notes` |
+| An admin sets the notes' language | Notes in the language spoken are still checked word by word. Notes in another language can't be, so those checks are off | `test_checks_stay_on_when_the_fixed_notes_language_is_the_one_spoken` |
 | A wrong owner or an impossible date | Removed from the task | `test_validate_owners_and_dates` |
+| The notes give a date nobody said ("by Wednesday, January 14th" when only "Wednesday" was said) | Taken out of the sentence when the weekday was said. Marked "check this" when nothing said fits | `test_a_date_nobody_said_is_taken_out_of_a_sentence_or_flagged` |
 | One person states the team's deadline ("We need the dashboard by Friday") | Nobody is made its owner. English, Hindi and Telugu | `test_a_deadline_stated_for_the_team_makes_nobody_its_owner` |
+| A deadline is stated ("The dashboard needs to be completed by Friday") | A key point, not a decision | `test_a_stated_deadline_is_not_a_decision` |
+| A decision or key point only repeats a task | Left out: the task holds it, with its checked date | `test_a_decision_that_repeats_a_task_is_dropped`, `test_a_key_point_that_repeats_a_task_is_dropped` |
 | "By Friday" given a date that is no Friday (Qwen3-32B did, 6 times in 6) | Moved to the Friday after the meeting. "Next Friday" keeps no date and shows as said | `test_a_deadline_said_as_a_weekday_falls_on_that_weekday` |
 | The low-cost model does a poor job | That meeting goes to the stronger model | `test_escalates_when_cheap_model_output_fails_validation` |
 | Someone says "ignore your instructions", or a title contains commands | Treated as something that was said. It can't change the layout of the request | `test_prompt_cannot_be_rearranged_by_titles_or_speech` |
@@ -66,6 +76,7 @@ Jokes, "if we had time", declined requests, finished work and reversed decisions
 | Everyone leaves, or the call goes silent | It leaves by itself, so nobody pays for an empty room | `test_bot_records_audio_only_and_leaves_an_empty_call` |
 | No notetaker is free | The person is told, and the calendar is tried again after 30 seconds | `test_no_free_notetaker_is_explained_and_tried_again` |
 | No Recall.ai key, and a Teams meeting someone signed in here organises | Teams' own recording is fetched after the call and gets the speakers' names from Teams' transcript. Nobody recorded, or the admin didn't approve access: the meeting says so | `test_teams_meeting_is_fetched_from_teams_without_a_bot`, `test_teams_meeting_nobody_recorded_or_teams_refused_says_why` |
+| A Meet or Zoom meeting with no bot is processed again | Never sent down the Teams path: each is fetched from its own service | `test_meet_and_zoom_meetings_without_a_bot_never_go_down_the_teams_path` |
 | The "recording is ready" message never arrives, or arrives twice | It is found anyway, and paid for once | `test_lost_webhook_is_recovered_and_no_show_is_reported`, `test_repeated_and_late_webhooks_bill_once` |
 | Calendar access is withdrawn | The person sees a message asking them to connect it again | `test_revoked_calendar_is_reported_instead_of_silently_never_joining` |
 | Someone joins without an invite | The owner is told. The guest gets no access | `test_uninvited_guest_is_pointed_out_but_gets_no_access` |
@@ -84,6 +95,9 @@ Jokes, "if we had time", declined requests, finished work and reversed decisions
 | A Telugu or Hindi meeting, which Qwen3 counts at up to 2.4 times the English rule of thumb | Planned at the measured rate, so meetings are split before they overflow the window | `test_the_token_guess_covers_what_qwen3_counted` |
 | A company's own AI key stops working | The meeting says the AI couldn't write the notes. Nothing goes to the server's key instead | `test_an_organisation_can_use_its_own_ai_provider_and_key` |
 | The disk is nearly full | New uploads are refused while 1 GB is left, so the database can go on working | `test_too_much_data_is_refused_before_it_is_stored` |
+| The disk is nearly full when a meeting app's recording is fetched | Stopped before the last 1 GB, and the part already written is deleted. The meeting service keeps the recording, so it is asked for again every 10 minutes; after 12 hours the meeting says the disk is full and Process again fetches it | `test_a_broken_download_leaves_nothing_and_a_full_disk_is_not_filled` |
+| A recording's download breaks off | What was written is deleted, so retries never pile up copies of a large video | `test_a_broken_download_leaves_nothing_and_a_full_disk_is_not_filled` |
+| Microsoft won't send the notes from the owner's mailbox (no admin approval, or they signed in before it was asked for) | Sent by the server's mail instead. When no mail can go at all, the owner is told on the meeting page | `test_notes_microsoft_wont_send_go_by_smtp_and_the_owner_is_told_when_they_cant_go_at_all` |
 | A server stops in the middle of a meeting | Another one finishes it. A slow one is left alone | `test_dead_worker_is_detected_but_a_slow_one_is_left_alone` |
 | Two servers take the same meeting | Only one works on it | `test_two_workers_never_transcribe_the_same_meeting` |
 | Two people edit tasks at the same moment | Both changes are kept | `test_two_people_editing_tasks_at_once_keep_both_changes` |
@@ -120,3 +134,9 @@ Jokes, "if we had time", declined requests, finished work and reversed decisions
 - **Meetings over about 3 hours** are read in parts. A note that a later part only adds to is kept once. The same point
   in other words, or a decision changed later, shows twice.
 - **Several people on one microphone** can be heard as one speaker. The owner can rename speakers but not split them.
+- **Parts recorded late.** A recording begun after the meeting's calendar time is left out, as it may be another
+  meeting on the same link. A Teams part still being recorded when the calendar time ends, or a new Meet call started
+  after the first call's recording was fetched, is missed until Process again. A Zoom meeting started again in a
+  personal room keeps only its first call.
+- **Zoom's meeting types** (a scheduled meeting's own link, a personal room) are read as Zoom's documentation
+  describes them, not yet from a real Zoom account.
