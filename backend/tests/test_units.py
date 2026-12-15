@@ -156,7 +156,7 @@ def test_validate_owners_and_dates():
     a = out["action_items"]
     assert [(x["owner"], x["due"]) for x in a] == [("Rahul Mehta", "2026-12-10"), ("Priya Nair", None), (None, None)]
     assert rep == {"dropped": 1, "low_support": 0, "unknown_owner": 1, "bad_due": 2, "repeats": 0, "deadlines": 0,
-                   "dates": 0, "items": 3}
+                   "repeated_points": 0, "dates": 0, "items": 3}
 
 
 def test_escalation_rule():
@@ -517,6 +517,32 @@ def test_a_decision_that_repeats_a_task_is_dropped():
     out, report = notes.validate(raw, seg, set(), {}, [], date(2026, 12, 9), False)
     assert [d["text"][:20] for d in out["decisions"]] == ["The release moves to", "The weekly status em", "Meena will fix the s"]
     assert (report["repeats"], report["items"], report["dropped"]) == (1, 6, 0)
+
+
+def test_a_key_point_that_repeats_a_task_is_dropped():
+    # Qwen3-8B on the development Mac: the task was due Wednesday 16 December, and its key point had a made-up date
+    seg = {5: "The reset email goes to spam for a lot of customers because our mail domain isn't verified properly.",
+           10: "Yes, I'll verify the mail domain by Tuesday.",
+           12: "Sorry about my date. Tuesday is a holiday for us. Make it Wednesday for the mail domain."}
+    raw = {"action_items": [{"task": "Verify the mail domain", "refs": [10, 12]}],
+           "key_points": [{"text": "Rishi will verify the mail domain by Wednesday, January 14th.", "refs": [10, 12]},
+                          {"text": "Tuesday is a holiday: the mail domain by Wednesday.", "refs": [12]},  # says more
+                          {"text": "Rishi will verify the mail domain.", "refs": [5]}]}  # another moment
+    out, report = notes.validate(raw, seg, set(), {}, [], date(2026, 12, 15), False)
+    assert [k["text"][:17] for k in out["key_points"]] == ["Tuesday is a holi", "Rishi will verify"]
+    assert (report["repeated_points"], report["items"], report["dropped"]) == (1, 3, 0)
+
+
+def test_a_short_task_drops_nothing():
+    # Words of 3 letters or fewer don't count: "Fix the login bug" is down to "login", and "Buy SSO" to nothing, so any
+    # decision or key point on their line held "all" of the task
+    seg = {0: "Yes, I'll buy SSO this week. And we launch on the 22nd.",
+           1: "The login page fails on Android phones. Okay, I'll fix the login bug."}
+    raw = {"action_items": [{"task": "Buy SSO", "refs": [0]}, {"task": "Fix the login bug", "refs": [1]}],
+           "decisions": [{"text": "The portal launches on the 22nd.", "refs": [0]}],
+           "key_points": [{"text": "The login page fails on Android phones.", "refs": [1]}]}
+    out, report = notes.validate(raw, seg, set(), {}, [], date(2026, 12, 15), False)
+    assert (len(out["decisions"]), len(out["key_points"]), report["items"]) == (1, 1, 4)
 
 
 def test_a_stated_deadline_is_not_a_decision():

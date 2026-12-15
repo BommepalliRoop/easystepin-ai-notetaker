@@ -62,19 +62,27 @@ from 15 December.
 - Time: transcription 12 s; notes 2 minutes 7 s, at about 9 tokens a second.
 - Right: both decisions, and nothing made up; the rejected idea (hiring) and the joke (a trip to Hawaii) are neither
   tasks nor decisions; the corrected deadline (Wednesday, not Tuesday) won; the open question is there.
-- Wrong: one task's owner and the dates in the key points (both under "Still wrong"); the joke shows among the key
-  points as a real offer. Qwen got two of the three task dates wrong: the date check corrected one and left the other
-  as said ("by Friday the 18th").
+- Wrong: one task's owner (under "Still wrong"); made-up dates in two key points that repeated tasks (fixed the same
+  day, see below); the joke shows among the key points as a real offer. Qwen got two of the three task dates wrong: the
+  date check corrected one and left the other as said ("by Friday the 18th").
 
 This shows the whole app works with a model running on the same machine. One 3-minute meeting with an 8B model says
 nothing about the 32B's quality.
 
-## Fixed in the notes (runs 12–16, all on branch `self-hosted-llm`)
+## Fixed in the notes (runs 12–16 on branch `self-hosted-llm`, then 15 December)
 
 - Long meetings: speaker names first-wins and `S1=Roop` tags, line references kept inside their part, at most
   5 open questions.
 - Dates: "today", "tomorrow" and a bare weekday are worked out from the meeting date.
-- Decisions: a decision that only repeats a task is dropped (run 15), and so is one that only states a deadline (run 16).
+- Decisions: a decision that only repeats a task is dropped (run 15), and one that only states a deadline (run 16)
+  moves to the key points (15 December).
+- Key points (15 December): one that only repeats a task is dropped too: the task keeps the owner and the checked
+  date. In the Mac test, Qwen3-8B wrote "by Wednesday, January 14th" in the key point of a task due Wednesday
+  16 December. In the saved Kaggle notes, 21 of 212 key points went this way, all of them repeats
+  (`15_decision_repeats_check.py` lists them), and one had a made-up date too.
+- Short tasks (15 December): "Fix the login bug" or "Buy SSO" could make the app drop a real decision from the same
+  line. Such a task now drops nothing, so a key point that repeats it stays, and its date is checked only against
+  the lines it cites.
 
 ## Still wrong
 
@@ -98,12 +106,13 @@ nothing about the 32B's quality.
   straight away. If SMTP isn't set up either, or sending fails three times, the meeting's owner sees "The notes weren't
   emailed" and why on the meeting, with a Share button to send them again. Tested with a fake Microsoft and SMTP only,
   not against a real mailbox.
-- Dates inside key points (fixed on 15 December, branch `claude/compassionate-goldberg-h5ucis`). In the Mac test above,
-  Qwen3-8B wrote made-up dates there ("by Wednesday, January 14th") while the same tasks had the right dates. Now a
-  date in the summary, a key point, a decision, a task or an open question must be said in the lines it cites, or be a
-  task's checked deadline. If it isn't, a date after a weekday is taken out ("by Wednesday", as said), and any other
-  is marked "check this". Still wrong: English month names and number words only, and it is off when the notes
-  language differs from the spoken one. Tested on made-up lines, not yet on a real run.
+- Dates in the notes (checked since 15 December, branch `claude/compassionate-goldberg-h5ucis`). The made-up dates
+  of the Mac test ("by Wednesday, January 14th") were in key points that repeated a task, which are now dropped, and
+  all 22 calendar dates left in the summaries and key points, in the saved Kaggle notes and the Mac test, were right.
+  Now a date in the summary, a key point, a decision, a task or an open question must also be said in the lines it
+  cites, or be a task's checked deadline. If it isn't, a date after a weekday is taken out ("by Wednesday", as said),
+  and any other is marked "check this". Still wrong: English month names and number words only, and off when the
+  notes language differs from the spoken one. Tested on made-up lines, not yet on a real run.
 - Transcription can merge two voices into one speaker. In the Mac test, AssemblyAI heard 3 of the 4 voices and put
   Karen's lines under Samantha, so Karen's task went to Samantha.
 
@@ -116,6 +125,7 @@ nothing about the 32B's quality.
 | `claude/meet-recordings-a9613c` | The same for Google Meet, through the Meet REST API and Drive | 2 commits, 125 tests pass, in `main` through `meeting-recordings` |
 | `claude/zoom-recordings-2b1dac` | The same for Zoom cloud recordings, through a Server-to-Server OAuth app | 2 commits, 125 tests pass, in `main` through `meeting-recordings` |
 | `meeting-recordings` | The three above merged together, on top of `self-hosted-llm`, and notes emailed from the sender's own Microsoft mailbox (`Mail.Send`) | Merged into `main` (pull request #2), 132 tests pass, the web app builds |
+| `claude/compassionate-goldberg-h5ucis` | Notes that Microsoft won't send go by SMTP, and the owner is told when they can't go at all; dates in the notes checked against what was said; the checks kept on for English notes of an English meeting; a stated deadline kept as a key point; merged with `main`'s 15 December key point fix | Pull request into `main`, 137 tests pass, the web app builds |
 
 The three recording branches are cut from `self-hosted-llm`; `meeting-recordings` combines them. Why they exist:
 the owner didn't want to depend on Recall.ai, a paid bot service. Instead, the meeting platform records the meeting

@@ -638,4 +638,5 @@ This is an upper bound:
 - `14_due_check.py` and `.txt`: Qwen's task dates from runs 08, 09 and 13 through the old and new date checks, and its
   output.
 - `15_decision_repeats_check.py` and `.txt`: the saved notes of runs 07, 08, 09 and 13 with repeated tasks (run 15)
-  and stated deadlines (run 16) dropped from the decisions, and its output.
+  and stated deadlines (run 16) dropped from the decisions, and repeated tasks dropped from the key points
+  (15 December, see `docs/STATUS.md`), and its output.
