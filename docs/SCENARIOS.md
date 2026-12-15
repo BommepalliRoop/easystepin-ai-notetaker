@@ -53,7 +53,8 @@ Outside services are simulated in these tests. **What only real recordings and a
 | The AI writes something nobody said | Removed in code, and the page says how many were. Weak ones are marked "check this" | `test_validate_drops_uncited_and_flags_unsupported` |
 | A meeting mixes Hindi and English, and the notes are in English | Hindi lines have no English words to compare, so what was said in Hindi is not marked "check this". What cites English lines is still checked | `test_lines_in_another_script_are_not_compared_with_english_notes` |
 | An admin sets the notes' language | Notes in the language spoken are still checked word by word. Notes in another language can't be, so those checks are off | `test_checks_stay_on_when_the_fixed_notes_language_is_the_one_spoken` |
-| A wrong owner or an impossible date | Removed from the task | `test_validate_owners_and_dates` |
+| A wrong owner or an impossible date | Removed from the task. If the words name one day ("by Monday"), the date is worked out from them | `test_validate_owners_and_dates`, `test_the_day_said_counts_when_the_models_date_is_impossible` |
+| A deadline is said in Hindi or Telugu ("सोमवार तक", "రేపు"), or mixed ("Thursday లోపు") | Gets its date from the meeting's day, as an English one does | `test_hindi_and_telugu_deadlines_get_their_date` |
 | The notes give a date nobody said ("by Wednesday, January 14th" when only "Wednesday" was said) | Taken out of the sentence when the weekday was said. Marked "check this" when nothing said fits | `test_a_date_nobody_said_is_taken_out_of_a_sentence_or_flagged` |
 | One person states the team's deadline ("We need the dashboard by Friday") | Nobody is made its owner. English, Hindi and Telugu | `test_a_deadline_stated_for_the_team_makes_nobody_its_owner` |
 | A deadline is stated ("The dashboard needs to be completed by Friday") | A key point, not a decision | `test_a_stated_deadline_is_not_a_decision` |

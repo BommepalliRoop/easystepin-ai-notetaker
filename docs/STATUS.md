@@ -73,7 +73,14 @@ nothing about the 32B's quality.
 
 - Long meetings: speaker names first-wins and `S1=Roop` tags, line references kept inside their part, at most
   5 open questions.
-- Dates: "today", "tomorrow" and a bare weekday are worked out from the meeting date.
+- Dates: "today", "tomorrow" and a bare weekday are worked out from the meeting date. Since 15 December also "the day
+  after tomorrow" and a day with its time of day ("Friday evening", "tomorrow morning").
+- Hindi and Telugu deadlines (15 December): "सोमवार तक" (by Monday), "రేపు" (tomorrow) and mixed ones like
+  "Thursday లోపు" get their date too. In any language, the words now count even when the model's own date is
+  impossible; before, the deadline was dropped without reading them. In Qwen3-32B's saved replies all 29 dated tasks of
+  runs 08–09 are now right (28 before), and run 13 stays at 22 of 22. Telugu words are covered by our own tests only:
+  every saved reply gave Telugu deadlines in English. So did Qwen3-8B on the Mac, for 22 deadlines in made-up Hindi,
+  Telugu and mixed meetings: it got 5 right itself, and all 22 were right after the date check, old or new.
 - Decisions: a decision that only repeats a task is dropped (run 15), and one that only states a deadline (run 16)
   moves to the key points (15 December).
 - Key points (15 December): one that only repeats a task is dropped too: the task keeps the owner and the checked
@@ -86,7 +93,12 @@ nothing about the 32B's quality.
 
 ## Still wrong
 
-- Hindi and Telugu deadline words: the date check reads English only.
+- Deadline words the date check can't read: "tomorrow" with a clock time ("by 5 pm tomorrow"), Hindi and Telugu in
+  Latin letters ("somvar"), and English days in Hindi or Telugu letters ("फ्राइडे"). The model's own date is then kept
+  unchecked. If the model gives the words but no date, none is worked out; none of the 64 tasks in the saved replies
+  did that.
+- A weekday said on that same weekday is always taken as next week's: "Wednesday evening" in a Wednesday meeting gets
+  the date a week later, even if that same evening was meant. None of the 64 saved deadlines is like that.
 - Made-up decisions (2 in run 13's 3-hour meeting) and made-up open questions (capped, not stopped). A prompt fix for
   the decisions is written but not in git: it is an uncommitted change to `backend/app/notes.py` on the development
   Mac, not on GitHub. Kaggle run 17, to measure it, never ran: its session waited in Kaggle's GPU queue on
@@ -155,9 +167,10 @@ itself and the app downloads the recording afterwards. The limits:
 - only the organiser's recording can be fetched;
 - an admin must approve the new permissions.
 
-None of the three has been tried against a real account yet. Microsoft's app registration ("EasyStepIn AI Notetaker") is
-made, its keys are in `.env`, and admin consent for its permissions was asked for on 14 December. Google and Zoom have no
-keys yet. Their research and merge notes are in `docs/handover/`.
+None of the three has been tried against a real account yet. Microsoft's app registration ("MeetSovi AI", first named
+"EasyStepIn AI Notetaker") is made, its keys are in `.env`, and it lists every permission the app asks for. Admin
+consent was asked for on 14 December; on the 15th the two `.Read.All` ones still showed "Not granted". Google and Zoom
+have no keys yet. Their research and merge notes are in `docs/handover/`.
 
 **Merging them:** done, first in `meeting-recordings`, then both pull requests into `main`. In the merge:
 - `download()` takes a `headers` dict.

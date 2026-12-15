@@ -250,8 +250,8 @@ transcripts were given; the audio is noise.
 
 - **How this was judged:** tasks and decisions were read against the transcripts. The report's word-match scores are
   lower because the notes say the same things in other English words; Telugu's decisions, for example, score 0.0.
-- **The blank date:** for "सोमवार तक" (by Monday), Qwen gave 7 December, two days before the meeting. The app dropped
-  it, so the deadline shows as said.
+- **The blank date** (fixed on 15 December, see run 14)**:** for "सोमवार तक" (by Monday), Qwen gave 7 December, two
+  days before the meeting. The app dropped it, so the deadline shows as said.
 - **"Tomorrow":** "कल" and "రేపు" were right every time.
 - **Extra decisions:** both were said in the meeting ("not now, next month"; "not yet, after client feedback"). They
   are deferrals, not decisions. Nothing was made up.
@@ -437,8 +437,10 @@ left out, as it has no key. Run `14_due_check.py`:
 Run 07's wrong date was also a "tomorrow" (the meeting day), which this now gives as the next day. That was not
 replayed.
 
-**Still wrong:** the Hindi "सोमवार तक" (by Monday) from run 08. Qwen gave 7 December, before the meeting, so the app
-drops it and shows the words as said. The check reads English words only.
+**Left then, fixed on 15 December:** the Hindi "सोमवार तक" (by Monday) from run 08. Qwen gave 7 December, before the
+meeting, so the app dropped the date before it looked at the words, and the check read English words only. Now the words
+come first, and Hindi and Telugu ones are read too, so it gets 14 December: 29 of the 29 in runs 08–09 are right, and
+run 13 stays at 22 of 22. `14_due_check.txt` now holds this result.
 
 ## Decisions that repeat a task, dropped (run 15)
 
@@ -636,8 +638,8 @@ This is an upper bound:
 - **Speech-to-text in Kaggle.** Every run used given transcripts.
 - **Other model sizes** (8B, 14B, R1-Distill). They need downloads, which the rules for this work ask to avoid.
 - **A 32,768 window with the 8-bit cache.** Run 11 showed that the cache setting works on T4.
-- **The rest of "What went wrong in the notes":** Hindi and Telugu deadline words, made-up decisions
-  and open questions, and line references in the text. The grounding check for a fixed notes language: see run 18.
+- **The rest of "What went wrong in the notes":** made-up decisions and open questions, and line references in the
+  text. The grounding check for a fixed notes language: see run 18.
 - **Repeated live runs of the 180-minute meeting,** to see how often Qwen cites lines from other parts or makes the
   dashboard line a task. Run 13 is one sample, and it did neither.
 

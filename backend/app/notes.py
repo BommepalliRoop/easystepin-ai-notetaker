@@ -214,20 +214,40 @@ def _speaks_for_group(owner: str, refs: list[int], seg_text: dict, seg_speaker: 
 
 
 _DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_SOON = ("today", "tomorrow", "day after tomorrow")
+# Hindi and Telugu deadline words in English, and ("") the words around a day that don't change it: "by", which follows
+# the day there, "this", a time of day. Telugu joins endings to a word ("సోమవారానికి" is "by Monday"): ".*" takes them.
+_SAID = {
+    "monday": "सोमवार|సోమవార.*", "tuesday": "मंगलवार|మంగళవార.*", "wednesday": "बुधवार|బుధవార.*",
+    "thursday": "गुरुवार|गुरूवार|बृहस्पतिवार|గురువార.*", "friday": "शुक्रवार|శుక్రవార.*", "saturday": "शनिवार|శనివార.*",
+    "sunday": "रविवार|इतवार|ఆదివార.*", "today": "आज|ఈరోజ.*|ఇవాళ.*", "tomorrow": "कल|రేపు.*|రేపే|రేపటి.*",
+    "day after tomorrow": "परसों|ఎల్లుండి.*",
+    "": "the|by|on|this|until|till|morning|afternoon|evening|night|तक|को|से|के|की|इस|ही|सुबह|दोपहर|शाम|रात"
+        "|ఈ|కి|లోప.*|లోగా|కల్లా|వరక.*|నాటికి|ఉదయ.*|పొద్దున.*|మధ్యాహ్న.*|సాయంత్ర.*|రాత్రి.*"}
 
 
-def _fix_due(due: date, said: str | None, meeting: date) -> date | None:
+def _in_english(said: str) -> str:
+    """The day words in English, without the words around them: "सोमवार तक" is "monday"."""
+    text = " ".join(words(said)).replace("ఈ రోజ", "ఈరోజ")  # "today" is also written as two words, "this day"
+    # "Before Friday" names that Friday, "the Friday before" doesn't. In Hindi and Telugu "before" comes after the day
+    text = re.sub(r"^before | (पहले|ముందు)$", "", text)
+    return " ".join(filter(None, (next((en for en, other in _SAID.items() if re.fullmatch(other, w)), w)
+                                  for w in text.split())))
+
+
+def _fix_due(due: date | None, said: str | None, meeting: date) -> date | None:
     """A deadline said as one day has one date, so it is worked out here: "today", "tomorrow", and a bare "Friday" as the
     first Friday after the meeting. Qwen3-32B turned "tomorrow" into a week later and "by Monday" into a Monday a month
     on. A longer weekday phrase ("next Friday") must fall on that weekday, or it gets no date and shows as said.
-    ponytail: English words only."""
-    said = re.sub(r"^(by|on|this|before|until|till)\s+", "", (said or "").strip(" .,!").lower())
-    if said in ("today", "tomorrow"):
-        return meeting + timedelta(days=int(said == "tomorrow"))
+    ponytail: English, and Hindi and Telugu in their own letters. "somvar" (Monday) or "फ्राइडे" (Friday) isn't read, so
+    the model's date stays; add such spellings when a real transcript has them."""
+    said = _in_english(said or "")
+    if said in _SOON:
+        return meeting + timedelta(days=_SOON.index(said))
     if said in _DAYS:
         return meeting + timedelta(days=(_DAYS.index(said) - meeting.weekday() - 1) % 7 + 1)
     named = [i for i, d in enumerate(_DAYS) if d in said]
-    return None if len(named) == 1 and due.weekday() != named[0] else due
+    return None if due and len(named) == 1 and due.weekday() != named[0] else due
 
 
 _MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
@@ -336,11 +356,10 @@ def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_
                         ok = meeting_date - timedelta(days=1) <= d <= meeting_date + timedelta(days=400)
                     except ValueError:
                         ok = False
-                    if ok and (fixed := _fix_due(d,it.get("due_text"), meeting_date)) != d:
+                    # The words count even if the model's date can't be right (run 08: "by Monday", before the meeting)
+                    fixed = _fix_due(d if ok else None, it.get("due_text"), meeting_date)
+                    if not ok or fixed != d:
                         it["due"] = fixed.isoformat() if fixed else None
-                        report["bad_due"] += 1
-                    if not ok:
-                        it["due"] = None
                         report["bad_due"] += 1
             kept.append(it)
         if key == "open_questions":  # the prompt's limit, for the whole meeting: 8 parts gave 24. Later ones are

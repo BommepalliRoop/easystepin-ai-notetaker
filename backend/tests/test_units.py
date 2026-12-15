@@ -504,6 +504,46 @@ def test_tomorrow_and_a_bare_weekday_get_their_one_date():
     assert report["bad_due"] == 3
 
 
+def test_the_day_said_counts_when_the_models_date_is_impossible():
+    # 7 December is before the meeting and "Monday" is no date, but "by Monday" still says which day is meant
+    said = [("by Monday", "2026-12-07"), ("tomorrow", "Monday"), ("next Monday", "2026-12-07"),
+            ("next week", "2026-12-07")]
+    raw = {"action_items": [{"task": f"Do task {i}", "owner": None, "due": due, "due_text": t, "refs": [0]}
+                            for i, (t, due) in enumerate(said)]}
+    out, report = notes.validate(raw, {0: "I'll send it."}, set(), {}, [], date(2026, 12, 9), False)
+    assert [a["due"] for a in out["action_items"]] == ["2026-12-14", "2026-12-10", None, None]
+    assert report["bad_due"] == 4
+
+
+def test_hindi_and_telugu_deadlines_get_their_date():
+    # Qwen3-32B on Kaggle (run 08) gave "सोमवार तक" (by Monday) 7 December, before the meeting on Wednesday 9 December
+    said = {"2026-12-09": ["आज ही", "आज शाम तक", "ఈ రోజు", "ఈరోజు సాయంత్రం", "ఇవాళ"],
+            "2026-12-10": ["कल", "कल सुबह तक", "गुरुवार तक", "రేపు", "రేపటికి", "గురువారం లోపు", "Thursday లోపు"],
+            "2026-12-11": ["परसों तक", "इस शुक्रवार को", "ఎల్లుండి", "శుక్రవారంలోగా", "Friday evening",
+                           "the day after tomorrow"],
+            "2026-12-12": ["शनिवार", "శనివారం"], "2026-12-13": ["रविवार तक", "इतवार तक", "ఆదివారం"],
+            "2026-12-14": ["सोमवार तक।", "सोमवार से पहले", "సోమవారం కల్లా", "సోమవారానికి", "Monday तक",
+                           "సోమవారానికి ముందు", "before Monday"],
+            "2026-12-15": ["मंगलवार तक", "మంగళవారం"], "2026-12-16": ["बुधवार तक", "బుధవారం వరకు"]}
+    phrases = [(t, due) for due, texts in said.items() for t in texts]
+    raw = {"action_items": [{"task": f"Do task {i}", "owner": None, "due": "2026-12-07", "due_text": t, "refs": [0]}
+                            for i, (t, _) in enumerate(phrases)]}
+    out, _ = notes.validate(raw, {0: "ठीक है।"}, set(), {}, [], date(2026, 12, 9), False)
+    assert [(a["due_text"], a["due"]) for a in out["action_items"]] == phrases
+
+
+def test_a_longer_deadline_is_only_checked_in_hindi_and_telugu_too():
+    # "Next Monday" must be a Monday, or no date is shown. "कलेक्शन" (collection) only starts like "कल" (tomorrow).
+    # "The Friday before" is before something else, and "पहले सोमवार" is "the first Monday", of some month
+    said = [("अगले सोमवार", "2026-12-21", "2026-12-21"), ("अगले सोमवार", "2026-12-22", None),
+            ("వచ్చే శుక్రవారం", "2026-12-17", None), ("कलेक्शन तक", "2026-12-18", "2026-12-18"),
+            ("the Friday before", "2026-12-18", "2026-12-18"), ("पहले सोमवार तक", "2027-01-04", "2027-01-04")]
+    raw = {"action_items": [{"task": f"Do task {i}", "owner": None, "due": due, "due_text": t, "refs": [0]}
+                            for i, (t, due, _) in enumerate(said)]}
+    out, _ = notes.validate(raw, {0: "ठीक है।"}, set(), {}, [], date(2026, 12, 9), False)
+    assert [a["due"] for a in out["action_items"]] == [want for _, _, want in said]
+
+
 def test_a_decision_that_repeats_a_task_is_dropped():
     # Qwen3-32B on Kaggle noted "Meena will fix the search timeout…" as a task and again as a decision, on the same line
     seg = {5: "Yes, I'll fix the search timeout on the reports page by Thursday.", 7: "Let's release next Tuesday, and "
