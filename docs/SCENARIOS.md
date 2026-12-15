@@ -39,7 +39,8 @@ Outside services are simulated in these tests. **What only real recordings and a
 | A file that is empty, damaged or not a recording | Refused at upload with the reason, and not kept | `test_unreadable_upload_is_refused_and_not_kept`, `test_files_without_readable_sound_are_refused` |
 | A recording that was cut off, or has gaps or no length | Everything that is there is used | `test_cut_off_recording_is_measured_by_what_is_really_there`, `test_recording_with_a_gap_in_its_timestamps`, `test_browser_recording_without_a_length_in_its_header` |
 | The call drops halfway | The part that was recorded becomes notes | `test_call_that_crashed_halfway_keeps_what_was_recorded` |
-| Someone stops recording and starts it again, in Teams, Meet or Zoom | Every part is fetched and joined in order, so no part of the meeting is missing. People who speak in a later part are named at the right moments. Zoom's several videos of one part give its sound once | `test_a_recording_stopped_and_started_again_is_joined_in_order` |
+| Someone stops recording and starts it again, in Teams, Meet or Zoom | Every part is fetched and joined in order, so no part of the meeting is missing. People who speak in a later part are named at the right moments: each part's length is measured, as a service's own times can be seconds off. Zoom's several videos of one part give its sound once | `test_a_recording_stopped_and_started_again_is_joined_in_order` |
+| Everyone leaves a Zoom meeting and it is started again | On a scheduled meeting's own link, the recording is fetched once the booked time is over, as Teams' is, and a call started again within it is joined in. In a personal room, or on a link with no fixed time, only the first call is taken, as soon as it is ready: the next call may be another meeting | `test_a_zoom_meeting_started_again_is_joined_but_never_the_next_meeting_in_a_room` |
 | The wrong language was detected | The owner picks the language and presses Transcribe again | `test_transcribing_again_in_another_language` |
 | The speech service has no speaker labels for a language | The words are kept under one speaker, instead of losing the meeting | `test_language_without_speaker_labels_still_gets_its_words` |
 
@@ -135,8 +136,7 @@ Jokes, "if we had time", declined requests, finished work and reversed decisions
 - **Several people on one microphone** can be heard as one speaker. The owner can rename speakers but not split them.
 - **Parts recorded late.** A recording begun after the meeting's calendar time is left out, as it may be another
   meeting on the same link. A Teams part still being recorded when the calendar time ends, or a new Meet call started
-  after the first call's recording was fetched, is missed until Process again. A second Zoom call, when everyone left
-  and the meeting was started again, is not fetched.
-- **Joined recordings are lined up by the times each service reports.** If a part's file is a second or two longer or
-  shorter than reported, names in later parts are placed that much off. Names need 3 seconds in common, so short turns
-  near a join may stay S1, S2.
+  after the first call's recording was fetched, is missed until Process again. A Zoom meeting started again in a
+  personal room keeps only its first call.
+- **Zoom's meeting types** (a scheduled meeting's own link, a personal room) are read as Zoom's documentation
+  describes them, not yet from a real Zoom account.

@@ -13,7 +13,7 @@ import subprocess
 import time
 import uuid
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import delete, func, or_, select, update
@@ -205,16 +205,17 @@ def name_speakers(db, m: Meeting):
     """The meeting platform knows who was speaking when, so S1 and S2 can get real names without guessing."""
     if m.source != "bot":
         return
+    lengths = (m.progress or {}).get("parts") or []  # of the parts joined, as measured then
     try:
         if m.bot_id:
             turns = integrations.speaker_timeline(integrations.bot_details(m.bot_id))  # asked for again: its links expire
         elif m.platform == "meet":
-            turns = meet_turns(db, m)
+            turns = meet_turns(db, m, lengths)
         elif m.platform == "zoom":
-            turns = integrations.zoom_speaker_timeline(m.meeting_url, m.started_at)
+            turns = integrations.zoom_speaker_timeline(m.meeting_url, m.started_at, calendar_end(db, m), lengths)
         else:  # Teams' transcript, when the meeting was transcribed as well as recorded
             access = teams_token(db, m)
-            turns = integrations.teams_speaker_timeline(access, teams_recordings(db, m, access))
+            turns = integrations.teams_speaker_timeline(access, teams_recordings(db, m, access), lengths)
     except Exception:  # noqa: BLE001 - nice to have; the notes still work with S1, S2
         log.exception("speaker timeline unavailable for meeting %s", m.id)
         return
@@ -235,7 +236,8 @@ def _process(db, meeting_id: int, fresh: bool):
     if not m or m.status == "ready":
         return
     org = db.get(Org, m.org_id)
-    m.status, m.error, m.progress = "processing", None, {"steps": [], "file": (m.progress or {}).get("file")}
+    p = m.progress or {}
+    m.status, m.error, m.progress = "processing", None, {"steps": [], "file": p.get("file"), **({"parts": p["parts"]} if p.get("parts") else {})}
     db.commit()
     if not db.scalar(select(Segment.id).where(Segment.meeting_id == m.id).limit(1)):
         transcribe_meeting(db, m, org, fresh)
@@ -637,7 +639,7 @@ def check_bots(db):
     for m in db.scalars(select(Meeting).where(Meeting.source == "bot", Meeting.status.in_(WITH_BOT),
                                               Meeting.started_at < now() - timedelta(minutes=15))).all():
         if not m.bot_id:
-            ended = db.scalar(select(func.max(CalendarEvent.end)).where(CalendarEvent.meeting_id == m.id)) or m.started_at
+            ended = calendar_end(db, m) or m.started_at
             if m.platform == "teams" and ended < now():  # Meet and Zoom have checks of their own. During the call, a
                 # recording stopped and started again would be taken half made
                 enqueue(db, "fetch_bot_recording", meeting_id=m.id)
@@ -665,10 +667,14 @@ def ms_token(db, u: User, scope: str) -> str:
     return access
 
 
+def calendar_end(db, m: Meeting) -> datetime | None:
+    """When the meeting is booked to end, if it came from a calendar."""
+    return db.scalar(select(func.max(CalendarEvent.end)).where(CalendarEvent.meeting_id == m.id))
+
+
 def teams_recordings(db, m: Meeting, access: str) -> list[dict]:
     """Within the calendar's time for it, when there is one: another meeting on the same link must not be joined in."""
-    end = db.scalar(select(func.max(CalendarEvent.end)).where(CalendarEvent.meeting_id == m.id))
-    return integrations.teams_recordings(access, m.meeting_url, m.started_at, end)
+    return integrations.teams_recordings(access, m.meeting_url, m.started_at, calendar_end(db, m))
 
 
 def teams_token(db, m: Meeting) -> str:
@@ -688,6 +694,8 @@ def keep_sound(db, m: Meeting, parts: list[tuple[str, dict]]):
     try:
         for (url, headers), video in zip(parts, videos):
             integrations.download(url, video, headers)
+        # where each part begins in the sound joined, so its speakers get their names at the right moments
+        lengths = [round(stt.duration(v), 3) for v in videos] if len(videos) > 1 else []
         subprocess.run(["ffmpeg", "-v", "error", "-y", *[x for v in videos for x in (*stt.ONLY, "-i", str(v))], *sound, str(dest)],
                        check=True)
     except BaseException:
@@ -697,6 +705,7 @@ def keep_sound(db, m: Meeting, parts: list[tuple[str, dict]]):
         for video in videos:
             video.unlink(missing_ok=True)
     m.audio_path, m.audio_sha256, m.status = str(dest), stt.sha256_file(dest), "queued"
+    m.progress = {**(m.progress or {"steps": []}), "parts": lengths}
     enqueue(db, "process_meeting", meeting_id=m.id)
 
 
@@ -754,7 +763,7 @@ def _fetch(db, m: Meeting):
 def _meet_calls(db, m: Meeting) -> tuple[str | None, list[dict]]:
     """The calls on a Meet meeting's link. Google shows them only to the organizer, so every attendee who signed in with
     Google is asked in turn. Returns that person's access token too: the recording is in the organizer's Drive."""
-    end = db.scalar(select(func.max(CalendarEvent.end)).where(CalendarEvent.meeting_id == m.id)) or m.started_at + timedelta(hours=1)
+    end = calendar_end(db, m) or m.started_at + timedelta(hours=1)
     for u in db.scalars(select(User).join(CalendarEvent, CalendarEvent.user_id == User.id).where(
             CalendarEvent.meeting_id == m.id, User.idp == "google", User.refresh_token_enc.is_not(None))).all():
         try:
@@ -766,10 +775,10 @@ def _meet_calls(db, m: Meeting) -> tuple[str | None, list[dict]]:
     return None, []
 
 
-def meet_turns(db, m: Meeting) -> list[tuple[str, float, float]]:
+def meet_turns(db, m: Meeting, lengths=()) -> list[tuple[str, float, float]]:
     access, calls = _meet_calls(db, m)
     recs = integrations.meet_recordings(calls)
-    return integrations.meet_speaker_timeline(access, recs) if recs else []
+    return integrations.meet_speaker_timeline(access, recs, lengths) if recs else []
 
 
 def check_meet_recordings(db):
@@ -838,15 +847,17 @@ def check_zoom_recordings(db):
 
 def _fetch_zoom(db, m: Meeting) -> str | None:
     """Downloads the recording once Zoom has prepared it. Until then, returns what to tell people if it never comes."""
-    rec, token = integrations.zoom_recording(m.meeting_url, m.started_at)
+    rec, _ = integrations.zoom_recording(m.meeting_url, m.started_at, end := calendar_end(db, m))
     if not rec:
         return "Nobody recorded this meeting to the Zoom cloud, or it was hosted in another company's Zoom account."
     m.status = "recording"
+    if end and end > now() and integrations.zoom_own_link(rec):  # it can be started again before its booked end, and
+        return None  # Zoom lists a call only once it is over: fetched after the end, so a call started again is joined in
     step(db, m, "fetching")  # the call is over, and was recorded
     parts = integrations.zoom_files(rec)
     if not parts:
         return "Zoom didn't finish preparing the recording."
-    keep_sound(db, m, [(sound["download_url"], {"Authorization": f"Bearer {token}"}) for sound, _ in parts])
+    keep_sound(db, m, [(sound["download_url"], {"Authorization": f"Bearer {sound['token']}"}) for sound, _ in parts])
     return None
 
 

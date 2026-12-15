@@ -326,6 +326,19 @@ def download(url: str, dest, headers: dict | None = None) -> None:
         raise
 
 
+def _in_order(parts: list[tuple[list[tuple[str, float, float]], float | None]], lengths=()) -> list[tuple[str, float, float]]:
+    """Who spoke when, in seconds from the start of the parts joined in order. Each part comes with who spoke when in it,
+    in seconds from its own start, and its length as the service reports it (None: not reported). `lengths`, measured
+    when the parts were joined, win: a service's own times can be seconds off, and every later name would be as far off."""
+    out, offset = [], 0.0
+    for i, (turns, reported) in enumerate(parts):
+        length = lengths[i] if i < len(lengths) else reported
+        end = float("inf") if length is None else length
+        out += [(n, offset + max(a, 0.0), offset + min(b, end)) for n, a, b in turns if a < end and b > 0]  # within its part
+        offset += length or 0.0
+    return out
+
+
 # ------------------------------------------------------------------ Google Meet's own recordings (no bot)
 
 MEET_API = "https://meet.googleapis.com/v2"
@@ -369,7 +382,7 @@ def meet_file(rec: dict) -> str:
     return f"https://www.googleapis.com/drive/v3/files/{rec['driveDestination']['file']}?alt=media"
 
 
-def meet_speaker_timeline(access: str, recs: list[dict]) -> list[tuple[str, float, float]]:
+def meet_speaker_timeline(access: str, recs: list[dict], lengths=()) -> list[tuple[str, float, float]]:
     """Who spoke when, in seconds from the start of the recordings joined in order, from Meet's own transcripts (when
     someone turned them on)."""
     shown = lambda p: (p.get("signedinUser") or p.get("anonymousUser") or {}).get("displayName")  # a phone shows only digits
@@ -379,13 +392,12 @@ def meet_speaker_timeline(access: str, recs: list[dict]) -> list[tuple[str, floa
         said[call] = [(n, _parse(e["startTime"]), _parse(e["endTime"]))
                       for t in _meet(access, f"{call}/transcripts", "transcripts")
                       for e in _meet(access, f"{t['name']}/entries", "transcriptEntries") if (n := names.get(e.get("participant")))]
-    out, offset = [], 0.0
-    for rec in recs:  # a later part begins where the parts before it end
+    parts = []
+    for rec in recs:  # each part's lines, in seconds from its own start
         t0, t1 = _parse(rec["startTime"]), _parse(rec["endTime"])
-        out += [(n, offset + (max(a, t0) - t0).total_seconds(), offset + (min(b, t1) - t0).total_seconds())
-                for n, a, b in said[rec["call"]] if a < t1 and b > t0]  # each line within its own part
-        offset += (t1 - t0).total_seconds()
-    return out
+        parts.append(([(n, (a - t0).total_seconds(), (b - t0).total_seconds()) for n, a, b in said[rec["call"]] if a < t1 and b > t0],
+                      (t1 - t0).total_seconds()))
+    return _in_order(parts, lengths)
 
 
 # ------------------------------------------------------------------ Zoom's own cloud recordings (no bot)
@@ -407,33 +419,51 @@ def _zoom(token: str, path: str, **params) -> httpx.Response:
     return httpx.get(f"https://api.zoom.us/v2{path}", params=params, timeout=30, headers={"Authorization": f"Bearer {token}"})
 
 
-def zoom_recording(join_url: str, start: datetime) -> tuple[dict | None, str]:
-    """The cloud recording of the call held on this link nearest `start`, and the token its files download with.
-    One link serves many calls (a recurring meeting, someone's personal room), so the call is picked by its start time,
-    never "the latest": that could be the next call on the link, and its recording would go to this meeting's people."""
+def zoom_recording(join_url: str, start: datetime, end: datetime | None = None) -> tuple[dict | None, str]:
+    """The cloud recording of the call held on this link nearest `start`, and the token its files download with (each
+    file also carries its own, as "token"). One link serves many calls (a recurring meeting, someone's personal room), so
+    the call is picked by its start time, never "the latest": that could be the next call on the link, and its recording
+    would go to this meeting's people. Everyone leaving and starting the meeting again makes another call: its files are
+    added when it began before the calendar's `end`, on a scheduled meeting's own link (type 2, or 8: recurring at a
+    fixed time). A personal room (4) or a link with no fixed time (3) holds meeting after meeting: only its nearest call."""
     s = settings()
     r = httpx.post("https://zoom.us/oauth/token", timeout=30, auth=(s.zoom_client_id, s.zoom_client_secret),
                    data={"grant_type": "account_credentials", "account_id": s.zoom_account_id})
     r.raise_for_status()
     token = r.json()["access_token"]
-    near = lambda t: bool(t) and start - timedelta(minutes=30) <= _parse(t) < start + timedelta(hours=1)  # noqa: E731
+    near = lambda t: start - timedelta(minutes=30) <= t < start + timedelta(hours=1)  # noqa: E731
     # Calls that have ended. Refused (say the app lacks that scope) counts as none listed: the fallback below stays safe.
     r = _zoom(token, f"/past_meetings/{zoom_number(join_url)}/instances")
-    calls = sorted((abs(_parse(c["start_time"]) - start), c["uuid"]) for c in (r.json().get("meetings", []) if r.is_success else [])
-                   if near(c.get("start_time")))
-    if calls:
-        uid = calls[0][1]
-        path = quote(quote(uid, safe=""), safe="") if uid.startswith("/") or "//" in uid else quote(uid, safe="")  # as Zoom asks
-    else:  # ponytail: Zoom's docs don't say whether one-off meetings are listed; if not, its latest call, if it began in time
-        path = zoom_number(join_url)
-    r = _zoom(token, f"/meetings/{path}/recordings", include_fields="download_access_token")
-    if r.status_code == 404:  # code 3301: nobody recorded it. Also a meeting hosted in another company's Zoom account
+    listed = sorted((_parse(c["start_time"]), c["uuid"]) for c in (r.json().get("meetings", []) if r.is_success else [])
+                    if c.get("start_time"))
+    first = min((c for c in listed if near(c[0])), key=lambda c: abs(c[0] - start), default=None)
+    # ponytail: Zoom's docs don't say whether one-off meetings are listed; if not, its latest call, if it began in time
+    rec = _zoom_call(token, first[1] if first else zoom_number(join_url))
+    if not rec or not first and not (rec.get("start_time") and near(_parse(rec["start_time"]))):
         return None, token
+    if first and end and zoom_own_link(rec):
+        for t, uid in listed:
+            if first[0] < t < end and (again := _zoom_call(token, uid)):
+                rec["recording_files"] += again["recording_files"]
+    return rec, rec.get("download_access_token") or token
+
+
+def zoom_own_link(rec: dict) -> bool:
+    """A scheduled meeting's own link (type 2, or 8: recurring at a fixed time), not a room for meeting after meeting."""
+    return rec.get("type") in (2, 8)
+
+
+def _zoom_call(token: str, uid: str) -> dict | None:
+    """One call's cloud recording, each file with the token it downloads with. None: nobody recorded it (code 3301),
+    or the meeting was hosted in another company's Zoom account."""
+    path = quote(quote(uid, safe=""), safe="") if uid.startswith("/") or "//" in uid else quote(uid, safe="")  # as Zoom asks
+    r = _zoom(token, f"/meetings/{path}/recordings", include_fields="download_access_token")
+    if r.status_code == 404:
+        return None
     r.raise_for_status()
     rec = r.json()
-    if not calls and not near(rec.get("start_time")):
-        return None, token
-    return rec, rec.get("download_access_token") or token
+    rec["recording_files"] = [f | {"token": rec.get("download_access_token") or token} for f in rec.get("recording_files", [])]
+    return rec
 
 
 def zoom_files(rec: dict | None) -> list[tuple[dict, dict | None]]:
@@ -464,20 +494,21 @@ def _same_part(f: dict, g: dict) -> bool:
 _ZOOM_CUE = re.compile(r"([\d:.]+) --> ([\d:.]+)[^\n]*\n(.+?): ")  # 00:00:01.480 --> 00:00:04.960 / Priya Sharma: Good morning
 
 
-def zoom_speaker_timeline(join_url: str, start: datetime) -> list[tuple[str, float, float]]:
-    """Who spoke when, in seconds from the start of the recording, from Zoom's audio transcript."""
-    rec, token = zoom_recording(join_url, start)
-    out, offset = [], 0.0
-    for sound, text in zoom_files(rec):  # each part's transcript starts at 0: moved to where its part begins
-        if text:
-            r = httpx.get(text["download_url"], timeout=60, follow_redirects=True, headers={"Authorization": f"Bearer {token}"})
+def zoom_speaker_timeline(join_url: str, start: datetime, end: datetime | None = None, lengths=()) -> list[tuple[str, float, float]]:
+    """Who spoke when, in seconds from the start of the recording's parts joined in order, from Zoom's audio transcripts."""
+    rec, _ = zoom_recording(join_url, start, end)
+    parts = []
+    for sound, text in zoom_files(rec):
+        turns = []
+        if text:  # each part's transcript starts at 0
+            r = httpx.get(text["download_url"], timeout=60, follow_redirects=True, headers={"Authorization": f"Bearer {text['token']}"})
             if not r.is_success:  # not raise_for_status: it quotes the URL
                 raise RuntimeError(f"Zoom's transcript could not be downloaded ({r.status_code})")
-            out += [(n, _secs(a) + offset, _secs(b) + offset) for a, b, who in _ZOOM_CUE.findall(r.text)
-                    if (n := _display_name({"name": who})) and n != "Unknown Speaker"]
-        if sound.get("recording_end"):
-            offset += (_parse(sound["recording_end"]) - _parse(sound["recording_start"])).total_seconds()
-    return out
+            turns = [(n, _secs(a), _secs(b)) for a, b, who in _ZOOM_CUE.findall(r.text)
+                     if (n := _display_name({"name": who})) and n != "Unknown Speaker"]
+        timed = sound.get("recording_start") and sound.get("recording_end")
+        parts.append((turns, (_parse(sound["recording_end"]) - _parse(sound["recording_start"])).total_seconds() if timed else None))
+    return _in_order(parts, lengths)
 
 
 # ------------------------------------------------------------------ Teams' own recordings (no bot)
@@ -518,21 +549,21 @@ def _secs(t: str) -> float:
     return sum(float(x) * 60 ** i for i, x in enumerate(reversed(t.split(":"))))
 
 
-def teams_speaker_timeline(access: str, recs: list[dict]) -> list[tuple[str, float, float]]:
+def teams_speaker_timeline(access: str, recs: list[dict], lengths=()) -> list[tuple[str, float, float]]:
     """Who Teams' transcripts of those recordings show speaking, in seconds from the start of the recordings joined in order."""
     if not recs:
         return []
-    path, out, offset = f"/{recs[0]['meetingId']}/transcripts", [], 0.0
+    path, parts = f"/{recs[0]['meetingId']}/transcripts", []
     transcripts = _graph(access, path).json()["value"]
     for rec in recs:
+        turns = []
         if t := next((t for t in transcripts if t["contentCorrelationId"] == rec["contentCorrelationId"]), None):
-            # transcribing can start first, and a later part begins where the parts before it end
-            shift = offset + (_parse(t["createdDateTime"]) - _parse(rec["createdDateTime"])).total_seconds()
+            shift = (_parse(t["createdDateTime"]) - _parse(rec["createdDateTime"])).total_seconds()  # transcribing can start first
             vtt = _graph(access, f"{path}/{t['id']}/content").text  # WebVTT, each line tagged <v Speaker Name>
-            out += [(n, _secs(a) + shift, _secs(b) + shift) for a, b, v in _TEAMS_CUE.findall(vtt)
-                    if (n := " ".join(html.unescape(v).split())[:100])]
-        offset += (_parse(rec["endDateTime"]) - _parse(rec["createdDateTime"])).total_seconds()
-    return out
+            turns = [(n, _secs(a) + shift, _secs(b) + shift) for a, b, v in _TEAMS_CUE.findall(vtt)
+                     if (n := " ".join(html.unescape(v).split())[:100])]
+        parts.append((turns, (_parse(rec["endDateTime"]) - _parse(rec["createdDateTime"])).total_seconds()))
+    return _in_order(parts, lengths)
 
 
 # ------------------------------------------------------------------ calendars

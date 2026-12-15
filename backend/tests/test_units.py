@@ -1021,7 +1021,7 @@ def test_teams_meeting_nobody_recorded_or_teams_refused_says_why(db, monkeypatch
 def test_a_recording_stopped_and_started_again_is_joined_in_order(db, wav, tmp, monkeypatch):
     """Someone stops recording and starts it again: Teams, Meet and Zoom each save two parts. Only the longest was used,
     so the rest of the meeting was missing from the notes. Now both are joined in order, and whoever speaks in the
-    second part is named at the right moment."""
+    second part is named at the right moment, even when a service's own times for a part are off."""
     uid, _ = teams_user("lead@parts.com", monkeypatch)
     u = db.get(User, uid)
     t0 = (now() - timedelta(hours=6)).replace(microsecond=0)
@@ -1034,13 +1034,14 @@ def test_a_recording_stopped_and_started_again_is_joined_in_order(db, wav, tmp, 
     db.commit()
     iso = lambda s: (t0 + timedelta(seconds=s)).strftime("%Y-%m-%dT%H:%M:%S.0000000Z")  # noqa: E731 - as Graph writes it
     vtt = lambda line: f"WEBVTT\n\n1\n00:00:00.000 --> 00:00:09.000\n{line}\n"  # noqa: E731 - each part's transcript starts at 0
-    parts = ((2, 600), (1, 0))  # 12 s recorded, a break, 12 s more: each service lists the newest first here
+    parts = ((2, 600, 12), (1, 0, 20))  # (part, start, length as the service reports it), the newest first here. Each file
+    # holds 12 s: part 1's reported 20 s would put everyone in part 2 eight seconds late
     pages = {  # Graph's, then Meet's, then Zoom's
         "": {"value": [{"id": "MID"}]},
         "/MID/recordings": {"value": [{"id": f"R{i}", "meetingId": "MID", "contentCorrelationId": f"C{i}",
-                                       "createdDateTime": iso(s), "endDateTime": iso(s + 12)} for i, s in (*parts, (3, 3 * 3600))]},
+                                       "createdDateTime": iso(s), "endDateTime": iso(s + n)} for i, s, n in (*parts, (3, 3 * 3600, 12))]},
         # R3: a meeting 3 hours later on the same link, also recorded. Never part of this one
-        "/MID/transcripts": {"value": [{"id": f"T{i}", "contentCorrelationId": f"C{i}", "createdDateTime": iso(s)} for i, s in parts]},
+        "/MID/transcripts": {"value": [{"id": f"T{i}", "contentCorrelationId": f"C{i}", "createdDateTime": iso(s)} for i, s, _ in parts]},
         "/MID/transcripts/T1/content": vtt("<v Priya Sharma>Shall we start?</v>"),
         "/MID/transcripts/T2/content": vtt("<v Rahul>We are back.</v>"),
         "conferenceRecords/c1/participants": {"participants": [{"name": "p1", "signedinUser": {"displayName": "Priya Sharma"}},
@@ -1057,14 +1058,14 @@ def test_a_recording_stopped_and_started_again_is_joined_in_order(db, wav, tmp, 
     monkeypatch.setattr(integrations.httpx, "get", get)
     monkeypatch.setattr(worker, "teams_token", lambda db, m: "teams-token")
     calls = [{"name": "conferenceRecords/c1", "endTime": iso(700), "recordings": [
-        {"name": f"r{i}", "state": "FILE_GENERATED", "startTime": iso(s), "endTime": iso(s + 12), "driveDestination": {"file": f"f{i}"}}
-        for i, s in parts]}]
+        {"name": f"r{i}", "state": "FILE_GENERATED", "startTime": iso(s), "endTime": iso(s + n), "driveDestination": {"file": f"f{i}"}}
+        for i, s, n in parts]}]
     monkeypatch.setattr(worker, "_meet_calls", lambda db, m: ("meet-token", calls) if m.id == meetings[1].id else (None, []))
     zoom_rec = {"recording_files": [  # each part has a video too, timed a second apart: never its sound twice
-        {"file_type": kind, "status": "completed", "recording_start": iso(s + early), "recording_end": iso(s + 12), "file_size": size,
-         "download_url": f"https://zoom.test/{i}.{ext}"} for i, s in parts for kind, ext, size, early in
+        {"file_type": kind, "status": "completed", "recording_start": iso(s + early), "recording_end": iso(s + n), "file_size": size,
+         "download_url": f"https://zoom.test/{i}.{ext}", "token": "file-token"} for i, s, n in parts for kind, ext, size, early in
         (("MP4", "mp4", 900, -1), ("M4A", "m4a", 90, 0), ("TRANSCRIPT", "vtt", 1, 0))]}
-    monkeypatch.setattr(integrations, "zoom_recording", lambda url, start: (zoom_rec, "file-token") if url == ZOOM_LINK else (None, ""))
+    monkeypatch.setattr(integrations, "zoom_recording", lambda url, start, end: (zoom_rec, "file-token") if url == ZOOM_LINK else (None, ""))
     part = tmp / "part.mp4"  # what each part holds: a picture and 12 s of sound
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=64x64:d=12", "-i", str(wav),
                     "-c:v", "mpeg4", "-c:a", "aac", "-shortest", str(part)], check=True)
@@ -1088,7 +1089,74 @@ def test_a_recording_stopped_and_started_again_is_joined_in_order(db, wav, tmp, 
                                capture_output=True, text=True, check=True).stdout.split()
         assert (m.status, round(m.duration_s), kinds) == ("ready", 24, ["audio"])  # both parts, and their sound only
         assert m.speaker_map == {"S1": "Priya Sharma", "S2": "Rahul"}, m.platform  # Rahul spoke 12 s in, in the second part
+        assert [round(x) for x in m.progress["parts"]] == [12, 12]  # as measured, kept for naming again
         assert not list(Path(m.audio_path).parent.glob(f"{m.id}_*.mp4"))
+
+
+def test_a_zoom_meeting_started_again_is_joined_but_never_the_next_meeting_in_a_room(db, monkeypatch):
+    """Everyone leaves a Zoom meeting, and it is started again: Zoom keeps a second call, with recordings of its own. On a
+    scheduled meeting's own link it is this meeting's, and is joined. In a personal room, or on a link with no fixed
+    time, the next call may be another meeting, so only the nearest call is taken."""
+    start = (now() - timedelta(days=1)).replace(microsecond=0)  # booked for an hour
+    at = lambda minutes: (start + timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")  # noqa: E731
+    calls = {"c1": 2, "c2": 31, "c4": 45, "c3": 62}  # c2: started again. c4: nobody recorded it. c3: after the booked hour
+    room = {}
+    monkeypatch.setattr(integrations.httpx, "post", lambda url, **kw: httpx.Response(200, json={"access_token": "api-token"},
+                                                                                       request=httpx.Request("POST", url)))
+
+    def api(token, path, **params):  # Zoom's API, as its docs describe it
+        req = httpx.Request("GET", "https://api.zoom.us/v2" + path)
+        if path.endswith("/instances"):
+            return httpx.Response(200, json={"meetings": [{"uuid": u, "start_time": at(t)} for u, t in calls.items()]}, request=req)
+        uid = path.split("/")[2]
+        if uid == "c4":
+            return httpx.Response(404, json={"code": 3301}, request=req)
+        return httpx.Response(200, request=req, json={
+            "type": room["type"], "start_time": at(calls[uid]), "download_access_token": f"token-{uid}", "recording_files": [
+                {"file_type": "M4A", "status": "completed", "recording_start": at(calls[uid]), "recording_end": at(calls[uid] + 20),
+                 "download_url": f"https://zoom.test/{uid}.m4a"}]})
+    monkeypatch.setattr(integrations, "_zoom", api)
+
+    def fetched(end):
+        rec, _ = integrations.zoom_recording(ZOOM_LINK, start, end)
+        return [(sound["download_url"].rsplit("/", 1)[1], sound["token"]) for sound, _ in integrations.zoom_files(rec)]
+    for room["type"], joined in ((2, ["c1", "c2"]), (8, ["c1", "c2"]), (4, ["c1"]), (3, ["c1"])):  # 4: personal room
+        assert fetched(start + timedelta(hours=1)) == [(f"{u}.m4a", f"token-{u}") for u in joined], room  # each its own token
+    room["type"] = 2
+    assert fetched(None) == [("c1.m4a", "token-c1")]  # no booked time to go by: the nearest call only
+
+    # Zoom lists a call only once it is over: on a meeting's own link, the recording is fetched after the booked end
+    login("host@zoomagain.com")
+    u = db.scalar(select(User).where(User.email == "host@zoomagain.com"))
+    link = "https://us02web.zoom.us/j/85000000001"
+    m = Meeting(org_id=u.org_id, owner_id=u.id, title="Again", source="bot", platform="zoom", meeting_url=link,
+                started_at=now() - timedelta(minutes=40), status="recording")
+    db.add(m)
+    db.flush()
+    booked = CalendarEvent(org_id=u.org_id, user_id=u.id, external_id="again", start=m.started_at, end=now() + timedelta(minutes=20),
+                           meeting_id=m.id)
+    db.add(booked)
+    db.commit()
+    asked = []
+
+    def download(url, dest, headers=None):
+        asked.append(url)
+        raise RuntimeError("seen: enough for this test")
+    monkeypatch.setattr(integrations, "download", download)
+    first = {"type": 2, "recording_files": [{"file_type": "M4A", "status": "completed", "recording_start": at(0),
+                                             "download_url": "https://zoom.test/again.m4a", "token": "t"}]}
+    monkeypatch.setattr(integrations, "zoom_recording", lambda url, start, end: (first, "t") if url == link else (None, ""))
+    worker.check_zoom_recordings(db)
+    assert asked == []  # the first call is over, but the meeting is booked for 20 minutes more
+    first["type"] = 4  # a personal room: nothing to wait for
+    worker.check_zoom_recordings(db)
+    assert asked == ["https://zoom.test/again.m4a"]
+    first["type"], booked.end = 2, now() - timedelta(minutes=1)
+    db.commit()
+    worker.check_zoom_recordings(db)
+    assert asked == ["https://zoom.test/again.m4a"] * 2  # after the booked end
+    m.status = "failed"  # done with: other tests' checks leave it alone
+    db.commit()
 
 
 def test_a_broken_download_leaves_nothing_and_a_full_disk_is_not_filled(db, tmp, monkeypatch):
@@ -1125,9 +1193,9 @@ def test_a_broken_download_leaves_nothing_and_a_full_disk_is_not_filled(db, tmp,
     u = db.get(User, uid)
     monkeypatch.setattr(worker, "teams_token", lambda db, m: "teams-token")
     monkeypatch.setattr(integrations, "teams_recordings", lambda access, url, start, end: [{"meetingId": "MID", "id": "R1"}])
-    monkeypatch.setattr(integrations, "zoom_recording", lambda url, start: ({"recording_files": [
-        {"file_type": "M4A", "status": "completed", "recording_start": "2026-12-15T09:00:00Z", "download_url": "https://x.test/z"}]}, "t")
-        if url == ZOOM_LINK else (None, ""))
+    monkeypatch.setattr(integrations, "zoom_recording", lambda url, start, end: ({"recording_files": [
+        {"file_type": "M4A", "status": "completed", "recording_start": "2026-12-15T09:00:00Z", "download_url": "https://x.test/z",
+         "token": "t"}]}, "t") if url == ZOOM_LINK else (None, ""))
     monkeypatch.setattr(integrations, "bot_details", lambda bot_id: {"recordings": [
         {"media_shortcuts": {"audio_mixed": {"data": {"download_url": "https://x.test/bot"}}}}]})
 
