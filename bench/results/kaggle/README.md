@@ -487,7 +487,9 @@ The 180-minute meetings now have 4 decisions (run 09) and 6 (run 13) against 4 r
 
 **Still wrong:**
 - In run 13 the dashboard deadline was not a task either, so now it is nowhere in the notes. The bench counts "not a
-  task" as right, since nobody owns it, but the deadline is lost.
+  task" as right, since nobody owns it, but the deadline is lost. *Fixed on 15 December: such a deadline moves to
+  the key points. Replaying the saved notes gives the same decisions as above, and run 13's 180-minute meeting now
+  has the dashboard line as a key point.*
 - Run 13's 2 made-up decisions ("The team agreed to continue monitoring…").
 - Only English: a deadline stated in another language stays a decision.
 

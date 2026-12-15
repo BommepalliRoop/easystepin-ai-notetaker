@@ -87,7 +87,11 @@ nothing about the 32B's quality.
   `claude/compassionate-goldberg-h5ucis`): it and the date check now stay on when the fixed language is the one
   speech-to-text heard, such as English notes for an English meeting. Still off when they differ (English notes of a
   Hindi meeting), and with Whisper (`openai_compat`), which names the language in full ("english").
-- If the model didn't make a stated deadline a task, it is now nowhere in the notes.
+- A stated deadline that the model didn't make a task (fixed on 15 December, branch
+  `claude/compassionate-goldberg-h5ucis`): it was dropped from the decisions and then was nowhere in the notes. Now
+  it moves to the key points. Replayed on the saved notes of runs 07, 08, 09 and 13: the decisions are unchanged, and
+  run 13's 3-hour meeting now has "The dashboard needs to be completed by Friday." as a key point. Not yet tried on
+  a new run.
 - The 3-hour meeting was run live only twice; repeated runs would show how stable it is.
 - Notes emailed through Microsoft Graph (fixed on 15 December, branch `claude/compassionate-goldberg-h5ucis`): when
   Microsoft refuses `Mail.Send` (for example for someone who signed in before it was added), the notes now go by SMTP

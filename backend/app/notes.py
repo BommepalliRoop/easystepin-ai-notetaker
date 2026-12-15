@@ -338,11 +338,15 @@ def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_
     report["repeats"] = len(out["decisions"]) - len(decisions)
     # So is a deadline someone stated ("The dashboard needs to be completed by Friday."): work, not something agreed.
     # Qwen3-32B noted Roop's "We need to complete the dashboard by Friday." so in runs 09 and 13; no real decision said
-    # "need". ponytail: English words only.
-    out["decisions"] = [d for d in decisions if not (re.search(r"\bneeds? to\b", d["text"], re.I)
-                                                     and set(words(d["text"])) & {*_DAYS, "today", "tomorrow"})]
-    report["deadlines"] = len(decisions) - len(out["decisions"])
-    report["items"] -= report["repeats"] + report["deadlines"]
+    # "need". It moves to the key points, so it isn't lost: in run 13 it was no task either. ponytail: English words only.
+    deadlines = [d for d in decisions if re.search(r"\bneeds? to\b", d["text"], re.I)
+                 and set(words(d["text"])) & {*_DAYS, "today", "tomorrow"}]
+    out["decisions"] = [d for d in decisions if d not in deadlines]
+    known = {_norm(k["text"]) for k in out["key_points"]}
+    moved = [d for d in deadlines if _norm(d["text"]) not in known]
+    out["key_points"] = [*out["key_points"], *moved]
+    report["deadlines"] = len(deadlines)
+    report["items"] -= report["repeats"] + len(deadlines) - len(moved)
     if same_language:  # the lines said must be in the notes' language to be compared
         report["dates"] = _check_dates(out, seg_text)
     return out, report

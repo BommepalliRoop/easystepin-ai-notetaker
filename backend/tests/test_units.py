@@ -526,7 +526,12 @@ def test_a_stated_deadline_is_not_a_decision():
     raw = {"decisions": [{"text": t, "refs": [i]} for i, t in enumerate(said)]}
     out, report = notes.validate(raw, dict(enumerate(said)), set(), {}, [], date(2026, 12, 9), False)
     assert [d["text"] for d in out["decisions"]] == said[1:]
-    assert (report["deadlines"], report["items"], report["dropped"]) == (1, 2, 0)
+    # In run 13 it was no task either: dropped, the deadline was nowhere in the notes. Now it is a key point.
+    assert [(k["text"], k["refs"]) for k in out["key_points"]] == [(said[0], [0])]
+    assert (report["deadlines"], report["items"], report["dropped"]) == (1, 3, 0)
+    out, report = notes.validate(raw | {"key_points": [{"text": said[0], "refs": [0]}]}, dict(enumerate(said)), set(), {},
+                                 [], date(2026, 12, 9), False)  # the model had it as a key point too: once
+    assert [k["text"] for k in out["key_points"]] == said[:1] and report["items"] == 3
 
 
 def test_a_date_nobody_said_is_taken_out_of_a_sentence_or_flagged():
