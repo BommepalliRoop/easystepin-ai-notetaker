@@ -1,5 +1,6 @@
 import array
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -882,6 +883,7 @@ def test_zoom_meeting_nobody_recorded_says_so(db, wav, monkeypatch):
 
 
 TEAMS_LINK = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0?context=%7b%22Tid%22%3a%22t1%22%7d"
+ZOOM_LINK = "https://us02web.zoom.us/j/85012345678"
 
 
 def teams_user(email, monkeypatch):
@@ -1014,6 +1016,146 @@ def test_teams_meeting_nobody_recorded_or_teams_refused_says_why(db, monkeypatch
     fake_graph(monkeypatch, {"": {"error": {"code": "Forbidden"}}}, status=403)  # no admin approval yet
     m = meeting(2)
     assert m.status == "failed" and "administrator may need to approve" in m.error
+
+
+def test_a_recording_stopped_and_started_again_is_joined_in_order(db, wav, tmp, monkeypatch):
+    """Someone stops recording and starts it again: Teams, Meet and Zoom each save two parts. Only the longest was used,
+    so the rest of the meeting was missing from the notes. Now both are joined in order, and whoever speaks in the
+    second part is named at the right moment."""
+    uid, _ = teams_user("lead@parts.com", monkeypatch)
+    u = db.get(User, uid)
+    t0 = (now() - timedelta(hours=6)).replace(microsecond=0)
+    meetings = [Meeting(org_id=u.org_id, owner_id=uid, title="Weekly", source="bot", platform=p, meeting_url=url, started_at=t0,
+                        status="recording") for p, url in (("teams", TEAMS_LINK), ("meet", MEET_URL), ("zoom", ZOOM_LINK))]
+    db.add_all(meetings)
+    db.flush()
+    db.add(CalendarEvent(org_id=u.org_id, user_id=uid, external_id="weekly", start=t0, end=t0 + timedelta(hours=1),
+                         meeting_id=meetings[0].id))
+    db.commit()
+    iso = lambda s: (t0 + timedelta(seconds=s)).strftime("%Y-%m-%dT%H:%M:%S.0000000Z")  # noqa: E731 - as Graph writes it
+    vtt = lambda line: f"WEBVTT\n\n1\n00:00:00.000 --> 00:00:09.000\n{line}\n"  # noqa: E731 - each part's transcript starts at 0
+    parts = ((2, 600), (1, 0))  # 12 s recorded, a break, 12 s more: each service lists the newest first here
+    pages = {  # Graph's, then Meet's, then Zoom's
+        "": {"value": [{"id": "MID"}]},
+        "/MID/recordings": {"value": [{"id": f"R{i}", "meetingId": "MID", "contentCorrelationId": f"C{i}",
+                                       "createdDateTime": iso(s), "endDateTime": iso(s + 12)} for i, s in (*parts, (3, 3 * 3600))]},
+        # R3: a meeting 3 hours later on the same link, also recorded. Never part of this one
+        "/MID/transcripts": {"value": [{"id": f"T{i}", "contentCorrelationId": f"C{i}", "createdDateTime": iso(s)} for i, s in parts]},
+        "/MID/transcripts/T1/content": vtt("<v Priya Sharma>Shall we start?</v>"),
+        "/MID/transcripts/T2/content": vtt("<v Rahul>We are back.</v>"),
+        "conferenceRecords/c1/participants": {"participants": [{"name": "p1", "signedinUser": {"displayName": "Priya Sharma"}},
+                                                               {"name": "p2", "signedinUser": {"displayName": "Rahul"}}]},
+        "conferenceRecords/c1/transcripts": {"transcripts": [{"name": "conferenceRecords/c1/transcripts/t1"}]},
+        "conferenceRecords/c1/transcripts/t1/entries": {"transcriptEntries": [  # one transcript, in clock time, across both
+            {"participant": p, "startTime": iso(s), "endTime": iso(s + 9)} for p, s in (("p1", 0), ("p2", 600))]},
+        "https://zoom.test/1.vtt": vtt("Priya Sharma: Shall we start?"), "https://zoom.test/2.vtt": vtt("Rahul: We are back."),
+    }
+
+    def get(url, params=None, headers=None, **kw):
+        page, req = pages[url.removeprefix(integrations._MEETINGS).removeprefix(integrations.MEET_API + "/")], httpx.Request("GET", url)
+        return httpx.Response(200, text=page, request=req) if isinstance(page, str) else httpx.Response(200, json=page, request=req)
+    monkeypatch.setattr(integrations.httpx, "get", get)
+    monkeypatch.setattr(worker, "teams_token", lambda db, m: "teams-token")
+    calls = [{"name": "conferenceRecords/c1", "endTime": iso(700), "recordings": [
+        {"name": f"r{i}", "state": "FILE_GENERATED", "startTime": iso(s), "endTime": iso(s + 12), "driveDestination": {"file": f"f{i}"}}
+        for i, s in parts]}]
+    monkeypatch.setattr(worker, "_meet_calls", lambda db, m: ("meet-token", calls) if m.id == meetings[1].id else (None, []))
+    zoom_rec = {"recording_files": [  # each part has a video too, timed a second apart: never its sound twice
+        {"file_type": kind, "status": "completed", "recording_start": iso(s + early), "recording_end": iso(s + 12), "file_size": size,
+         "download_url": f"https://zoom.test/{i}.{ext}"} for i, s in parts for kind, ext, size, early in
+        (("MP4", "mp4", 900, -1), ("M4A", "m4a", 90, 0), ("TRANSCRIPT", "vtt", 1, 0))]}
+    monkeypatch.setattr(integrations, "zoom_recording", lambda url, start: (zoom_rec, "file-token") if url == ZOOM_LINK else (None, ""))
+    part = tmp / "part.mp4"  # what each part holds: a picture and 12 s of sound
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=64x64:d=12", "-i", str(wav),
+                    "-c:v", "mpeg4", "-c:a", "aac", "-shortest", str(part)], check=True)
+    got = []
+    monkeypatch.setattr(integrations, "download", lambda url, dest, headers=None: got.append(url) or shutil.copy(part, dest))
+    stt.fake_segments = [{"speaker": "S1", "start": 0, "end": 9, "text": "Shall we start?"},
+                         {"speaker": "S2", "start": 13, "end": 22, "text": "We are back."}]  # in the second part
+    ai.fake_responder = lambda s, u, sc: {"title": "T", "language": "en", "summary": "S", "key_points": [], "decisions": [],
+                                          "action_items": [], "open_questions": [], "speaker_names": []}
+    worker.fetch_bot_recording(db, meetings[0].id)  # as check_bots does once the call has ended
+    worker.check_meet_recordings(db)
+    worker.check_zoom_recordings(db)
+    while worker.run_once(db):
+        pass
+    assert got == [integrations._MEETINGS + "/MID/recordings/R1/content", integrations._MEETINGS + "/MID/recordings/R2/content",
+                   integrations.meet_file({"driveDestination": {"file": "f1"}}), integrations.meet_file({"driveDestination": {"file": "f2"}}),
+                   "https://zoom.test/1.m4a", "https://zoom.test/2.m4a"]
+    for m in meetings:
+        db.refresh(m)
+        kinds = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", m.audio_path],
+                               capture_output=True, text=True, check=True).stdout.split()
+        assert (m.status, round(m.duration_s), kinds) == ("ready", 24, ["audio"])  # both parts, and their sound only
+        assert m.speaker_map == {"S1": "Priya Sharma", "S2": "Rahul"}, m.platform  # Rahul spoke 12 s in, in the second part
+        assert not list(Path(m.audio_path).parent.glob(f"{m.id}_*.mp4"))
+
+
+def test_a_broken_download_leaves_nothing_and_a_full_disk_is_not_filled(db, tmp, monkeypatch):
+    """A download cut off halfway stayed on disk, another copy at each retry, and a Teams video can be gigabytes. And a
+    recording fetched while the disk was nearly full could take the last space the database needs."""
+    class Reply:  # a server that sends a little, then maybe breaks off
+        is_success, status_code = True, 200
+
+        def __init__(self, cut=False, size=None):
+            self.cut, self.headers = cut, {"content-length": str(size)} if size else {}
+
+        def iter_bytes(self, size):
+            yield b"x" * 1000
+            if self.cut:
+                raise httpx.ReadError("connection reset")
+    dest = tmp / "broken.mp4"
+    monkeypatch.setattr(integrations.httpx, "stream", lambda *a, **kw: contextlib.nullcontext(Reply(cut=True)))
+    with pytest.raises(httpx.ReadError):
+        integrations.download("https://x.test/rec", dest)
+    assert not dest.exists()
+
+    monkeypatch.setattr(integrations.httpx, "stream", lambda *a, **kw: contextlib.nullcontext(Reply(size=1 << 60)))
+    with pytest.raises(integrations.DiskFull):  # a recording bigger than the disk: nothing written, no retry fills it
+        integrations.download("https://x.test/rec", dest)
+    assert not dest.exists()
+
+    monkeypatch.setattr(integrations.httpx, "stream", lambda *a, **kw: contextlib.nullcontext(Reply()))
+    monkeypatch.setattr(integrations, "KEEP_FREE", 1 << 60)  # no size given, and less than a GB would be left
+    with pytest.raises(integrations.DiskFull):
+        integrations.download("https://x.test/rec", dest)
+    assert not dest.exists()
+
+    uid, _ = teams_user("ops@diskfull.com", monkeypatch)
+    u = db.get(User, uid)
+    monkeypatch.setattr(worker, "teams_token", lambda db, m: "teams-token")
+    monkeypatch.setattr(integrations, "teams_recordings", lambda access, url, start, end: [{"meetingId": "MID", "id": "R1"}])
+    monkeypatch.setattr(integrations, "zoom_recording", lambda url, start: ({"recording_files": [
+        {"file_type": "M4A", "status": "completed", "recording_start": "2026-12-15T09:00:00Z", "download_url": "https://x.test/z"}]}, "t")
+        if url == ZOOM_LINK else (None, ""))
+    monkeypatch.setattr(integrations, "bot_details", lambda bot_id: {"recordings": [
+        {"media_shortcuts": {"audio_mixed": {"data": {"download_url": "https://x.test/bot"}}}}]})
+
+    def meeting(platform, hours_ago, bot_id=None):
+        m = Meeting(org_id=u.org_id, owner_id=uid, title="Ops", source="bot", platform=platform, bot_id=bot_id,
+                    meeting_url=ZOOM_LINK if platform == "zoom" else TEAMS_LINK, status="recording",
+                    started_at=now() - timedelta(hours=hours_ago))
+        db.add(m)
+        db.commit()
+        return m
+    teams = meeting("teams", 2)
+    worker.fetch_bot_recording(db, teams.id)
+    db.refresh(teams)
+    assert (teams.status, teams.error) == ("recording", None)  # Teams keeps the recording: asked for again in 10 minutes
+    teams.started_at = now() - timedelta(hours=13)
+    db.commit()
+    worker.fetch_bot_recording(db, teams.id)
+    zoom_m = meeting("zoom", 13)
+    worker.check_zoom_recordings(db)
+    bot = meeting("teams", 2, bot_id="bot-1")
+    j = worker.enqueue(db, "fetch_bot_recording", meeting_id=bot.id)
+    j.status, j.attempts = "running", worker.MAX_ATTEMPTS  # the last try
+    db.commit()
+    worker._run(db, j)
+    for m in (teams, zoom_m, bot):
+        db.refresh(m)
+        assert m.status == "failed" and m.error.startswith("The server's disk is nearly full"), m.platform
+        assert not list(worker.storage().glob(f"{m.id}_*"))  # no part, and no sound file
 
 
 def test_notes_go_out_from_a_microsoft_users_own_mailbox_and_by_smtp_for_anyone_else(db, monkeypatch):

@@ -123,6 +123,14 @@ nothing about the 32B's quality.
   differs from the spoken one.
 - Transcription can merge two voices into one speaker. In the Mac test, AssemblyAI heard 3 of the 4 voices and put
   Karen's lines under Samantha, so Karen's task went to Samantha.
+- Recordings fetched from Teams, Meet and Zoom (fixed on 15 December, branch `claude/compassionate-goldberg-h5ucis`).
+  Someone who stopped recording and started again made several parts, and only the longest was used, so the rest of
+  the meeting was missing from the notes. Now every part is joined in order, and speakers in later parts get their
+  names at the right moments. A download that broke off stayed on disk, another copy at each retry; now it is
+  deleted. A recording is no longer fetched into the last 1 GB of disk: the meeting waits, and says so after
+  12 hours. Teams recordings are taken only from the meeting's calendar time, so another meeting on the same link is
+  never joined in. Tested with fake services only. Still wrong: a part that someone starts recording after the
+  calendar end time is left out, and so is a second Zoom call when everyone left and the meeting was started again.
 
 ## Branches
 
@@ -133,7 +141,7 @@ nothing about the 32B's quality.
 | `claude/meet-recordings-a9613c` | The same for Google Meet, through the Meet REST API and Drive | 2 commits, 125 tests pass, in `main` through `meeting-recordings` |
 | `claude/zoom-recordings-2b1dac` | The same for Zoom cloud recordings, through a Server-to-Server OAuth app | 2 commits, 125 tests pass, in `main` through `meeting-recordings` |
 | `meeting-recordings` | The three above merged together, on top of `self-hosted-llm`, and notes emailed from the sender's own Microsoft mailbox (`Mail.Send`) | Merged into `main` (pull request #2), 132 tests pass, the web app builds |
-| `claude/compassionate-goldberg-h5ucis` | Notes that Microsoft won't send go by SMTP, and the owner is told when they can't go at all; dates in the notes checked against what was said; the checks kept on for English notes of an English meeting, and off for lines in another script; a stated deadline kept as a key point; merged with `main`'s 15 December key point fix | Pull request into `main`, 138 tests pass, the web app builds |
+| `claude/compassionate-goldberg-h5ucis` | Notes that Microsoft won't send go by SMTP, and the owner is told when they can't go at all; dates in the notes checked against what was said; the checks kept on for English notes of an English meeting, and off for lines in another script; a stated deadline kept as a key point; merged with `main`'s 15 December key point fix; recordings stopped and started again joined, broken downloads deleted, a nearly full disk never filled | Pull request into `main`, 140 tests pass, the web app builds |
 
 The three recording branches are cut from `self-hosted-llm`; `meeting-recordings` combines them. Why they exist:
 the owner didn't want to depend on Recall.ai, a paid bot service. Instead, the meeting platform records the meeting

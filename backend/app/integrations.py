@@ -11,11 +11,13 @@ import hmac
 import html
 import logging
 import re
+import shutil
 import smtplib
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
+from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
 import httpx
@@ -295,13 +297,33 @@ def verify_svix(secret: str, headers, body: bytes, tolerance_s: int = 300) -> bo
     return any(hmac.compare_digest(expected, s.split(",", 1)[-1]) for s in sigs.split())
 
 
+KEEP_FREE = 1 << 30  # as for uploads: the last GB stays free, as the database usually shares this disk
+
+
+class DiskFull(Exception):
+    """Too little space to fetch a recording. The meeting app keeps it, so it can be fetched once there is room."""
+
+    def __init__(self):
+        super().__init__("The server's disk is nearly full, so the recording wasn't downloaded. An administrator needs to "
+                         "free some space, then use Process again.")
+
+
 def download(url: str, dest, headers: dict | None = None) -> None:
-    with httpx.stream("GET", url, headers=headers, timeout=600, follow_redirects=True) as r:  # httpx drops Authorization off-site
-        if not r.is_success:  # not raise_for_status: it quotes the URL, which is signed, and this text is logged and shown
-            raise RuntimeError(f"the recording could not be downloaded ({r.status_code})")
-        with open(dest, "wb") as f:
-            for chunk in r.iter_bytes(1 << 20):
-                f.write(chunk)
+    """A download that fails or is cut off leaves nothing behind: each retry would leave another copy, of gigabytes."""
+    try:
+        with httpx.stream("GET", url, headers=headers, timeout=600, follow_redirects=True) as r:  # httpx drops Authorization off-site
+            if not r.is_success:  # not raise_for_status: it quotes the URL, which is signed, and this text is logged and shown
+                raise RuntimeError(f"the recording could not be downloaded ({r.status_code})")
+            with open(dest, "wb") as f:
+                left = int(r.headers.get("content-length") or 0)  # a size given: what won't fit is refused before it is written
+                for chunk in r.iter_bytes(1 << 20):
+                    if shutil.disk_usage(Path(dest).parent).free < KEEP_FREE + max(len(chunk), left):
+                        raise DiskFull
+                    f.write(chunk)
+                    left -= len(chunk)
+    except BaseException:
+        Path(dest).unlink(missing_ok=True)
+        raise
 
 
 # ------------------------------------------------------------------ Google Meet's own recordings (no bot)
@@ -333,28 +355,37 @@ def meet_calls(access: str, join_url: str, start: datetime, end: datetime) -> li
     return calls
 
 
-def meet_recording(calls: list[dict]) -> dict | None:
-    """The longest recording, once every call has ended and Meet has saved every recording to Drive."""
-    recs = [r | {"call": c["name"]} for c in calls for r in c["recordings"]]
+def meet_recordings(calls: list[dict]) -> list[dict]:
+    """Every recording of the meeting, oldest first, once every call has ended and Meet has saved every recording to
+    Drive. Someone who stops recording and starts again makes several: they are joined, so no part of the meeting is lost."""
+    recs = sorted((r | {"call": c["name"]} for c in calls for r in c["recordings"]), key=lambda r: _parse(r["startTime"]))
     if recs and all(c.get("endTime") for c in calls) and all(r.get("state") == "FILE_GENERATED" for r in recs):
-        return max(recs, key=lambda r: _parse(r["endTime"]) - _parse(r["startTime"]))
-    return None
+        return recs
+    return []
 
 
-def meet_download(access: str, rec: dict, dest) -> None:
-    """The recording is an MP4 in the organizer's Drive."""
-    download(f"https://www.googleapis.com/drive/v3/files/{rec['driveDestination']['file']}?alt=media", dest,
-             {"Authorization": f"Bearer {access}"})
+def meet_file(rec: dict) -> str:
+    """The recording: an MP4 in the organizer's Drive."""
+    return f"https://www.googleapis.com/drive/v3/files/{rec['driveDestination']['file']}?alt=media"
 
 
-def meet_speaker_timeline(access: str, rec: dict) -> list[tuple[str, float, float]]:
-    """Who spoke when, in seconds from the start of the recording, from Meet's own transcript (when someone turned it on)."""
+def meet_speaker_timeline(access: str, recs: list[dict]) -> list[tuple[str, float, float]]:
+    """Who spoke when, in seconds from the start of the recordings joined in order, from Meet's own transcripts (when
+    someone turned them on)."""
     shown = lambda p: (p.get("signedinUser") or p.get("anonymousUser") or {}).get("displayName")  # a phone shows only digits
-    names = {p["name"]: _display_name({"name": shown(p)}) for p in _meet(access, f"{rec['call']}/participants", "participants")}
-    t0 = _parse(rec["startTime"])
-    return [(n, (_parse(e["startTime"]) - t0).total_seconds(), (_parse(e["endTime"]) - t0).total_seconds())
-            for t in _meet(access, f"{rec['call']}/transcripts", "transcripts")
-            for e in _meet(access, f"{t['name']}/entries", "transcriptEntries") if (n := names.get(e.get("participant")))]
+    said = {}  # each call's lines, in clock time
+    for call in dict.fromkeys(r["call"] for r in recs):
+        names = {p["name"]: _display_name({"name": shown(p)}) for p in _meet(access, f"{call}/participants", "participants")}
+        said[call] = [(n, _parse(e["startTime"]), _parse(e["endTime"]))
+                      for t in _meet(access, f"{call}/transcripts", "transcripts")
+                      for e in _meet(access, f"{t['name']}/entries", "transcriptEntries") if (n := names.get(e.get("participant")))]
+    out, offset = [], 0.0
+    for rec in recs:  # a later part begins where the parts before it end
+        t0, t1 = _parse(rec["startTime"]), _parse(rec["endTime"])
+        out += [(n, offset + (max(a, t0) - t0).total_seconds(), offset + (min(b, t1) - t0).total_seconds())
+                for n, a, b in said[rec["call"]] if a < t1 and b > t0]  # each line within its own part
+        offset += (t1 - t0).total_seconds()
+    return out
 
 
 # ------------------------------------------------------------------ Zoom's own cloud recordings (no bot)
@@ -405,17 +436,29 @@ def zoom_recording(join_url: str, start: datetime) -> tuple[dict | None, str]:
     return rec, rec.get("download_access_token") or token
 
 
-def zoom_files(rec: dict | None) -> tuple[dict | None, dict | None]:
-    """(sound, transcript): the sound-only file (the video if there is none) once Zoom has prepared it, and the audio
-    transcript that goes with it, if the account makes one."""
-    files = (rec or {}).get("recording_files", [])
-    # ponytail: recording stopped and started again makes several parts; only the longest is used. Join them with ffmpeg if that happens often
-    sound = max((f for f in files if f.get("file_type") == "M4A"), key=lambda f: f.get("file_size") or 0, default=None) or \
-        max((f for f in files if f.get("file_type") == "MP4"), key=lambda f: f.get("file_size") or 0, default=None)
-    if not sound or sound.get("status") != "completed":
-        return None, None
-    return sound, next((f for f in files if f.get("file_type") == "TRANSCRIPT" and f.get("status") == "completed"
-                        and f.get("recording_start") == sound.get("recording_start")), None)
+def zoom_files(rec: dict | None) -> list[tuple[dict, dict | None]]:
+    """[(sound, transcript)] for each part of the recording, oldest first, once Zoom has prepared them all: the
+    sound-only file (the largest video if there is none), and the audio transcript that goes with it, if the account
+    makes one. Recording stopped and started again makes several parts: they are joined, so no part is lost."""
+    files, sounds = (rec or {}).get("recording_files", []), []
+    rank = lambda f: (f["file_type"] == "M4A", f.get("file_size") or 0)  # noqa: E731
+    for f in sorted((f for f in files if f.get("file_type") in ("M4A", "MP4")), key=rank, reverse=True):
+        if not any(_same_part(f, g) for g in sounds):  # a part can have several videos (gallery, speaker, screen): its sound once
+            sounds.append(f)
+    sounds.sort(key=lambda f: f.get("recording_start") or "")
+    if not sounds or any(f.get("status") != "completed" for f in sounds):
+        return []
+    return [(f, next((t for t in files if t.get("file_type") == "TRANSCRIPT" and t.get("status") == "completed"
+                      and _same_part(t, f)), None)) for f in sounds]
+
+
+def _same_part(f: dict, g: dict) -> bool:
+    """Two of Zoom's files of the same stretch of recording: they start together, or their times overlap."""
+    if f.get("recording_start") == g.get("recording_start"):
+        return True
+    if not all(x.get(k) for x in (f, g) for k in ("recording_start", "recording_end")):
+        return False
+    return _parse(f["recording_start"]) < _parse(g["recording_end"]) and _parse(g["recording_start"]) < _parse(f["recording_end"])
 
 
 _ZOOM_CUE = re.compile(r"([\d:.]+) --> ([\d:.]+)[^\n]*\n(.+?): ")  # 00:00:01.480 --> 00:00:04.960 / Priya Sharma: Good morning
@@ -424,15 +467,17 @@ _ZOOM_CUE = re.compile(r"([\d:.]+) --> ([\d:.]+)[^\n]*\n(.+?): ")  # 00:00:01.48
 def zoom_speaker_timeline(join_url: str, start: datetime) -> list[tuple[str, float, float]]:
     """Who spoke when, in seconds from the start of the recording, from Zoom's audio transcript."""
     rec, token = zoom_recording(join_url, start)
-    text = zoom_files(rec)[1]
-    if not text:
-        return []
-    r = httpx.get(text["download_url"], timeout=60, follow_redirects=True, headers={"Authorization": f"Bearer {token}"})
-    if not r.is_success:  # not raise_for_status: it quotes the URL
-        raise RuntimeError(f"Zoom's transcript could not be downloaded ({r.status_code})")
-    secs = lambda t: sum(float(x) * 60 ** i for i, x in enumerate(reversed(t.split(":"))))  # noqa: E731
-    return [(n, secs(a), secs(b)) for a, b, who in _ZOOM_CUE.findall(r.text)
-            if (n := _display_name({"name": who})) and n != "Unknown Speaker"]
+    out, offset = [], 0.0
+    for sound, text in zoom_files(rec):  # each part's transcript starts at 0: moved to where its part begins
+        if text:
+            r = httpx.get(text["download_url"], timeout=60, follow_redirects=True, headers={"Authorization": f"Bearer {token}"})
+            if not r.is_success:  # not raise_for_status: it quotes the URL
+                raise RuntimeError(f"Zoom's transcript could not be downloaded ({r.status_code})")
+            out += [(n, _secs(a) + offset, _secs(b) + offset) for a, b, who in _ZOOM_CUE.findall(r.text)
+                    if (n := _display_name({"name": who})) and n != "Unknown Speaker"]
+        if sound.get("recording_end"):
+            offset += (_parse(sound["recording_end"]) - _parse(sound["recording_start"])).total_seconds()
+    return out
 
 
 # ------------------------------------------------------------------ Teams' own recordings (no bot)
@@ -449,17 +494,17 @@ def _graph(access: str, path: str = "", **params) -> httpx.Response:
     return r
 
 
-def teams_recording(access: str, join_url: str, start: datetime) -> dict | None:
-    """Teams' recording of the call that started at `start`, or None while there is none. A recurring series is one
-    Teams meeting with one link, so the recordings of its other calls are left out."""
+def teams_recordings(access: str, join_url: str, start: datetime, end: datetime | None = None) -> list[dict]:
+    """Teams' recordings of the call that started at `start`, oldest first: one for each time someone pressed Record,
+    joined so that no part of the meeting is lost. A recurring series, or a team that reuses one link, is one Teams
+    meeting with one link, so recordings begun outside `start` (less 15 minutes) to the calendar's `end` are left out."""
     # The link as Graph gave it: already percent-encoded, and encoded once more as a parameter, as Graph's docs show.
     found = _graph(access, **{"$filter": "JoinWebUrl eq '%s'" % join_url.replace("'", "''")}).json()["value"]
     if not found:
-        return None
-    recs = [r for r in _graph(access, f"/{found[0]['id']}/recordings").json()["value"]
-            if start - timedelta(minutes=15) <= _parse(r["createdDateTime"]) < start + timedelta(hours=12)]
-    # ponytail: the longest recording only; join them with ffmpeg if people often stop and restart recording in a call
-    return max(recs, key=lambda r: _parse(r["endDateTime"]) - _parse(r["createdDateTime"]), default=None)
+        return []
+    return sorted((r for r in _graph(access, f"/{found[0]['id']}/recordings").json()["value"]
+                   if start - timedelta(minutes=15) <= _parse(r["createdDateTime"]) < (end or start + timedelta(hours=12))),
+                  key=lambda r: _parse(r["createdDateTime"]))
 
 
 def teams_content_url(rec: dict) -> str:
@@ -473,15 +518,21 @@ def _secs(t: str) -> float:
     return sum(float(x) * 60 ** i for i, x in enumerate(reversed(t.split(":"))))
 
 
-def teams_speaker_timeline(access: str, rec: dict) -> list[tuple[str, float, float]]:
-    """Who Teams' transcript of that recording shows speaking, in seconds from the start of the recording."""
-    path = f"/{rec['meetingId']}/transcripts"
-    t = next((t for t in _graph(access, path).json()["value"] if t["contentCorrelationId"] == rec["contentCorrelationId"]), None)
-    if not t:
+def teams_speaker_timeline(access: str, recs: list[dict]) -> list[tuple[str, float, float]]:
+    """Who Teams' transcripts of those recordings show speaking, in seconds from the start of the recordings joined in order."""
+    if not recs:
         return []
-    shift = (_parse(t["createdDateTime"]) - _parse(rec["createdDateTime"])).total_seconds()  # transcribing can start first
-    vtt = _graph(access, f"{path}/{t['id']}/content").text  # WebVTT, each line tagged <v Speaker Name>
-    return [(n, _secs(a) + shift, _secs(b) + shift) for a, b, v in _TEAMS_CUE.findall(vtt) if (n := " ".join(html.unescape(v).split())[:100])]
+    path, out, offset = f"/{recs[0]['meetingId']}/transcripts", [], 0.0
+    transcripts = _graph(access, path).json()["value"]
+    for rec in recs:
+        if t := next((t for t in transcripts if t["contentCorrelationId"] == rec["contentCorrelationId"]), None):
+            # transcribing can start first, and a later part begins where the parts before it end
+            shift = offset + (_parse(t["createdDateTime"]) - _parse(rec["createdDateTime"])).total_seconds()
+            vtt = _graph(access, f"{path}/{t['id']}/content").text  # WebVTT, each line tagged <v Speaker Name>
+            out += [(n, _secs(a) + shift, _secs(b) + shift) for a, b, v in _TEAMS_CUE.findall(vtt)
+                    if (n := " ".join(html.unescape(v).split())[:100])]
+        offset += (_parse(rec["endDateTime"]) - _parse(rec["createdDateTime"])).total_seconds()
+    return out
 
 
 # ------------------------------------------------------------------ calendars

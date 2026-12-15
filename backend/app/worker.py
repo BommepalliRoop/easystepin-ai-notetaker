@@ -122,6 +122,8 @@ def _run(db, j: Job) -> bool:
         if isinstance(e, stt.BadAudio):
             j.attempts = MAX_ATTEMPTS  # the file won't get better
             _failed(db, j, str(e), str(e))
+        elif isinstance(e, integrations.DiskFull):  # the vendor keeps the recording for 7 days: Process again fetches it
+            _failed(db, j, str(e), str(e))
         elif isinstance(e, ai.LLMError):
             _failed(db, j, f"LLMError: {e}", "The transcript is ready, but the AI service couldn't write the notes.")
         elif isinstance(e, stt.STTError):
@@ -212,7 +214,7 @@ def name_speakers(db, m: Meeting):
             turns = integrations.zoom_speaker_timeline(m.meeting_url, m.started_at)
         else:  # Teams' transcript, when the meeting was transcribed as well as recorded
             access = teams_token(db, m)
-            turns = integrations.teams_speaker_timeline(access, integrations.teams_recording(access, m.meeting_url, m.started_at))
+            turns = integrations.teams_speaker_timeline(access, teams_recordings(db, m, access))
     except Exception:  # noqa: BLE001 - nice to have; the notes still work with S1, S2
         log.exception("speaker timeline unavailable for meeting %s", m.id)
         return
@@ -663,9 +665,39 @@ def ms_token(db, u: User, scope: str) -> str:
     return access
 
 
+def teams_recordings(db, m: Meeting, access: str) -> list[dict]:
+    """Within the calendar's time for it, when there is one: another meeting on the same link must not be joined in."""
+    end = db.scalar(select(func.max(CalendarEvent.end)).where(CalendarEvent.meeting_id == m.id))
+    return integrations.teams_recordings(access, m.meeting_url, m.started_at, end)
+
+
 def teams_token(db, m: Meeting) -> str:
     """The organiser's, as only they book Teams' recording."""
     return ms_token(db, db.get(User, m.owner_id), integrations.TEAMS_SCOPES)
+
+
+def keep_sound(db, m: Meeting, parts: list[tuple[str, dict]]):
+    """Downloads the meeting app's recording and keeps its sound only, as the bot does: nobody's camera or shared screen
+    is kept. Someone who stops recording and starts again makes several parts: they are joined in order, so no part of
+    the meeting is missing from the notes. Then the meeting is queued for its notes."""
+    videos = [storage() / f"{m.id}_{uuid.uuid4().hex}.mp4" for _ in parts]
+    dest = storage() / f"{m.id}_{uuid.uuid4().hex}.m4a"
+    sound = (["-vn", "-c:a", "copy"] if len(parts) == 1 else  # one part: its sound as it is, no decoding
+             ["-filter_complex", "".join(f"[{i}:a:0]" for i in range(len(parts))) + f"concat=n={len(parts)}:v=0:a=1[a]",
+              "-map", "[a]", "-c:a", "aac"])
+    try:
+        for (url, headers), video in zip(parts, videos):
+            integrations.download(url, video, headers)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", *[x for v in videos for x in (*stt.ONLY, "-i", str(v))], *sound, str(dest)],
+                       check=True)
+    except BaseException:
+        dest.unlink(missing_ok=True)
+        raise
+    finally:
+        for video in videos:
+            video.unlink(missing_ok=True)
+    m.audio_path, m.audio_sha256, m.status = str(dest), stt.sha256_file(dest), "queued"
+    enqueue(db, "process_meeting", meeting_id=m.id)
 
 
 def _fetch_teams(db, m: Meeting):
@@ -673,7 +705,7 @@ def _fetch_teams(db, m: Meeting):
     step(db, m, "fetching")
     try:
         access = teams_token(db, m)
-        rec = integrations.teams_recording(access, m.meeting_url, m.started_at)
+        recs = teams_recordings(db, m, access)
     except integrations.httpx.HTTPStatusError as e:
         if e.response.status_code not in (400, 401, 403):
             raise  # Microsoft having a bad moment: tried again
@@ -681,21 +713,15 @@ def _fetch_teams(db, m: Meeting):
                                        "may need to approve its access to Teams recordings, or the organiser may need to sign in again.")
         db.commit()
         return
-    if not rec:
-        if m.started_at < now() - timedelta(hours=12):  # "Process again" looks again
+    try:
+        if recs:
+            keep_sound(db, m, [(integrations.teams_content_url(r), {"Authorization": f"Bearer {access}"}) for r in recs])
+        elif m.started_at < now() - timedelta(hours=12):  # "Process again" looks again
             m.status, m.error = "failed", "Nobody recorded this meeting in Teams."
-        db.commit()
-        return
-    video = storage() / f"{m.id}_{uuid.uuid4().hex}.mp4"
-    integrations.download(integrations.teams_content_url(rec), video, {"Authorization": f"Bearer {access}"})
-    dest = video.with_suffix(".m4a")
-    try:  # sound only, like the bot's: nobody's camera or shared screen is kept
-        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *stt.ONLY, "-i", str(video), "-vn", "-c:a", "copy",
-                        str(dest)], check=True)
-    finally:
-        video.unlink(missing_ok=True)
-    m.audio_path, m.audio_sha256, m.status = str(dest), stt.sha256_file(dest), "queued"
-    enqueue(db, "process_meeting", meeting_id=m.id)
+    except integrations.DiskFull as e:  # Teams keeps the recording: check_bots asks again in 10 minutes
+        log.warning("meeting %s: %s", m.id, e)
+        if m.started_at < now() - timedelta(hours=12):
+            m.status, m.error = "failed", str(e)
     db.commit()
 
 
@@ -742,8 +768,8 @@ def _meet_calls(db, m: Meeting) -> tuple[str | None, list[dict]]:
 
 def meet_turns(db, m: Meeting) -> list[tuple[str, float, float]]:
     access, calls = _meet_calls(db, m)
-    rec = integrations.meet_recording(calls)
-    return integrations.meet_speaker_timeline(access, rec) if rec else []
+    recs = integrations.meet_recordings(calls)
+    return integrations.meet_speaker_timeline(access, recs) if recs else []
 
 
 def check_meet_recordings(db):
@@ -757,10 +783,10 @@ def check_meet_recordings(db):
                 continue
             try:
                 why = _fetch_meet(db, m)
-            except Exception:  # noqa: BLE001 - tried again on the next round
+            except Exception as e:  # noqa: BLE001 - tried again on the next round
                 log.exception("Meet recording download failed for meeting %s", mid)
                 db.rollback()
-                why = "The recording couldn't be downloaded from Google Drive."
+                why = str(e) if isinstance(e, integrations.DiskFull) else "The recording couldn't be downloaded from Google Drive."
             if why and m.started_at < now() - timedelta(hours=12):
                 m.status, m.error = "failed", why
             db.commit()
@@ -775,21 +801,12 @@ def _fetch_meet(db, m: Meeting) -> str | None:
     if m.status == "scheduled":
         m.status = "recording"
         step(db, m, "recording")  # the call has begun
-    rec = integrations.meet_recording(calls)
-    if not rec:
+    recs = integrations.meet_recordings(calls)
+    if not recs:
         return ("Google Meet didn't finish saving the recording." if any(c["recordings"] for c in calls)
                 else "Nobody recorded this meeting in Google Meet.")
     step(db, m, "fetching")
-    video = storage() / f"{m.id}_{uuid.uuid4().hex}.mp4"
-    dest = video.with_suffix(".m4a")
-    try:
-        integrations.meet_download(access, rec, video)
-        # Sound only, as with the bot: nobody's camera or shared screen is kept.
-        subprocess.run(["ffmpeg", "-v", "error", "-y", *stt.ONLY, "-i", str(video), "-vn", "-c:a", "copy", str(dest)], check=True)
-    finally:
-        video.unlink(missing_ok=True)
-    m.audio_path, m.audio_sha256, m.status = str(dest), stt.sha256_file(dest), "queued"
-    enqueue(db, "process_meeting", meeting_id=m.id)
+    keep_sound(db, m, [(integrations.meet_file(r), {"Authorization": f"Bearer {access}"}) for r in recs])
     return None
 
 
@@ -810,10 +827,10 @@ def check_zoom_recordings(db):
                 continue
             try:
                 why = _fetch_zoom(db, m)
-            except Exception:  # noqa: BLE001 - tried again on the next round
+            except Exception as e:  # noqa: BLE001 - tried again on the next round
                 log.exception("Zoom recording download failed for meeting %s", mid)
                 db.rollback()
-                why = "The recording couldn't be downloaded from Zoom."
+                why = str(e) if isinstance(e, integrations.DiskFull) else "The recording couldn't be downloaded from Zoom."
             if why and m.started_at < now() - timedelta(hours=12):  # "Process again" looks once more
                 m.status, m.error = "failed", why
             db.commit()
@@ -826,19 +843,10 @@ def _fetch_zoom(db, m: Meeting) -> str | None:
         return "Nobody recorded this meeting to the Zoom cloud, or it was hosted in another company's Zoom account."
     m.status = "recording"
     step(db, m, "fetching")  # the call is over, and was recorded
-    sound = integrations.zoom_files(rec)[0]
-    if not sound:
+    parts = integrations.zoom_files(rec)
+    if not parts:
         return "Zoom didn't finish preparing the recording."
-    dest = storage() / f"{m.id}_{uuid.uuid4().hex}.m4a"
-    video = dest.with_suffix(".mp4")  # the video when Zoom made no sound-only file
-    try:
-        integrations.download(sound["download_url"], video, {"Authorization": f"Bearer {token}"})
-        # Sound only, as with the bot: nobody's camera or shared screen is kept.
-        subprocess.run(["ffmpeg", "-v", "error", "-y", *stt.ONLY, "-i", str(video), "-vn", "-c:a", "copy", str(dest)], check=True)
-    finally:
-        video.unlink(missing_ok=True)
-    m.audio_path, m.audio_sha256, m.status = str(dest), stt.sha256_file(dest), "queued"
-    enqueue(db, "process_meeting", meeting_id=m.id)
+    keep_sound(db, m, [(sound["download_url"], {"Authorization": f"Bearer {token}"}) for sound, _ in parts])
     return None
 
 
