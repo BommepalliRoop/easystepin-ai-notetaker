@@ -62,19 +62,25 @@ from 15 December.
 - Time: transcription 12 s; notes 2 minutes 7 s, at about 9 tokens a second.
 - Right: both decisions, and nothing made up; the rejected idea (hiring) and the joke (a trip to Hawaii) are neither
   tasks nor decisions; the corrected deadline (Wednesday, not Tuesday) won; the open question is there.
-- Wrong: one task's owner and the dates in the key points (both under "Still wrong"); the joke shows among the key
-  points as a real offer. Qwen got two of the three task dates wrong: the date check corrected one and left the other
-  as said ("by Friday the 18th").
+- Wrong: one task's owner (under "Still wrong"); made-up dates in two key points that repeated tasks (fixed the same
+  day, see below); the joke shows among the key points as a real offer. Qwen got two of the three task dates wrong: the
+  date check corrected one and left the other as said ("by Friday the 18th").
 
 This shows the whole app works with a model running on the same machine. One 3-minute meeting with an 8B model says
 nothing about the 32B's quality.
 
-## Fixed in the notes (runs 12–16, all on branch `self-hosted-llm`)
+## Fixed in the notes (runs 12–16 on branch `self-hosted-llm`, then 15 December)
 
 - Long meetings: speaker names first-wins and `S1=Roop` tags, line references kept inside their part, at most
   5 open questions.
 - Dates: "today", "tomorrow" and a bare weekday are worked out from the meeting date.
 - Decisions: a decision that only repeats a task is dropped (run 15), and so is one that only states a deadline (run 16).
+- Key points (15 December): one that only repeats a task is dropped too, because only the task's date is checked. In the
+  Mac test, Qwen3-8B wrote "by Wednesday, January 14th" in the key point of a task due Wednesday 16 December. In the
+  saved Kaggle notes, 21 of 212 key points went this way, all of them repeats (`15_decision_repeats_check.py` lists
+  them), and one had a made-up date too.
+- Short tasks (15 December): "Fix the login bug" or "Buy SSO" could make the app drop a real decision from the same
+  line. Such a task now drops nothing, so a key point that repeats it stays, with its date unchecked.
 
 ## Still wrong
 
@@ -89,8 +95,8 @@ nothing about the 32B's quality.
 - Notes emailed through Microsoft Graph: if Graph refuses `Mail.Send` (for example for someone who signed in before it
   was added), the email job retries three times and then drops the email without telling anyone. There is no fallback
   to SMTP.
-- Dates inside key points aren't checked. In the Mac test above, Qwen3-8B wrote made-up dates there ("by Wednesday,
-  January 14th") while the same tasks had the right dates.
+- Dates in the summary and in the key points that stay aren't checked. All 22 calendar dates there, in the saved Kaggle
+  notes and the Mac test, were right: the made-up ones were in key points that repeated a task, which are now dropped.
 - Transcription can merge two voices into one speaker. In the Mac test, AssemblyAI heard 3 of the 4 voices and put
   Karen's lines under Samantha, so Karen's task went to Samantha.
 

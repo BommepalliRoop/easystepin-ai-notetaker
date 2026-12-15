@@ -25,3 +25,25 @@ run 13 Operations review, 180 minut decisions 11 ->  6, key 4
     dropped: Priya will prepare the hiring plan for the support team by Friday.
     dropped: The dashboard needs to be completed by Friday.
 all: 44 decisions -> 32; 12 dropped (10 repeats, 2 deadlines), 0 of them in the key
+all: 212 key points, 21 dropped as repeats:
+    Daniel will fix the payment screen crash by Thursday.
+    Flo will update the release notes and inform the support team by tomorrow.
+    Aman will check with the marketing team about new screenshots by Monday.
+    Rishi will verify the mail domain by Wednesday.
+    Karen will publish a password reset help article by January 18.
+    Rishi will send the vendor's security questionnaire by Monday.
+    Lekha will send the new office address to everyone by Monday.
+    Lakshmi will send updated price lists to all dealers and prepare the December sales report by Monday.
+    Kiran will contact the Vijayawada distributor to clarify the stock delivery issue by Friday.
+    Ravi will fix the login bug by Thursday.
+    Divya will update release notes and prepare test cases by Monday.
+    Priya committed to sending the invoice report to finance by Monday.
+    Meena was assigned to fix the search timeout issue on the reports page by Thursday (504, 505).
+    Ravi will book the venue for the team offsite tomorrow.
+    Priya will prepare the hiring plan for the support team by Friday.
+    Action items include fixing the search timeout on the reports page and addressing failed refunds, both with a Thursday deadline.
+    Priya will send the invoice report to finance by Monday.
+    Meena was assigned to fix the search timeout on the reports page by Thursday.
+    Ravi will share the customer survey results by tomorrow.
+    Meena will write the release notes for version four by Monday.
+    Ravi committed to booking the team offsite venue, and Priya agreed to prepare the hiring plan for the support team.

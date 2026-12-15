@@ -220,7 +220,8 @@ def _fix_due(due: date, said: str | None, meeting: date) -> date | None:
 def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_map: dict,
              participants: list[dict], meeting_date: date, same_language: bool = True,
              seg_speaker: dict[int, str] | None = None) -> tuple[dict, dict]:
-    report = {"dropped": 0, "low_support": 0, "unknown_owner": 0, "bad_due": 0, "repeats": 0, "deadlines": 0, "items": 0}
+    report = {"dropped": 0, "low_support": 0, "unknown_owner": 0, "bad_due": 0, "repeats": 0, "deadlines": 0,
+              "repeated_points": 0, "items": 0}
     out = dict(notes)
     for key in LIST_KEYS:
         kept, seen = [], set()
@@ -263,8 +264,11 @@ def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_
         report["items"] += len(kept)
     # A decision that says a task again ("Meena will fix the search timeout…") on the task's own line is dropped: the
     # task keeps its owner and date. Qwen3-32B did this 10 times in runs 09 and 13; no real decision held 80% of a task.
-    decisions = [d for d in out["decisions"] if not any(
-        support(a["task"], d["text"]) >= 0.8 and set(a["refs"]) & set(d["refs"]) for a in out["action_items"])]
+    # A task of one long word or none ("Fix the login bug", "Buy SSO") is too short to tell, and drops nothing.
+    def repeats(it):
+        return any(len(_words(a["task"])) > 1 and support(a["task"], it["text"]) >= 0.8
+                   and set(a["refs"]) & set(it["refs"]) for a in out["action_items"])
+    decisions = [d for d in out["decisions"] if not repeats(d)]
     report["repeats"] = len(out["decisions"]) - len(decisions)
     # So is a deadline someone stated ("The dashboard needs to be completed by Friday."): work, not something agreed.
     # Qwen3-32B noted Roop's "We need to complete the dashboard by Friday." so in runs 09 and 13; no real decision said
@@ -272,7 +276,12 @@ def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_
     out["decisions"] = [d for d in decisions if not (re.search(r"\bneeds? to\b", d["text"], re.I)
                                                      and set(words(d["text"])) & {*_DAYS, "today", "tomorrow"})]
     report["deadlines"] = len(decisions) - len(out["decisions"])
-    report["items"] -= report["repeats"] + report["deadlines"]
+    # And a key point that says a task again. Only the task's date is checked: Qwen3-8B wrote "by Wednesday, January
+    # 14th" in the key point of a task due Wednesday 16 December.
+    points = [k for k in out["key_points"] if not repeats(k)]
+    report["repeated_points"] = len(out["key_points"]) - len(points)
+    out["key_points"] = points
+    report["items"] -= report["repeats"] + report["deadlines"] + report["repeated_points"]
     return out, report
 
 
