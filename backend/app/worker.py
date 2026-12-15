@@ -265,7 +265,8 @@ def _process(db, meeting_id: int, fresh: bool):
 def run_notes(db, m: Meeting, org: Org, precomputed: dict | None = None):
     result, meta = notes.extract(db, rows=_rows(db, m.id), speaker_map=m.speaker_map or {}, title=m.title,
                                  when=m.started_at, participants=m.participants or [], out_lang=org.pol("summary_language"),
-                                 org_id=m.org_id, meeting_id=m.id, precomputed=precomputed, terms=org.pol("terms"))
+                                 org_id=m.org_id, meeting_id=m.id, precomputed=precomputed, terms=org.pol("terms"),
+                                 spoken=m.language)
     finalize(db, m, result, meta)
 
 

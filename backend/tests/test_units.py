@@ -556,6 +556,23 @@ def test_a_date_nobody_said_is_taken_out_of_a_sentence_or_flagged():
     assert out["summary"] == raw["summary"] and report["dates"] == 0
 
 
+def test_checks_stay_on_when_the_fixed_notes_language_is_the_one_spoken(db):
+    """An admin fixed the notes in English: an English meeting is still checked, a Hindi one can't be compared."""
+    models.init_db()
+    rows = [(0, "S1", 0.0, "Let's move the release to Friday."), (1, "S2", 5.0, "Fine by me.")]
+    ai.fake_responder = lambda s, u, sc: {
+        "title": "Release", "language": "en", "summary": "The release moves to Friday.", "key_points": [],
+        "action_items": [], "open_questions": [], "speaker_names": [],
+        "decisions": [{"text": "Move the release to Friday", "refs": [0]}, {"text": "Hire three more engineers", "refs": [1]}]}
+
+    def flags(spoken):
+        out, _ = notes.extract(db, rows=rows, speaker_map={}, title="Release", when=datetime(2026, 12, 12, 10),
+                               participants=[], out_lang="en", spoken=spoken)
+        return [d["confidence"] for d in out["decisions"]]
+    assert flags("en") == flags("en_us") == ["high", "low"]  # the made-up hire is flagged
+    assert flags("hi") == flags(None) == ["high", "high"]  # off: nothing to compare English notes with
+
+
 def test_a_deadline_stated_for_the_team_makes_nobody_its_owner():
     # Qwen3-32B on Kaggle made Roop the owner of "complete the dashboard", because he said the team needs it by Friday
     lines = [("S1", "We need to complete the dashboard by Friday."), ("S2", "I will complete the backend APIs by Thursday."),

@@ -453,9 +453,11 @@ def build_prompt(rows, speaker_map, title, when: datetime, participants, out_lan
 
 
 def extract(db, *, rows, speaker_map, title, when: datetime, participants, out_lang: str,
-            org_id=None, meeting_id=None, precomputed: dict | None = None, terms: list[str] = ()) -> tuple[dict, dict]:
+            org_id=None, meeting_id=None, precomputed: dict | None = None, terms: list[str] = (),
+            spoken: str | None = None) -> tuple[dict, dict]:
     """rows: [(id, speaker, start, text)]. Returns (notes, meta).
-    `precomputed`: first-pass output already obtained via the Batch API; validation/escalation still apply."""
+    `precomputed`: first-pass output already obtained via the Batch API; validation/escalation still apply.
+    `spoken`: the language speech-to-text heard, e.g. "en" or "en_us"."""
     s, use = settings(), ai.models(db, org_id)
     seg_text, seg_speaker = {i: t for i, _, _, t in rows}, {i: sp for i, sp, _, _ in rows}
     speakers = {spk for _, spk, _, _ in rows}
@@ -481,7 +483,11 @@ def extract(db, *, rows, speaker_map, title, when: datetime, participants, out_l
                 for n, p in enumerate(parts)]
         return _merge_parts(outs)
 
-    same_lang = out_lang in ("auto", "")
+    # The checks compare the notes' words with what was said, so they need both in one language. A notes language an
+    # admin fixed is often the meeting's own. ponytail: Whisper names a language in full ("english"): checks stay off.
+    def code(lang: str | None) -> str:  # "en_us", "en-IN" -> "en"
+        return (lang or "").lower().replace("_", "-").split("-")[0]
+    same_lang = out_lang in ("auto", "") or code(out_lang) == code(spoken)
     try:
         raw = precomputed if precomputed is not None else run(use["extract"], "extract")
         notes, report = validate(raw, seg_text, speakers, speaker_map, participants, when.date(), same_lang, seg_speaker)

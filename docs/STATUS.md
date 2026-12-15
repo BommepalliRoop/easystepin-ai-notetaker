@@ -83,7 +83,10 @@ nothing about the 32B's quality.
   the decisions is written but not in git: it is an uncommitted change to `backend/app/notes.py` on the development
   Mac, not on GitHub. Kaggle run 17, to measure it, never ran: its session waited in Kaggle's GPU queue on
   14 December and was gone on 15 December, so it needs a new session, which downloads the model again.
-- The grounding check is off when the notes language is fixed.
+- The grounding check when the notes language is fixed (fixed on 15 December, branch
+  `claude/compassionate-goldberg-h5ucis`): it and the date check now stay on when the fixed language is the one
+  speech-to-text heard, such as English notes for an English meeting. Still off when they differ (English notes of a
+  Hindi meeting), and with Whisper (`openai_compat`), which names the language in full ("english").
 - If the model didn't make a stated deadline a task, it is now nowhere in the notes.
 - The 3-hour meeting was run live only twice; repeated runs would show how stable it is.
 - Notes emailed through Microsoft Graph (fixed on 15 December, branch `claude/compassionate-goldberg-h5ucis`): when
@@ -96,7 +99,7 @@ nothing about the 32B's quality.
   date in the summary, a key point, a decision, a task or an open question must be said in the lines it cites, or be a
   task's checked deadline. If it isn't, a date after a weekday is taken out ("by Wednesday", as said), and any other
   is marked "check this". Still wrong: English month names and number words only, and it is off when the notes
-  language is fixed. Tested on made-up lines, not yet on a real run.
+  language differs from the spoken one. Tested on made-up lines, not yet on a real run.
 - Transcription can merge two voices into one speaker. In the Mac test, AssemblyAI heard 3 of the 4 voices and put
   Karen's lines under Samantha, so Karen's task went to Samantha.
 
