@@ -155,7 +155,8 @@ def test_validate_owners_and_dates():
         {"task": "Send pricing deck", "owner": "Zed Unknown", "due": "not a date", "due_text": None, "refs": [3]}]})
     a = out["action_items"]
     assert [(x["owner"], x["due"]) for x in a] == [("Rahul Mehta", "2026-12-10"), ("Priya Nair", None), (None, None)]
-    assert rep == {"dropped": 1, "low_support": 0, "unknown_owner": 1, "bad_due": 2, "repeats": 0, "deadlines": 0, "items": 3}
+    assert rep == {"dropped": 1, "low_support": 0, "unknown_owner": 1, "bad_due": 2, "repeats": 0, "deadlines": 0,
+                   "dates": 0, "items": 3}
 
 
 def test_escalation_rule():
@@ -526,6 +527,33 @@ def test_a_stated_deadline_is_not_a_decision():
     out, report = notes.validate(raw, dict(enumerate(said)), set(), {}, [], date(2026, 12, 9), False)
     assert [d["text"] for d in out["decisions"]] == said[1:]
     assert (report["deadlines"], report["items"], report["dropped"]) == (1, 2, 0)
+
+
+def test_a_date_nobody_said_is_taken_out_of_a_sentence_or_flagged():
+    # Qwen3-8B on the development Mac, portal planning meeting, Tuesday 15 Dec: "by Wednesday, January 14th" in key points
+    seg = {14: "I'll publish the password reset help article by Friday the eighteenth.",
+           15: "Sorry, about my date. Tuesday is a holiday for us. Make it Wednesday for the mail domain.",
+           29: "Okay, so we change it. The portal launches on the twenty second of January, not the fifteenth."}
+    raw = {"summary": "Rishi verifies the mail domain by Wednesday, January 14th, and the portal launches on 22 January.",
+           "key_points": [{"text": "Rishi will verify the mail domain by Wednesday, January 14th.", "refs": [15]},
+                          {"text": "Karen will publish the help article by Friday the 18th.", "refs": [14]},
+                          {"text": "The portal launches on January 22nd instead of January 15th.", "refs": [29]},
+                          {"text": "The mail domain must be verified by January 14th.", "refs": [15]}],
+           "decisions": [{"text": "The portal launches on the 22nd of February.", "refs": [29]}],
+           "action_items": [{"task": "Verify the mail domain by Wednesday (December 16th)", "due": "2026-12-16",
+                             "due_text": "Wednesday", "refs": [15]}]}
+    out, report = notes.validate(raw, seg, set(), {}, [], date(2026, 12, 15))
+    assert out["summary"] == "Rishi verifies the mail domain by Wednesday, and the portal launches on 22 January."
+    assert [(k["text"], k["confidence"]) for k in out["key_points"]] == [
+        ("Rishi will verify the mail domain by Wednesday.", "high"),  # as said
+        ("Karen will publish the help article by Friday the 18th.", "high"),  # "eighteenth"
+        ("The portal launches on January 22nd instead of January 15th.", "high"),
+        ("The mail domain must be verified by January 14th.", "low")]  # no weekday to fall back on: flagged
+    assert out["decisions"][0]["confidence"] == "low"  # the day was said, but with another month
+    assert out["action_items"][0]["task"] == "Verify the mail domain by Wednesday (December 16th)"  # the checked deadline
+    assert report["dates"] == 4
+    out, report = notes.validate(raw, seg, set(), {}, [], date(2026, 12, 15), False)  # notes in another language
+    assert out["summary"] == raw["summary"] and report["dates"] == 0
 
 
 def test_a_deadline_stated_for_the_team_makes_nobody_its_owner():

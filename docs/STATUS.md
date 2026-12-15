@@ -91,8 +91,12 @@ nothing about the 32B's quality.
   straight away. If SMTP isn't set up either, or sending fails three times, the meeting's owner sees "The notes weren't
   emailed" and why on the meeting, with a Share button to send them again. Tested with a fake Microsoft and SMTP only,
   not against a real mailbox.
-- Dates inside key points aren't checked. In the Mac test above, Qwen3-8B wrote made-up dates there ("by Wednesday,
-  January 14th") while the same tasks had the right dates.
+- Dates inside key points (fixed on 15 December, branch `claude/compassionate-goldberg-h5ucis`). In the Mac test above,
+  Qwen3-8B wrote made-up dates there ("by Wednesday, January 14th") while the same tasks had the right dates. Now a
+  date in the summary, a key point, a decision, a task or an open question must be said in the lines it cites, or be a
+  task's checked deadline. If it isn't, a date after a weekday is taken out ("by Wednesday", as said), and any other
+  is marked "check this". Still wrong: English month names and number words only, and it is off when the notes
+  language is fixed. Tested on made-up lines, not yet on a real run.
 - Transcription can merge two voices into one speaker. In the Mac test, AssemblyAI heard 3 of the 4 voices and put
   Karen's lines under Samantha, so Karen's task went to Samantha.
 

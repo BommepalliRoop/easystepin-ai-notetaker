@@ -217,10 +217,80 @@ def _fix_due(due: date, said: str | None, meeting: date) -> date | None:
     return None if len(named) == 1 and due.weekday() != named[0] else due
 
 
+_MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+           "november", "december")
+_MON = (r"(?-i:(?:January|February|March|April|May|June|July|August|September|October|November|December)\b"
+        r"|(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\b\.?)")  # with a capital: "we may", "we march" are no months
+_DAY = r"(?:[12]\d|3[01]|0?[1-9])(?:st|nd|rd|th)?\b"
+# "Wednesday, January 14th", "the 22nd of January", "2027-01-14", "Friday the 18th"; a weekday before it is kept apart
+_DATE = re.compile(rf"(?:(?P<wd>(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?:,\s*|\s*\(\s*|\s+))?"
+                   rf"(?:(?P<m1>{_MON})\s+(?P<d1>{_DAY})|(?:the\s+)?(?P<d2>{_DAY})\s+(?:of\s+)?(?P<m2>{_MON})"
+                   rf"|(?P<iso>\d{{4}}-\d\d-\d\d)|(?<=day )the\s+(?P<d3>{_DAY}))(?:,?\s+\d{{4}})?\)?", re.I)
+_NUM = ("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
+        "eighteen nineteen").split()
+_NTH = ("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth "
+        "fifteenth sixteenth seventeenth eighteenth nineteenth").split()
+
+
+def _date_said(day: int, month: int | None, said: str) -> bool:
+    """The day is in what was said, as digits or English words, and so is the month if those lines name any month."""
+    s = " " + " ".join(re.findall(r"[a-z]+|\d+", said.lower())) + " "  # "14th" -> "14 th", "twenty-second" -> "twenty second"
+    tens = ("", "", "twenty", "thirty")[day // 10]
+    spoken = ({_NUM[day - 1], _NTH[day - 1]} if day < 20 else {tens, tens[:-1] + "ieth"} if day % 10 == 0
+              else {f"{tens} {_NUM[day % 10 - 1]}", f"{tens} {_NTH[day % 10 - 1]}"})
+    if not any(f" {w} " in s for w in (str(day), *spoken)):
+        return False
+    named = {i for i, m in enumerate(_MONTHS, 1) if f" {m} " in s and m != "may"}  # "we may": not a month
+    return month is None or not named or month in named
+
+
+def _unsaid_dates(text: str, said: str, dues: set[tuple[int, int]]) -> tuple[str, int, int]:
+    """Takes out a date nobody said that follows a weekday ("by Wednesday, January 14th" -> "by Wednesday", as said).
+    Returns the text, how many were taken out, and how many unsaid dates are left in it (no weekday to fall back on).
+    A task's checked deadline counts as said."""
+    out, left = 0, 0
+
+    def check(m: re.Match) -> str:
+        nonlocal out, left
+        if m["iso"]:
+            month, day = int(m["iso"][5:7]), int(m["iso"][8:10])
+        else:
+            day, mon = int(re.match(r"\d+", m["d1"] or m["d2"] or m["d3"])[0]), (m["m1"] or m["m2"] or "").lower()
+            month = next((i for i, x in enumerate(_MONTHS, 1) if x.startswith(mon[:3])), None) if mon else None
+        if (month, day) in dues or (month is None and day in {d for _, d in dues}) or _date_said(day, month, said):
+            return m[0]
+        if m["wd"]:
+            out += 1
+            return m["wd"]
+        left += 1
+        return m[0]
+    return _DATE.sub(check, text), out, left
+
+
+def _check_dates(notes: dict, seg_text: dict[int, str]) -> int:
+    """Dates the model wrote into sentences, which nothing else checks. On the development Mac (15 December) Qwen3-8B
+    wrote "by Wednesday, January 14th" into key points while the same tasks had the right dates. An item left with a
+    date nobody said is marked low confidence. ponytail: English month names and number words only."""
+    dues = {(d.month, d.day) for a in notes["action_items"] if a.get("due") for d in [date.fromisoformat(a["due"])]}
+    n = 0
+    if notes.get("summary"):  # no refs: the whole meeting counts as said
+        notes["summary"], n, _ = _unsaid_dates(notes["summary"], " ".join(seg_text.values()), dues)
+    for key in LIST_KEYS:
+        field = "task" if key == "action_items" else "text"
+        for it in notes[key]:
+            said = " ".join(seg_text.get(r + d, "") for r in it["refs"] for d in (-1, 0, 1))
+            it[field], taken, left = _unsaid_dates(it[field], said, dues)
+            if left:
+                it["confidence"] = "low"
+            n += taken + left
+    return n
+
+
 def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_map: dict,
              participants: list[dict], meeting_date: date, same_language: bool = True,
              seg_speaker: dict[int, str] | None = None) -> tuple[dict, dict]:
-    report = {"dropped": 0, "low_support": 0, "unknown_owner": 0, "bad_due": 0, "repeats": 0, "deadlines": 0, "items": 0}
+    report = {"dropped": 0, "low_support": 0, "unknown_owner": 0, "bad_due": 0, "repeats": 0, "deadlines": 0, "dates": 0,
+              "items": 0}
     out = dict(notes)
     for key in LIST_KEYS:
         kept, seen = [], set()
@@ -273,6 +343,8 @@ def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_
                                                      and set(words(d["text"])) & {*_DAYS, "today", "tomorrow"})]
     report["deadlines"] = len(decisions) - len(out["decisions"])
     report["items"] -= report["repeats"] + report["deadlines"]
+    if same_language:  # the lines said must be in the notes' language to be compared
+        report["dates"] = _check_dates(out, seg_text)
     return out, report
 
 
