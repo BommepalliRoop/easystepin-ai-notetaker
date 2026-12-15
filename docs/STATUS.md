@@ -48,6 +48,27 @@ All 16 runs are written up in `bench/results/kaggle/README.md`, with their raw f
 limits, and it can't safely be reached from outside. Production needs a GPU server of the company's own or a
 hosted provider.
 
+## Tried on the development Mac (15 December)
+
+The whole app ran on the development Mac (Apple M3, 16 GB) with **Qwen3-8B** in the Ollama app, picked under Admin,
+AI provider, "Self-hosted server". The made-up meeting `bench/samples/portal_planning.wav` (2.9 minutes) went through
+upload, transcription (AssemblyAI, about a cent) and notes. It was uploaded without its date, so its deadlines count
+from 15 December.
+
+- Settings, in a local launcher rather than `.env`: `OWN_AI_SERVERS=http://127.0.0.1:11434/v1`,
+  `OPENAI_EXTRA_BODY={"reasoning_effort": "none"}` and `MAP_REDUCE_THRESHOLD_TOKENS=8000`. The Ollama app's window was
+  4,096 tokens, so the app used a copy of the model with a 16,384-token window: `ollama create qwen3-8b-16k` from a
+  Modelfile holding `FROM qwen3:8b` and `PARAMETER num_ctx 16384`. The copy downloads nothing.
+- Time: transcription 12 s; notes 2 minutes 7 s, at about 9 tokens a second.
+- Right: both decisions, and nothing made up; the rejected idea (hiring) and the joke (a trip to Hawaii) are neither
+  tasks nor decisions; the corrected deadline (Wednesday, not Tuesday) won; the open question is there.
+- Wrong: one task's owner and the dates in the key points (both under "Still wrong"); the joke shows among the key
+  points as a real offer. Qwen got two of the three task dates wrong: the date check corrected one and left the other
+  as said ("by Friday the 18th").
+
+This shows the whole app works with a model running on the same machine. One 3-minute meeting with an 8B model says
+nothing about the 32B's quality.
+
 ## Fixed in the notes (runs 12–16, all on branch `self-hosted-llm`)
 
 - Long meetings: speaker names first-wins and `S1=Roop` tags, line references kept inside their part, at most
@@ -60,23 +81,28 @@ hosted provider.
 - Hindi and Telugu deadline words: the date check reads English only.
 - Made-up decisions (2 in run 13's 3-hour meeting) and made-up open questions (capped, not stopped). A prompt fix for
   the decisions is written but not in git: it is an uncommitted change to `backend/app/notes.py` on the development
-  Mac, not on GitHub. Kaggle run 17, to measure it, has been queued since 14 December.
+  Mac, not on GitHub. Kaggle run 17, to measure it, never ran: its session waited in Kaggle's GPU queue on
+  14 December and was gone on 15 December, so it needs a new session, which downloads the model again.
 - The grounding check is off when the notes language is fixed.
 - If the model didn't make a stated deadline a task, it is now nowhere in the notes.
 - The 3-hour meeting was run live only twice; repeated runs would show how stable it is.
 - Notes emailed through Microsoft Graph: if Graph refuses `Mail.Send` (for example for someone who signed in before it
   was added), the email job retries three times and then drops the email without telling anyone. There is no fallback
   to SMTP.
+- Dates inside key points aren't checked. In the Mac test above, Qwen3-8B wrote made-up dates there ("by Wednesday,
+  January 14th") while the same tasks had the right dates.
+- Transcription can merge two voices into one speaker. In the Mac test, AssemblyAI heard 3 of the 4 voices and put
+  Karen's lines under Samantha, so Karen's task went to Samantha.
 
 ## Branches
 
 | Branch | What | State |
 |---|---|---|
-| `self-hosted-llm` | Any AI provider, or a self-hosted AI server an admin picks from `OWN_AI_SERVERS`; Qwen3-32B benchmarks, the notes fixes above, home page, shortcuts, dark mode | Pull request #1 into `main`, 124 tests pass |
-| `teams-recordings` | Teams meetings without Recall.ai: Teams' own recording and transcript, through Microsoft Graph | 2 commits, 125 tests pass, no pull request |
-| `claude/meet-recordings-a9613c` | The same for Google Meet, through the Meet REST API and Drive | 2 commits, 125 tests pass, no pull request |
-| `claude/zoom-recordings-2b1dac` | The same for Zoom cloud recordings, through a Server-to-Server OAuth app | 2 commits, 125 tests pass, no pull request |
-| `meeting-recordings` | The three above merged together, on top of `self-hosted-llm`, and notes emailed from the sender's own Microsoft mailbox (`Mail.Send`) | Pull request #2 into `self-hosted-llm`, 132 tests pass, the web app builds |
+| `self-hosted-llm` | Any AI provider, or a self-hosted AI server an admin picks from `OWN_AI_SERVERS`; Qwen3-32B benchmarks, the notes fixes above, home page, shortcuts, dark mode | Merged into `main` (pull request #1), 124 tests pass |
+| `teams-recordings` | Teams meetings without Recall.ai: Teams' own recording and transcript, through Microsoft Graph | 2 commits, 125 tests pass, in `main` through `meeting-recordings` |
+| `claude/meet-recordings-a9613c` | The same for Google Meet, through the Meet REST API and Drive | 2 commits, 125 tests pass, in `main` through `meeting-recordings` |
+| `claude/zoom-recordings-2b1dac` | The same for Zoom cloud recordings, through a Server-to-Server OAuth app | 2 commits, 125 tests pass, in `main` through `meeting-recordings` |
+| `meeting-recordings` | The three above merged together, on top of `self-hosted-llm`, and notes emailed from the sender's own Microsoft mailbox (`Mail.Send`) | Merged into `main` (pull request #2), 132 tests pass, the web app builds |
 
 The three recording branches are cut from `self-hosted-llm`; `meeting-recordings` combines them. Why they exist:
 the owner didn't want to depend on Recall.ai, a paid bot service. Instead, the meeting platform records the meeting
@@ -89,7 +115,7 @@ None of the three has been tried against a real account yet. Microsoft's app reg
 made, its keys are in `.env`, and admin consent for its permissions was asked for on 14 December. Google and Zoom have no
 keys yet. Their research and merge notes are in `docs/handover/`.
 
-**Merging them:** done in `meeting-recordings`. Merge pull request #1 first, then `meeting-recordings`. In the merge:
+**Merging them:** done, first in `meeting-recordings`, then both pull requests into `main`. In the merge:
 - `download()` takes a `headers` dict.
 - All three book a meeting with no bot the same way, with the consent `platform_recording_notice`.
 - Teams' check, and "Process again", fetch only Teams meetings; a test covers this, as Meet and Zoom have checks of their own.
@@ -98,14 +124,12 @@ The handover notes in `docs/handover/` were written before the merge.
 
 ## Next steps
 
-1. Merge pull request #1, then change pull request #2's base to `main` and merge it. (Deleting `self-hosted-llm` after
-   the first merge makes GitHub change the base by itself.)
-2. Microsoft: once the admin has approved the permissions and turned on recording and transcription in the Teams meeting
+1. Microsoft: once the admin has approved the permissions and turned on recording and transcription in the Teams meeting
    policy, try one real recorded Teams meeting. To try it before a server exists, run the app locally with
    `BASE_URL=http://localhost:8000` and add `http://localhost:8000/auth/callback/microsoft` as a second redirect.
    Google and Zoom: make their apps and add the keys.
-3. Put the app online at `notes.easystepin.com`. A server costs money, so the owner approves it first. The local `.env`
+2. Put the app online at `notes.easystepin.com`. A server costs money, so the owner approves it first. The local `.env`
    has the server keys (`SECRET_KEY`, `FERNET_KEY`, `POSTGRES_PASSWORD`), and the app's production start-up checks pass
    with it. It has no AI key: an admin picks the AI under Admin, AI provider.
-4. Decide where the model runs for real use: a GPU server of the company's own, or a hosted provider.
-5. Work through "Still wrong" above.
+3. Decide where the model runs for real use: a GPU server of the company's own, or a hosted provider.
+4. Work through "Still wrong" above.

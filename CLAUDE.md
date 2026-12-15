@@ -2,7 +2,7 @@
 
 An AI meeting notetaker (FastAPI + Postgres/pgvector backend in `backend/`, React/Vite web app in `web/`). See
 `README.md` for what it does, and **`docs/STATUS.md` for where the work stands**: the self-hosted Qwen3-32B on Kaggle,
-the benchmark results, the open pull request and the branches waiting to be merged.
+the benchmark results, what is still wrong, the branches (all merged into `main`) and the next steps.
 
 ## Commands
 
