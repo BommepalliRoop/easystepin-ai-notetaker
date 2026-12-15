@@ -86,9 +86,11 @@ nothing about the 32B's quality.
 - The grounding check is off when the notes language is fixed.
 - If the model didn't make a stated deadline a task, it is now nowhere in the notes.
 - The 3-hour meeting was run live only twice; repeated runs would show how stable it is.
-- Notes emailed through Microsoft Graph: if Graph refuses `Mail.Send` (for example for someone who signed in before it
-  was added), the email job retries three times and then drops the email without telling anyone. There is no fallback
-  to SMTP.
+- Notes emailed through Microsoft Graph (fixed on 15 December, branch `claude/compassionate-goldberg-h5ucis`): when
+  Microsoft refuses `Mail.Send` (for example for someone who signed in before it was added), the notes now go by SMTP
+  straight away. If SMTP isn't set up either, or sending fails three times, the meeting's owner sees "The notes weren't
+  emailed" and why on the meeting, with a Share button to send them again. Tested with a fake Microsoft and SMTP only,
+  not against a real mailbox.
 - Dates inside key points aren't checked. In the Mac test above, Qwen3-8B wrote made-up dates there ("by Wednesday,
   January 14th") while the same tasks had the right dates.
 - Transcription can merge two voices into one speaker. In the Mac test, AssemblyAI heard 3 of the 4 voices and put

@@ -955,3 +955,68 @@ def test_notes_go_out_from_a_microsoft_users_own_mailbox_and_by_smtp_for_anyone_
     assert mail["message"]["subject"] == "Meeting notes: Mira's sync" and "Agreed." in mail["message"]["body"]["content"]
     assert mail["message"]["toRecipients"] == [{"emailAddress": {"address": "ravi@mailfrom.com"}}]
     assert [(e["Subject"], e["To"]) for e in smtp] == [("Meeting notes: Gita's sync", "ravi@mailfrom.com")]  # Gita's, by SMTP
+
+
+def test_notes_microsoft_wont_send_go_by_smtp_and_the_owner_is_told_when_they_cant_go_at_all(db, monkeypatch):
+    """Microsoft refuses Mail.Send for someone who signed in before it was asked for, or without an admin's approval."""
+    mira_id, mira = teams_user("mira@mailno.com", monkeypatch)
+    ravi = login("ravi@mailno.com")
+    org_id = db.get(User, mira_id).org_id
+    m = Meeting(org_id=org_id, owner_id=mira_id, title="Sync", status="ready", started_at=now(), notes={"summary": "Agreed."})
+    db.add(m)
+    db.flush()
+    worker.grant(db, m, "mira@mailno.com", "owner")
+    worker.grant(db, m, "ravi@mailno.com", "viewer")
+    db.commit()
+    smtp, smtp_down = [], []
+
+    class SMTP:  # keeps what smtplib would have sent
+        def __init__(self, *a, **kw):
+            if smtp_down:
+                raise integrations.smtplib.SMTPConnectError(421, "busy")
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def starttls(self): pass
+        def send_message(self, msg): smtp.append(msg)
+    monkeypatch.setattr(integrations.smtplib, "SMTP", SMTP)
+
+    def microsoft(token: int = 200, send: int = 202):
+        """How Microsoft answers the token request and sendMail."""
+        def get_token(idp, rt, scope):
+            httpx.Response(token, request=httpx.Request("POST", "https://login.microsoftonline.com")).raise_for_status()
+            return "mail-token", None
+        monkeypatch.setattr(integrations, "_token", get_token)
+        monkeypatch.setattr(integrations.httpx, "post", lambda url, **kw: httpx.Response(send, request=httpx.Request("POST", url)))
+
+    def error():
+        db.expire_all()
+        return mira.get(f"/api/meetings/{m.id}").json()["email_error"]
+
+    monkeypatch.setattr(config.settings(), "smtp_host", "smtp.test")
+    microsoft(token=400)  # consent_required: no approval for Mail.Send
+    worker.share_notes(db, m.id)
+    assert sorted(smtp[0]["To"].split(", ")) == ["mira@mailno.com", "ravi@mailno.com"] and m.shared_at and error() is None  # by SMTP instead
+
+    monkeypatch.setattr(config.settings(), "smtp_host", "")
+    microsoft(send=403)  # the token has no Mail.Send in it
+    worker.share_notes(db, m.id, by_user_id=mira_id, emails=["ravi@mailno.com"])
+    assert len(smtp) == 1 and error().startswith("The notes weren't emailed. Microsoft didn't let EasyStepIn Notes send")
+    assert "email_error" not in ravi.get(f"/api/meetings/{m.id}").json()  # only the owner can share again
+
+    microsoft(send=503)  # Microsoft having a bad moment: the job is tried again
+    with pytest.raises(httpx.HTTPStatusError):
+        worker.share_notes(db, m.id)
+    db.rollback()
+
+    monkeypatch.setattr(config.settings(), "smtp_host", "smtp.test")
+    smtp_down.append(True)
+    microsoft(token=400)
+    j = worker.enqueue(db, "share_notes", meeting_id=m.id)
+    j.status, j.attempts = "running", worker.MAX_ATTEMPTS  # the last try
+    db.commit()
+    worker._run(db, j)
+    assert j.status == "failed" and "failed three times" in error() and db.get(Meeting, m.id).status == "ready"
+
+    smtp_down.clear()  # shared again by hand, and it works
+    worker.share_notes(db, m.id, by_user_id=mira_id, emails=["ravi@mailno.com"])
+    assert len(smtp) == 2 and error() is None

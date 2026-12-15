@@ -84,6 +84,8 @@ def _failed(db, j: Job, error: str, say: str = "Something went wrong while proce
             m.progress = {**(m.progress or {"steps": []}), "retry_at": j.run_after.isoformat()}
         return
     j.status = "failed"
+    if j.kind == "share_notes" and (m := db.get(Meeting, j.payload["meeting_id"])):
+        email_failed(m, "Sending failed three times. Use Share to send them again.")
     if mid := j.payload.get("meeting_id"):
         # a failed email must not turn finished notes into a failed meeting
         db.execute(update(Meeting).where(Meeting.id == mid, Meeting.status != "ready").values(status="failed", error=say))
@@ -329,12 +331,33 @@ def share_notes(db, meeting_id: int, by_user_id: int | None = None, emails: list
     subject, html_body, text_body = integrations.render_notes_email(
         m, m.notes or {}, f"{settings().base_url}/meetings/{m.id}", m.speaker_map or {})
     sender = db.get(User, by_user_id) if by_user_id else owner  # who shared it by hand, else the meeting's owner
-    # From their own mailbox if they signed in with Microsoft, else by SMTP
-    access = ms_token(db, sender, "Mail.Send") if to and sender.idp == "microsoft" and sender.refresh_token_enc else None
-    if integrations.send_email(to, subject, html_body, text_body, access):
+    sent = refused = False
+    if to and sender.idp == "microsoft" and sender.refresh_token_enc:  # from their own mailbox
+        try:
+            sent = integrations.send_email(to, subject, html_body, text_body, ms_token(db, sender, "Mail.Send"))
+        except integrations.httpx.HTTPStatusError as e:
+            if e.response.status_code >= 500 or e.response.status_code in (408, 429):
+                raise  # Microsoft having a bad moment: tried again
+            log.warning("Microsoft refused Mail.Send for user %s (HTTP %s): trying SMTP", sender.id, e.response.status_code)
+            refused = True  # no approval, or signed in before Mail.Send was asked for: a retry won't change that
+    if not sent:
+        sent = integrations.send_email(to, subject, html_body, text_body)  # by SMTP, if it is set up
+    if sent:
         m.shared_at = now()
+        m.notes_meta = {k: v for k, v in (m.notes_meta or {}).items() if k != "email_error"}
         audit(db, sender, "share_notes", f"meeting:{m.id}", recipients=len(to))
+    elif to and refused:
+        email_failed(m, f"Microsoft didn't let EasyStepIn Notes send email from {sender.email}, and no other way to send "
+                        "email is set up. Signing in again may fix this, or an administrator may need to approve it.")
+    elif to:
+        email_failed(m, "No way to send email is set up. An administrator can set one up.")
     db.commit()
+
+
+def email_failed(m: Meeting, why: str):
+    """Shown to the meeting's owner, so notes that weren't emailed don't go unnoticed."""
+    log.warning("notes of meeting %s not emailed: %s", m.id, why)
+    m.notes_meta = {**(m.notes_meta or {}), "email_error": f"The notes weren't emailed. {why}"}
 
 
 # ------------------------------------------------------------------ retention (privacy policy)
