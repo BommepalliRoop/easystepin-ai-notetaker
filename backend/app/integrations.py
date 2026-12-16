@@ -69,6 +69,13 @@ def button(link: str, label: str) -> str:
             f'border-radius:8px;text-decoration:none;display:inline-block">{html.escape(label)}</a></p>')
 
 
+def deadline(task: dict) -> str:
+    """For emails and the Markdown export: "due 2026-12-14, 11:30 AM", or the words said if they gave no date."""
+    if task.get("due"):
+        return f"due {task['due']}" + (f", {task['due_time']}" if task.get("due_time") else "")
+    return f"deadline as said: “{task['due_text']}”" if task.get("due_text") else ""
+
+
 def render_notes_email(meeting, notes: dict, link: str, names: dict) -> tuple[str, str, str]:
     e = html.escape
     subject = f"Meeting notes: {notes.get('title') or meeting.title}"
@@ -78,8 +85,7 @@ def render_notes_email(meeting, notes: dict, link: str, names: dict) -> tuple[st
 
     def act(a):
         who = names.get(a.get("owner"), a.get("owner")) or "Unassigned"
-        due = f" &middot; due {e(a['due'])}" if a.get("due") else (f" &middot; deadline as said: “{e(a['due_text'])}”" if a.get("due_text") else "")
-        return f"<b>{e(who)}</b>: {e(a['task'])}{due}"
+        return f"<b>{e(who)}</b>: {e(a['task'])}" + (f" &middot; {e(due)}" if (due := deadline(a)) else "")
 
     body = branded(notes.get("title") or meeting.title, f"""<h3 style="margin-top:0">Summary</h3><p>{e(notes.get('summary', ''))}</p>
 <h3>Action items</h3><ul>{li(notes.get('action_items', []), act)}</ul>
@@ -89,7 +95,7 @@ def render_notes_email(meeting, notes: dict, link: str, names: dict) -> tuple[st
                    f"{meeting.started_at:%d %b %Y}")
     text = (f"{subject}\n\n{notes.get('summary', '')}\n\nTasks:\n"
             + "\n".join(f"- {names.get(a.get('owner'), a.get('owner')) or 'Unassigned'}: {a['task']}"
-                        + (f" (due {a['due']})" if a.get("due") else "") for a in notes.get("action_items", []))
+                        + (f" ({due})" if (due := deadline(a)) else "") for a in notes.get("action_items", []))
             + f"\n\nFull notes: {link}")
     return subject, body, text
 

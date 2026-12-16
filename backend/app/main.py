@@ -374,7 +374,8 @@ def _previous(db, user: User, m: Meeting) -> dict | None:
                 continue  # a personal room, or a title like "1:1", reused with different people
             names = p.speaker_map or {}
             return {"id": p.id, "title": p.title, "started_at": p.started_at.isoformat(),
-                    "open": [{"task": i["task"], "owner": names.get(i.get("owner"), i.get("owner")) or "", "due": i.get("due")}
+                    "open": [{"task": i["task"], "owner": names.get(i.get("owner"), i.get("owner")) or "",
+                              "due": i.get("due"), "due_time": i.get("due_time")}
                              for i in (p.notes or {}).get("action_items", []) if not i.get("done")]}
     return None
 
@@ -459,7 +460,7 @@ def patch_task(mid: int, i: int, body: TaskPatch, user: User = Depends(current_u
     if change.keys() - {"done"}:
         new.pop("confidence", None)  # a person has checked it
     if "due" in change:
-        new["due_text"] = None
+        new["due_text"] = new["due_time"] = None
     m.notes = m.notes | {"action_items": items[:i] + [new] + items[i + 1:]}
     if new["task"] != body.was:
         worker.enqueue(db, "reindex", meeting_id=m.id)
@@ -592,7 +593,7 @@ def export_md(mid: int, user: User = Depends(current_user), db=Depends(get_db)):
     lines = [f"# {m.title}", f"_{m.started_at:%d %b %Y} · {round(m.duration_s / 60)} min_", "", "## Summary",
              n.get("summary", ""), "", "## Tasks"]
     lines += [f"- [{'x' if a.get('done') else ' '}] **{names.get(a.get('owner'), a.get('owner')) or 'Unassigned'}**: {a['task']}"
-              + (f" (due {a['due']})" if a.get("due") else f" (deadline as said: “{a['due_text']}”)" if a.get("due_text") else "")
+              + (f" ({due})" if (due := integrations.deadline(a)) else "")
               for a in n.get("action_items", [])]
     for key, label in (("decisions", "Decisions"), ("key_points", "Key points"), ("open_questions", "Open questions")):
         lines += ["", f"## {label}"] + [f"- {i['text']}" for i in n.get(key, [])]
@@ -644,7 +645,8 @@ def my_action_items(user: User = Depends(current_user), db=Depends(get_db)):
             owner = _owner(m, a)
             mine = _is_mine(user, owner)
             out.append({"meeting_id": m.id, "meeting": m.title, "index": i, "task": a["task"], "owner": owner,
-                        "due": a.get("due"), "due_text": a.get("due_text"), "mine": mine, "can_tick": mine or role != "viewer"})
+                        "due": a.get("due"), "due_text": a.get("due_text"), "due_time": a.get("due_time"),
+                        "mine": mine, "can_tick": mine or role != "viewer"})
     return sorted(out, key=lambda x: (not x["mine"], x["due"] or "9999"))
 
 

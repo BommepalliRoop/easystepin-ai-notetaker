@@ -85,7 +85,7 @@ export function AskPage() {
   );
 }
 
-export type Task = { meeting_id: number; meeting: string; index: number; task: string; owner: string; due: string | null; due_text: string | null; mine: boolean; can_tick: boolean };
+export type Task = { meeting_id: number; meeting: string; index: number; task: string; owner: string; due: string | null; due_text: string | null; due_time: string | null; mine: boolean; can_tick: boolean };
 
 /** Open tasks, ticked off in place. A ticked one stays on the page, so a wrong tick can be undone. */
 export function TaskList({ tasks }: { tasks: Task[] }) {
@@ -108,7 +108,7 @@ export function TaskList({ tasks }: { tasks: Task[] }) {
           <div className="ttext">{t.task}</div>
           <div className="tmeta">
             {!t.mine && <b>{t.owner || "Unassigned"}</b>}
-            {t.due ? <Due due={t.due} done={done[key(t)]} /> : t.due_text && <span>Deadline as said: “{t.due_text}”</span>}
+            {t.due ? <Due due={t.due} time={t.due_time} done={done[key(t)]} /> : t.due_text && <span>Deadline as said: “{t.due_text}”</span>}
             <A to={`/meetings/${t.meeting_id}`}>{t.meeting}</A>
           </div>
         </div>
@@ -137,9 +137,10 @@ export function TasksPage() {
   );
 }
 
-export const Due = ({ due, done }: { due: string; done?: boolean }) => (
-  overdue(due) && !done ? <span className="late">Overdue, was due {fmtDate(due)}</span> : <span>Due {fmtDate(due)}</span>
-);
+export const Due = ({ due, time, done }: { due: string; time?: string | null; done?: boolean }) => {
+  const when = fmtDate(due) + (time ? `, ${time}` : "");
+  return overdue(due) && !done ? <span className="late">Overdue, was due {when}</span> : <span>Due {when}</span>;
+};
 
 export type Ev = { id: number; title: string; start: string; end: string; platform: string | null; join_url: string | null;
   record: boolean; meeting_id: number | null; attendees: number };

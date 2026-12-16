@@ -84,6 +84,11 @@ nothing about the 32B's quality.
   have no date and none is wrong. Before, 21 were right, 18 had no date, nearly all beside a weekday, and 1 was wrong.
   Its replies are in `bench/results/mac/`, and `deadline_check.py` there scores them again. Not tried with Qwen3-32B:
   none of its saved replies has a time in a deadline.
+- The time beside the date (16 December): "Due 14 Dec 2026, 11:30 AM" on the page, in emails and in the Word and text
+  exports. Before, a deadline with a date showed only the date. The time is shown as the AI wrote it. If its words don't
+  give that date themselves ("by 5 pm", "next Friday at 5 pm"), all of them are shown, in quotes. A date picked by hand
+  drops the time. Of the 34 dated deadlines above, 32 now show one, 4 of them as all the words. The plain-text copy of
+  an email also gives the words of a deadline without a date now; only the designed one did.
 - Hindi and Telugu deadlines (15 December): "सोमवार तक" (by Monday), "రేపు" (tomorrow) and mixed ones like
   "Thursday లోపు" get their date too. In any language, the words now count even when the model's own date is
   impossible; before, the deadline was dropped without reading them. In Qwen3-32B's saved replies all 29 dated tasks of
@@ -109,9 +114,11 @@ nothing about the 32B's quality.
   own date if it is a Friday and otherwise gets none, and "5 pm tomorrow" keeps the model's date unchecked. If it names
   only another day, that goes for "Friday evening" too; none of the 63 deadlines in Qwen3-32B's saved notes cites such
   a line.
-- A deadline's time isn't shown once it has a date: "by 5 pm tomorrow" is only a date on the page, in emails and in
-  exports. That now goes for "Monday at 11:30 AM" too, which had no date before and was shown as said. The words stay
-  in the saved notes (`due_text`).
+- The time beside a date isn't compared with the line cited, and no time zone is worked out. In the Mac test every
+  number in it was in the line, but 3 of the 32 say only "afternoon", "morning" or "tonight" where a clock time was
+  said. "By 10 tomorrow", with no am or pm, isn't read as a time, so only the date shows. A task counts as overdue from
+  the next day, whatever its time. Notes made before this change show no time until "Process again" is pressed, and
+  that replaces any tasks edited or ticked off.
 - Qwen3-8B may change the day itself when it puts a Hindi or Telugu deadline into English: 7 of 24 in the test above, 5
   of them in the Telugu meeting. Most of these get no date, and the page shows the changed words as if they were said.
   Qwen3-32B's words named the right day in all 29 deadlines of runs 08–09.

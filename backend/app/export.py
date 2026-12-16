@@ -49,7 +49,8 @@ def docx(m, segments) -> bytes:
             c.text = label
         for a in items:
             row = (names.get(a.get("owner"), a.get("owner")) or "Unassigned", a.get("task"),
-                   a.get("due") or (f"As said: “{a['due_text']}”" if a.get("due_text") else ""), "Done" if a.get("done") else "Open")
+                   ", ".join(filter(None, (a.get("due"), a.get("due_time"))))
+                   or (f"As said: “{a['due_text']}”" if a.get("due_text") else ""), "Done" if a.get("done") else "Open")
             for c, v in zip(t.add_row().cells, row):
                 c.text = _clean(v)
     else:

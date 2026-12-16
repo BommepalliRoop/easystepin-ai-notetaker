@@ -226,7 +226,7 @@ def test_open_tasks_carry_over_only_within_the_same_group(db):
     ready_meeting(db, a, [a, b], title="1:1", days_ago=7, notes=notes, speaker_map={"S1": "Bea"})
     again, other = ready_meeting(db, a, [a, b], title="1:1"), ready_meeting(db, a, [a, c], title="1:1")
     prev = clients[a].get(f"/api/meetings/{again.id}").json()["previous"]
-    assert prev["open"] == [{"task": "Send budget", "owner": "Bea", "due": None}]
+    assert prev["open"] == [{"task": "Send budget", "owner": "Bea", "due": None, "due_time": None}]
     assert clients[a].get(f"/api/meetings/{other.id}").json()["previous"] is None
     assert clients[c].get(f"/api/meetings/{other.id}").json()["previous"] is None  # c never saw the a/b meeting
 
@@ -244,6 +244,28 @@ def test_word_export(db):
     assert "\u0c38\u0c2e\u0c3e\u0c35\u0c47\u0c36\u0c02 done" in text and "Go  [1:05]" in text and "Asha 1:05" in text
     assert [c.text for c in d.tables[0].rows[1].cells] == ["Asha", "Ship it", "2026-12-20", "Open"]
     assert clients[b].get(f"/api/meetings/{m.id}/export.docx").status_code == 404
+
+
+def test_a_deadlines_time_goes_wherever_its_date_does(db):
+    (a,), clients = team("time.com", 1)
+    notes = {"summary": "", "action_items": [
+        {"task": "Call the vendor", "due": "2026-12-14", "due_text": "Monday at 11:30 AM", "due_time": "11:30 AM"},
+        {"task": "Fix the login page", "due": "2026-12-18", "due_text": "by Friday"},  # saved before times were kept
+        {"task": "Send the deck", "due": None, "due_text": "Friday at 5 PM", "due_time": None}]}
+    m, later = ready_meeting(db, a, [a], days_ago=7, notes=notes), ready_meeting(db, a, [a])
+    c, url = clients[a], f"/api/meetings/{m.id}"
+    _, html, plain = integrations.render_notes_email(m, notes, "https://n/1", {})
+    for text in (html, plain, c.get(f"{url}/export.md").text):
+        assert "due 2026-12-14, 11:30 AM" in text and "deadline as said: “Friday at 5 PM”" in text
+        assert "due 2026-12-18" in text and ", None" not in text
+    rows = docx.Document(io.BytesIO(c.get(f"{url}/export.docx").content)).tables[0].rows
+    assert [r.cells[2].text for r in rows[1:]] == ["2026-12-14, 11:30 AM", "2026-12-18", "As said: “Friday at 5 PM”"]
+    assert [t["due_time"] for t in c.get("/api/action-items").json()] == ["11:30 AM", None, None]
+    assert c.get(f"/api/meetings/{later.id}").json()["previous"]["open"][0]["due_time"] == "11:30 AM"
+    # ticked off, the task keeps its time; a date picked by hand comes without one
+    task = {"was": "Call the vendor"}
+    assert c.patch(f"{url}/action-items/0", json=task | {"done": True}).json()["due_time"] == "11:30 AM"
+    assert c.patch(f"{url}/action-items/0", json=task | {"due": "2026-12-15"}).json()["due_time"] is None
 
 
 def test_answers_across_meetings_cite_the_exact_line(db, monkeypatch):
@@ -274,8 +296,9 @@ def test_answers_across_meetings_cite_the_exact_line(db, monkeypatch):
 def test_email_escapes_what_people_said(db):
     (a,), _ = team("mail.com", 1)
     m = ready_meeting(db, a, [a], title="<script>x</script>")
-    _, body, plain = integrations.render_notes_email(m, {"summary": "<b>hi</b>", "action_items": [{"task": "<i>do</i>"}]}, "https://n/1?a=1&b=2", {})
-    assert not any(t in body for t in ("<script", "<b>hi", "<i>do")) and "https://n/1?a=1&amp;b=2" in body and "/brand/logo.png" in body
+    task = {"task": "<i>do</i>", "due": "2026-12-14", "due_time": "“<u>by 5 pm</u>”"}
+    _, body, plain = integrations.render_notes_email(m, {"summary": "<b>hi</b>", "action_items": [task]}, "https://n/1?a=1&b=2", {})
+    assert not any(t in body for t in ("<script", "<b>hi", "<i>do", "<u>by")) and "by 5 pm" in body and "https://n/1?a=1&amp;b=2" in body and "/brand/logo.png" in body
 
 
 # ------------------------------------------------------------------ failure recovery

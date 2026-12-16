@@ -572,6 +572,33 @@ def test_a_time_beside_the_day_is_left_out_if_the_cited_line_agrees():
     assert [(a["due_text"], a["due"]) for a in out["action_items"]] == [(t, want) for _, t, _, want in said]
 
 
+def test_a_deadlines_time_is_kept_as_it_was_written():
+    # Wednesday 9 December. Where no line is given, the line cited has the same words. The first date is an AI's mistake
+    said = [("Monday at 11:30 AM", "2026-12-13", "11:30 AM", None), ("by 5pm tomorrow", "2026-12-10", "5pm", None),
+            ("Friday 6 p.m.", "2026-12-11", "6 p.m.", None), ("At 10:30 on Friday", "2026-12-11", "10:30", None),
+            ("10-11 am tomorrow", "2026-12-10", "10-11 am", None), ("EOD today", "2026-12-09", "EOD", None),
+            ("Friday evening, 5 o'clock", "2026-12-11", "evening, 5 o'clock", None),
+            ("9 PM tonight", "2026-12-09", "9 PM", None), ("Tonight at 9 PM", "2026-12-09", "9 PM", None),
+            ("कल शाम 5 बजे तक", "2026-12-10", "शाम 5 बजे", None),
+            ("ఈ రోజు రాత్రి 9 గంటలకి", "2026-12-09", "రాత్రి 9 గంటలకి", None),
+            # words that don't give that date are shown whole: a time alone would make it look more certain than it is
+            ("by 5 pm", "2026-12-09", "“by 5 pm”", None),
+            ("next Friday at 5 pm", "2026-12-18", "“next Friday at 5 pm”", None),
+            ("EOD today", "2026-12-10", "“EOD today”", "Login page fix चल रहा है, कल EOD तक हो जाएगा।"),
+            # and so are those that can't be cut to one time
+            ("tonight", "2026-12-09", "“tonight”", None),
+            ("5 pm tomorrow evening", "2026-12-10", "“5 pm tomorrow evening”", None),
+            ("end of the day Friday", "2026-12-11", "“end of the day Friday”", None),
+            # no time said, or no date to put it beside
+            ("Friday", "2026-12-11", None, None), ("next Friday", "2026-12-18", None, None),
+            ("Friday at 5 PM", "2026-12-16", None, "నేను రేపు సాయంత్రం 5 గంటలకల్లా పంపిస్తాను.")]
+    raw = {"action_items": [{"task": f"Do task {i}", "owner": None, "due": due, "due_text": t, "refs": [i]}
+                            for i, (t, due, _, _) in enumerate(said)]}
+    lines = {i: line or t for i, (t, _, _, line) in enumerate(said)}
+    out, _ = notes.validate(raw, lines, set(), {}, [], date(2026, 12, 9), False)
+    assert [(a["due_text"], a["due_time"]) for a in out["action_items"]] == [(t, want) for t, _, want, _ in said]
+
+
 def test_a_longer_deadline_is_only_checked_in_hindi_and_telugu_too():
     # "Next Monday" must be a Monday, or no date is shown. "कलेक्शन" (collection) only starts like "कल" (tomorrow).
     # "The Friday before" is before something else, and "पहले सोमवार" is "the first Monday", of some month

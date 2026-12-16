@@ -272,6 +272,21 @@ def _fix_due(due: date | None, said: str | None, meeting: date, lines: str) -> d
     return None if due and len(named) == 1 and due.weekday() != named[0] else due
 
 
+def _due_time(due: date, said: str | None, meeting: date) -> str | None:
+    """The time to show beside a deadline's date, as its words have it: "11:30 AM" for "Monday at 11:30 AM". All the
+    words, in quotes, if they don't give that date themselves (“by 5 pm”) or can't be cut to one time (“tonight”)."""
+    text = _in_english(said or "")
+    day = _without(_TIME, text)
+    if day == text:
+        return None
+    flat = re.sub(rf"(?i:tonight)|(?!{CHAR}).", lambda m: " " * len(m[0]), said)  # as long as `said`, to cut it there
+    times = [said[slice(*m.span())] for m in re.finditer(rf"(?i)(?<!\S)(?:{_TIME})(?: +(?:{_TIME}))*(?!\S)", flat)]
+    if _date_of(day, meeting) != due or len(times) != 1:
+        return f"“{said}”"
+    time = re.sub(r"(?i)^at ", "", times[0])
+    return time + "." * time.lower().endswith(".m")  # the full stop after "6 p.m" went with the punctuation
+
+
 _MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
            "november", "december")
 _MON = (r"(?-i:(?:January|February|March|April|May|June|July|August|September|October|November|December)\b"
@@ -384,6 +399,7 @@ def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_
                     if not ok or fixed != d:
                         it["due"] = fixed.isoformat() if fixed else None
                         report["bad_due"] += 1
+                    it["due_time"] = fixed and _due_time(fixed, it.get("due_text"), meeting_date)
             kept.append(it)
         if key == "open_questions":  # the prompt's limit, for the whole meeting: 8 parts gave 24. Later ones are
             kept = kept[-5:]         # likelier to be still open at the end.

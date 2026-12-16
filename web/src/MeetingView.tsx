@@ -10,7 +10,7 @@ import Ribbon, { color, type Pin, type Seg } from "./Ribbon";
 
 type Item = { text: string; refs: number[]; confidence?: string };
 type Action = { task: string; owner: string | null; due: string | null; due_text: string | null; refs: number[];
-  confidence?: string; done?: boolean };
+  due_time?: string | null; confidence?: string; done?: boolean };
 type Notes = { title: string; summary: string; key_points: Item[]; decisions: Item[]; action_items: Action[];
   open_questions: Item[]; language?: string };
 type Meeting = { id: number; title: string; started_at: string; duration_s: number; status: string; platform: string;
@@ -18,7 +18,7 @@ type Meeting = { id: number; title: string; started_at: string; duration_s: numb
   role: "owner" | "editor" | "viewer"; notes: Notes | null; speaker_map: Record<string, string>; segments: Seg[];
   participants: { email: string; name: string }[]; access?: { email: string; role: string }[]; error: string | null;
   quality: { dropped: number; low_support: number } | null; escalated: boolean; has_audio: boolean; unclear: boolean;
-  previous: { id: number; title: string; started_at: string; open: { task: string; owner: string; due: string | null }[] } | null;
+  previous: { id: number; title: string; started_at: string; open: { task: string; owner: string; due: string | null; due_time: string | null }[] } | null;
   uninvited?: { name: string; suggest: string | null }[]; email_error?: string | null;
   my_tasks: number[]; transcript_purged: boolean; consent: { method: string; by?: string } | null };
 
@@ -275,7 +275,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
         <div className="carry noprint">
           <h2>Still open from last time</h2>
           <ul>{m.previous.open.map((t, i) => (
-            <li key={i}>{t.task} <span className="tmeta"><b>{t.owner || "Unassigned"}</b>{t.due && <Due due={t.due} />}</span></li>
+            <li key={i}>{t.task} <span className="tmeta"><b>{t.owner || "Unassigned"}</b>{t.due && <Due due={t.due} time={t.due_time} />}</span></li>
           ))}</ul>
           <A to={`/meetings/${m.previous.id}`}>Open the {fmtDate(m.previous.started_at)} meeting to tick these off</A>
         </div>
@@ -305,7 +305,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
                       <div><span className={`ttext ${a.confidence === "low" ? "low" : ""}`}>{a.task}</span><Refs refs={a.refs} /><Low c={a.confidence} /></div>
                       <div className="tmeta">
                         <span>{a.owner && speakers.includes(a.owner) && <span className="dot" style={{ background: color(a.owner) }} />}<b>{name(a.owner)}</b></span>
-                        {a.due ? <Due due={a.due} done={a.done} /> : a.due_text && <span>Deadline as said: “{a.due_text}”</span>}
+                        {a.due ? <Due due={a.due} time={(m.notes?.action_items[i] ?? a).due_time} done={a.done} /> : a.due_text && <span>Deadline as said: “{a.due_text}”</span>}
                         {canEdit && !translated && <button id={`edit${i}`} className="link noprint" onClick={() => setEditing(i)} aria-label={`Edit “${a.task}”`}>Edit</button>}
                       </div>
                     </div>

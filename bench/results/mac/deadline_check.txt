@@ -8,6 +8,7 @@
     None, want 2026-12-14: 'Tuesday at 2 PM' for 'సరే. నేను సోమవారం మధ్యాహ్నం 2 గంటలకి ప్రింట్ వెండర్\u200cకి ఫోన్ చేస్తాను.'
     None, want 2026-12-10: 'Friday at 5 PM' for 'నేను రవి. నేను రేపు సాయంత్రం 5 గంటలకల్లా క్లయింట్\u200cకి ఇన్వాయిస్ పంపిస్తాను.'
     None, want 2026-12-11: 'Thursday at 11 AM' for 'నేను మీరా. నేను శుక్రవారం ఉదయం 11 గంటలలోపు డిజైన్ ఫైల్స్ అప్\u200cలోడ్ చేస్తాను.'
+  32 show a time beside the date, 4 of them all the words, in quotes; in 32 every number is in the line cited: 5 PM, end of day, 11:30 AM, noon, EOD, 6 p.m., close of business, 5 PM, 11 AM, 2 PM, 9 PM, 11 AM, 9 PM, 5 PM, 11 AM, 2 PM, “EOD today”, 5 PM, end of day, 11:30 AM, noon, EOD, 6 p.m., close of business, afternoon, “tonight”, morning, 9 PM, “5 PM the next day”, 11 AM, 2 PM, “EOD the next day”
   the model's words name another day than was said: 0 of 16 in English, 1 of 8 in Hindi, 5 of 8 in Telugu, 1 of 8 in Hindi, Telugu and English
 22 deadlines without a time
   as the model gave them       5 right,  0 no date, 17 wrong
