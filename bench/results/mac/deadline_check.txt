@@ -1,0 +1,16 @@
+40 deadlines with a time
+  as the model gave them      22 right,  0 no date, 18 wrong
+  after the check in d8f4fca  21 right, 18 no date,  1 wrong
+  after the check now         34 right,  6 no date,  0 wrong
+    None, want 2026-12-14: 'Wednesday at 2 PM' for 'సరే. నేను సోమవారం మధ్యాహ్నం 2 గంటలకి ప్రింట్ వెండర్\u200cకి ఫోన్ చేస్తాను.'
+    None, want 2026-12-10: 'Friday at 5 PM' for 'నేను రవి. నేను రేపు సాయంత్రం 5 గంటలకల్లా క్లయింట్\u200cకి ఇన్వాయిస్ పంపిస్తాను.'
+    None, want 2026-12-10: 'Friday evening' for 'मैं रवि। मैं कल शाम 5 बजे तक क्लाइंट को इनवॉइस भेज दूँगा।'
+    None, want 2026-12-14: 'Tuesday at 2 PM' for 'సరే. నేను సోమవారం మధ్యాహ్నం 2 గంటలకి ప్రింట్ వెండర్\u200cకి ఫోన్ చేస్తాను.'
+    None, want 2026-12-10: 'Friday at 5 PM' for 'నేను రవి. నేను రేపు సాయంత్రం 5 గంటలకల్లా క్లయింట్\u200cకి ఇన్వాయిస్ పంపిస్తాను.'
+    None, want 2026-12-11: 'Thursday at 11 AM' for 'నేను మీరా. నేను శుక్రవారం ఉదయం 11 గంటలలోపు డిజైన్ ఫైల్స్ అప్\u200cలోడ్ చేస్తాను.'
+  the model's words name another day than was said: 0 of 16 in English, 1 of 8 in Hindi, 5 of 8 in Telugu, 1 of 8 in Hindi, Telugu and English
+22 deadlines without a time
+  as the model gave them       5 right,  0 no date, 17 wrong
+  after the check in d8f4fca  22 right,  0 no date,  0 wrong
+  after the check now         22 right,  0 no date,  0 wrong
+  the model's words name another day than was said: 0 of 6 in Hindi, 0 of 6 in Telugu, 0 of 6 in Telugu and English, 0 of 4 in Hindi and English

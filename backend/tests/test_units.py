@@ -532,6 +532,46 @@ def test_hindi_and_telugu_deadlines_get_their_date():
     assert [(a["due_text"], a["due"]) for a in out["action_items"]] == phrases
 
 
+def test_a_time_beside_the_day_is_left_out_if_the_cited_line_agrees():
+    # Words Qwen3-8B on the Mac wrote (15 December) for made-up meetings on Wednesday 9 December, and a wrong date each
+    # ("2026-12,12-09" is what it wrote)
+    said = [("I'll call the vendor on Monday at 11:30 AM.", "Monday at 11:30 AM", "2026-12-13", "2026-12-14"),
+            ("I'll upload them by end of day Friday.", "end of day Friday", "2026-12-10", "2026-12-11"),
+            ("I'll fix the login page by Friday 6 p.m.", "Friday 6 p.m.", "2026-12-10", "2026-12-11"),
+            ("I'll reply by close of business on Monday.", "close of business on Monday", "2026-12-13", "2026-12-14"),
+            ("I'll also finish the test report by noon tomorrow.", "noon tomorrow", "2026-12-16", "2026-12-10"),
+            ("And I'll share the budget sheet by EOD today.", "EOD today", "2026-12-10", "2026-12-09"),
+            ("मैं सोमवार दोपहर 2 बजे तक फ़ोन कर लूँगी।", "2 PM on Monday", "2026-12-13", "2026-12-14"),
+            ("నేను ఈ రోజు రాత్రి 9 గంటలకి సరిచేస్తాను.", "Tonight at 9 PM", "2026-12,12-09", "2026-12-09"),
+            # the same in the line's own words, which Qwen3-32B kept for Hindi, and times written in other ways
+            ("मैं कल शाम 5 बजे तक भेज दूँगा।", "कल शाम 5 बजे तक", "2026-12-16", "2026-12-10"),
+            ("రేపు సాయంత్రం ఐదు గంటలకల్లా పంపిస్తాను.", "రేపు సాయంత్రం ఐదు గంటలకల్లా", "2026-12-16", "2026-12-10"),
+            ("I'll send it by 5pm tomorrow.", "by 5pm tomorrow", "2026-12-16", "2026-12-10"),
+            ("Let's say Friday at 10:30.", "Friday at 10:30", "2026-12-10", "2026-12-11"),
+            # the AI changed the day: tomorrow became Friday, then today. Never a date made from that
+            ("నేను రేపు సాయంత్రం 5 గంటలకల్లా పంపిస్తాను.", "Friday at 5 PM", "2026-12-16", None),
+            ("मैं कल शाम 5 बजे तक भेज दूँगा।", "Friday evening", "2026-12-10", None),
+            ("Login page fix चल रहा है, कल EOD तक हो जाएगा।", "EOD today", "2026-12-10", "2026-12-10"),
+            # nor from "the day after tomorrow" made into "tomorrow"
+            ("मैं परसों शाम 5 बजे तक भेज दूँगा।", "tomorrow at 5 PM", "2026-12-11", "2026-12-11"),
+            ("By the day after tomorrow at 5 pm.", "tomorrow at 5 PM", "2026-12-11", "2026-12-11"),
+            ("मैं कल रात तक भेज दूँगा।", "tonight", "2026-12-10", "2026-12-10"),
+            # tomorrow is Thursday, so this is the day that was said
+            ("నేను రేపు సాయంత్రం 5 గంటలకల్లా పంపిస్తాను.", "Thursday at 5 PM", "2026-12-16", "2026-12-10"),
+            # the line names no day: "evening" is still left out, a clock time and "tonight" aren't
+            ("Yes, I'll do that.", "Friday evening", "2026-12-18", "2026-12-11"),
+            ("Yes, I'll do that.", "Friday at 5 PM", "2026-12-18", "2026-12-18"),
+            ("Yes, I'll do that.", "tonight", "2026-12-10", "2026-12-10"),
+            # a number with no time to it is a date
+            ("By Friday 18.", "by Friday 18", "2026-12-18", "2026-12-18"),
+            ("By Friday the 18th at 5 pm.", "Friday the 18th at 5 pm", "2026-12-18", "2026-12-18")]
+    raw = {"action_items": [{"task": f"Do task {i}", "owner": None, "due": due, "due_text": t, "refs": [i]}
+                            for i, (_, t, due, _) in enumerate(said)]}
+    lines = {i: line for i, (line, *_) in enumerate(said)}
+    out, _ = notes.validate(raw, lines, set(), {}, [], date(2026, 12, 9), False)
+    assert [(a["due_text"], a["due"]) for a in out["action_items"]] == [(t, want) for _, t, _, want in said]
+
+
 def test_a_longer_deadline_is_only_checked_in_hindi_and_telugu_too():
     # "Next Monday" must be a Monday, or no date is shown. "कलेक्शन" (collection) only starts like "कल" (tomorrow).
     # "The Friday before" is before something else, and "पहले सोमवार" is "the first Monday", of some month

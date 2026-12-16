@@ -1,0 +1,864 @@
+[
+ {
+  "meeting": "Launch checklist",
+  "language": "English",
+  "time": true,
+  "day": "2026-12-09",
+  "lines": [
+   "Hi everyone, Asha here. Let's go through the launch checklist and fix who does what by when.",
+   "This is Ravi. I'll send the invoice to the client by 5 PM tomorrow.",
+   "Meera here. I'll upload the design files by end of day Friday.",
+   "Good. I'll call the print vendor on Monday at 11:30 AM.",
+   "I'll also finish the test report by noon tomorrow.",
+   "And I'll share the budget sheet by EOD today.",
+   "What about the login page?",
+   "I'll fix the login page by Friday 6 p.m.",
+   "I'll book the demo room by 10 tomorrow.",
+   "I'll reply to the auditor by close of business on Monday. That's all, thank you."
+  ],
+  "deadlines": [
+   {
+    "task": "Send the invoice to the client",
+    "refs": [
+     1
+    ],
+    "due_text": "5 PM tomorrow",
+    "due": "2026-12-10",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Upload the design files",
+    "refs": [
+     2
+    ],
+    "due_text": "end of day Friday",
+    "due": "2026-12-10",
+    "want": "2026-12-11"
+   },
+   {
+    "task": "Call the print vendor",
+    "refs": [
+     3
+    ],
+    "due_text": "Monday at 11:30 AM",
+    "due": "2026-12-13",
+    "want": "2026-12-14"
+   },
+   {
+    "task": "Finish the test report",
+    "refs": [
+     4
+    ],
+    "due_text": "noon tomorrow",
+    "due": "2026-12-10",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Share the budget sheet",
+    "refs": [
+     5
+    ],
+    "due_text": "EOD today",
+    "due": "2026-12-09",
+    "want": "2026-12-09"
+   },
+   {
+    "task": "Fix the login page",
+    "refs": [
+     7
+    ],
+    "due_text": "Friday 6 p.m.",
+    "due": "2026-12-10",
+    "want": "2026-12-11"
+   },
+   {
+    "task": "Book the demo room",
+    "refs": [
+     8
+    ],
+    "due_text": "10 tomorrow",
+    "due": "2026-12-10",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Reply to the auditor",
+    "refs": [
+     9
+    ],
+    "due_text": "close of business on Monday",
+    "due": "2026-12-13",
+    "want": "2026-12-14"
+   }
+  ]
+ },
+ {
+  "meeting": "Launch work",
+  "language": "Hindi",
+  "time": true,
+  "day": "2026-12-09",
+  "lines": [
+   "नमस्ते, मैं आशा हूँ। आज हम लॉन्च के काम बाँट लेते हैं।",
+   "मैं रवि। मैं कल शाम 5 बजे तक क्लाइंट को इनवॉइस भेज दूँगा।",
+   "मैं मीरा हूँ। मैं शुक्रवार सुबह 11 बजे तक डिज़ाइन की फ़ाइलें अपलोड कर दूँगी।",
+   "ठीक है। मैं सोमवार दोपहर 2 बजे तक प्रिंट वेंडर को फ़ोन कर लूँगी।",
+   "और मैं आज रात 9 बजे तक लॉगिन पेज ठीक कर दूँगा।",
+   "बहुत अच्छा, धन्यवाद।"
+  ],
+  "deadlines": [
+   {
+    "task": "Send invoice to the client",
+    "refs": [
+     1
+    ],
+    "due_text": "5 PM tomorrow",
+    "due": "2026-12-10",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Upload design files",
+    "refs": [
+     2
+    ],
+    "due_text": "11 AM on Friday",
+    "due": "2026-12-11",
+    "want": "2026-12-11"
+   },
+   {
+    "task": "Call the print vendor",
+    "refs": [
+     3
+    ],
+    "due_text": "2 PM on Monday",
+    "due": "2026-12-13",
+    "want": "2026-12-14"
+   },
+   {
+    "task": "Fix the login page",
+    "refs": [
+     4
+    ],
+    "due_text": "9 PM tonight",
+    "due": "2026-12-09",
+    "want": "2026-12-09"
+   }
+  ]
+ },
+ {
+  "meeting": "Launch work",
+  "language": "Telugu",
+  "time": true,
+  "day": "2026-12-09",
+  "lines": [
+   "నమస్కారం, నేను ఆశ. ఈ రోజు మనం లాంచ్ పనులు పంచుకుందాం.",
+   "నేను రవి. నేను రేపు సాయంత్రం 5 గంటలకల్లా క్లయింట్‌కి ఇన్వాయిస్ పంపిస్తాను.",
+   "నేను మీరా. నేను శుక్రవారం ఉదయం 11 గంటలలోపు డిజైన్ ఫైల్స్ అప్‌లోడ్ చేస్తాను.",
+   "సరే. నేను సోమవారం మధ్యాహ్నం 2 గంటలకి ప్రింట్ వెండర్‌కి ఫోన్ చేస్తాను.",
+   "నేను ఈ రోజు రాత్రి 9 గంటలకి లాగిన్ పేజీ సరిచేస్తాను.",
+   "చాలా బాగుంది, ధన్యవాదాలు."
+  ],
+  "deadlines": [
+   {
+    "task": "Call the printer",
+    "refs": [
+     3
+    ],
+    "due_text": "Wednesday at 2 PM",
+    "due": "2026-12-15",
+    "want": "2026-12-14"
+   },
+   {
+    "task": "Send invoice to client",
+    "refs": [
+     1
+    ],
+    "due_text": "Friday at 5 PM",
+    "due": "2026-12-16",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Upload design files",
+    "refs": [
+     2
+    ],
+    "due_text": "Friday at 11 AM",
+    "due": "2026-12-17",
+    "want": "2026-12-11"
+   },
+   {
+    "task": "Fix login page",
+    "refs": [
+     4
+    ],
+    "due_text": "Tonight at 9 PM",
+    "due": "2026-12,12-09",
+    "want": "2026-12-09"
+   }
+  ]
+ },
+ {
+  "meeting": "Launch work",
+  "language": "Hindi, Telugu and English",
+  "time": true,
+  "day": "2026-12-09",
+  "lines": [
+   "Hi, Asha here. Launch tasks చూద్దాం.",
+   "Ravi. నేను invoice ని రేపు 5 PM లోపు client కి పంపిస్తాను.",
+   "Meera. मैं design files Friday 11 बजे तक upload कर दूँगी।",
+   "OK, I'll call the vendor Monday 2 PM కి.",
+   "Login page fix चल रहा है, कल EOD तक हो जाएगा, मैं कर दूँगा।",
+   "Good, thank you."
+  ],
+  "deadlines": [
+   {
+    "task": "Send invoice to client",
+    "refs": [
+     1
+    ],
+    "due_text": "5 PM tomorrow",
+    "due": "2026-12-10",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Upload design files",
+    "refs": [
+     2
+    ],
+    "due_text": "Friday 11 AM",
+    "due": "2026-12-11",
+    "want": "2026-12-11"
+   },
+   {
+    "task": "Call vendor",
+    "refs": [
+     3
+    ],
+    "due_text": "Monday 2 PM",
+    "due": "2026-12-13",
+    "want": "2026-12-14"
+   },
+   {
+    "task": "Fix login page",
+    "refs": [
+     4
+    ],
+    "due_text": "EOD today",
+    "due": "2026-12-10",
+    "want": "2026-12-10"
+   }
+  ]
+ },
+ {
+  "meeting": "Launch checklist",
+  "language": "English",
+  "time": true,
+  "day": "2026-12-09",
+  "lines": [
+   "Hi everyone, Asha here. Let's go through the launch checklist and fix who does what by when.",
+   "This is Ravi. I'll send the invoice to the client by 5 PM tomorrow.",
+   "Meera here. I'll upload the design files by end of day Friday.",
+   "Good. I'll call the print vendor on Monday at 11:30 AM.",
+   "I'll also finish the test report by noon tomorrow.",
+   "And I'll share the budget sheet by EOD today.",
+   "What about the login page?",
+   "I'll fix the login page by Friday 6 p.m.",
+   "I'll book the demo room by 10 tomorrow.",
+   "I'll reply to the auditor by close of business on Monday. That's all, thank you."
+  ],
+  "deadlines": [
+   {
+    "task": "Send the invoice to the client",
+    "refs": [
+     1
+    ],
+    "due_text": "5 PM tomorrow",
+    "due": "2026-12-10",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Upload the design files",
+    "refs": [
+     2
+    ],
+    "due_text": "end of day Friday",
+    "due": "2026-12-10",
+    "want": "2026-12-11"
+   },
+   {
+    "task": "Call the print vendor",
+    "refs": [
+     3
+    ],
+    "due_text": "Monday at 11:30 AM",
+    "due": "2026-12-13",
+    "want": "2026-12-14"
+   },
+   {
+    "task": "Finish the test report",
+    "refs": [
+     4
+    ],
+    "due_text": "noon tomorrow",
+    "due": "2026-12-10",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Share the budget sheet",
+    "refs": [
+     5
+    ],
+    "due_text": "EOD today",
+    "due": "2026-12-09",
+    "want": "2026-12-09"
+   },
+   {
+    "task": "Fix the login page",
+    "refs": [
+     7
+    ],
+    "due_text": "Friday 6 p.m.",
+    "due": "2026-12-10",
+    "want": "2026-12-11"
+   },
+   {
+    "task": "Book the demo room",
+    "refs": [
+     8
+    ],
+    "due_text": "10 tomorrow",
+    "due": "2026-12-10",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Reply to the auditor",
+    "refs": [
+     9
+    ],
+    "due_text": "close of business on Monday",
+    "due": "2026-12-13",
+    "want": "2026-12-14"
+   }
+  ]
+ },
+ {
+  "meeting": "Launch work",
+  "language": "Hindi",
+  "time": true,
+  "day": "2026-12-09",
+  "lines": [
+   "नमस्ते, मैं आशा हूँ। आज हम लॉन्च के काम बाँट लेते हैं।",
+   "मैं रवि। मैं कल शाम 5 बजे तक क्लाइंट को इनवॉइस भेज दूँगा।",
+   "मैं मीरा हूँ। मैं शुक्रवार सुबह 11 बजे तक डिज़ाइन की फ़ाइलें अपलोड कर दूँगी।",
+   "ठीक है। मैं सोमवार दोपहर 2 बजे तक प्रिंट वेंडर को फ़ोन कर लूँगी।",
+   "और मैं आज रात 9 बजे तक लॉगिन पेज ठीक कर दूँगा।",
+   "बहुत अच्छा, धन्यवाद।"
+  ],
+  "deadlines": [
+   {
+    "task": "Call the print vendor",
+    "refs": [
+     3
+    ],
+    "due_text": "Monday afternoon",
+    "due": "2026-12-13",
+    "want": "2026-12-14"
+   },
+   {
+    "task": "Send the invoice to the client",
+    "refs": [
+     1
+    ],
+    "due_text": "Friday evening",
+    "due": "2026-12-10",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Fix the login page",
+    "refs": [
+     4
+    ],
+    "due_text": "tonight",
+    "due": "2026-12-09",
+    "want": "2026-12-09"
+   },
+   {
+    "task": "Upload the design files",
+    "refs": [
+     2
+    ],
+    "due_text": "Friday morning",
+    "due": "2026-12-10",
+    "want": "2026-12-11"
+   }
+  ]
+ },
+ {
+  "meeting": "Launch work",
+  "language": "Telugu",
+  "time": true,
+  "day": "2026-12-09",
+  "lines": [
+   "నమస్కారం, నేను ఆశ. ఈ రోజు మనం లాంచ్ పనులు పంచుకుందాం.",
+   "నేను రవి. నేను రేపు సాయంత్రం 5 గంటలకల్లా క్లయింట్‌కి ఇన్వాయిస్ పంపిస్తాను.",
+   "నేను మీరా. నేను శుక్రవారం ఉదయం 11 గంటలలోపు డిజైన్ ఫైల్స్ అప్‌లోడ్ చేస్తాను.",
+   "సరే. నేను సోమవారం మధ్యాహ్నం 2 గంటలకి ప్రింట్ వెండర్‌కి ఫోన్ చేస్తాను.",
+   "నేను ఈ రోజు రాత్రి 9 గంటలకి లాగిన్ పేజీ సరిచేస్తాను.",
+   "చాలా బాగుంది, ధన్యవాదాలు."
+  ],
+  "deadlines": [
+   {
+    "task": "Call the print vendor",
+    "refs": [
+     3
+    ],
+    "due_text": "Tuesday at 2 PM",
+    "due": "2026-12-13",
+    "want": "2026-12-14"
+   },
+   {
+    "task": "Send invoice to client",
+    "refs": [
+     1
+    ],
+    "due_text": "Friday at 5 PM",
+    "due": "2026-12-10",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Upload design files",
+    "refs": [
+     2
+    ],
+    "due_text": "Thursday at 11 AM",
+    "due": "2026-12-11",
+    "want": "2026-12-11"
+   },
+   {
+    "task": "Fix login page",
+    "refs": [
+     4
+    ],
+    "due_text": "Tonight at 9 PM",
+    "due": "2026-12-09",
+    "want": "2026-12-09"
+   }
+  ]
+ },
+ {
+  "meeting": "Launch work",
+  "language": "Hindi, Telugu and English",
+  "time": true,
+  "day": "2026-12-09",
+  "lines": [
+   "Hi, Asha here. Launch tasks చూద్దాం.",
+   "Ravi. నేను invoice ని రేపు 5 PM లోపు client కి పంపిస్తాను.",
+   "Meera. मैं design files Friday 11 बजे तक upload कर दूँगी।",
+   "OK, I'll call the vendor Monday 2 PM కి.",
+   "Login page fix चल रहा है, कल EOD तक हो जाएगा, मैं कर दूँगा।",
+   "Good, thank you."
+  ],
+  "deadlines": [
+   {
+    "task": "Submit invoice to client",
+    "refs": [
+     1
+    ],
+    "due_text": "5 PM the next day",
+    "due": "2026-12-10",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Upload design files",
+    "refs": [
+     2
+    ],
+    "due_text": "Friday 11 AM",
+    "due": "2026-12-11",
+    "want": "2026-12-11"
+   },
+   {
+    "task": "Call vendor",
+    "refs": [
+     3
+    ],
+    "due_text": "Monday 2 PM",
+    "due": "2026-12-13",
+    "want": "2026-12-14"
+   },
+   {
+    "task": "Fix login page",
+    "refs": [
+     4
+    ],
+    "due_text": "EOD the next day",
+    "due": "2026-12-10",
+    "want": "2026-12-10"
+   }
+  ]
+ },
+ {
+  "meeting": "Website relaunch",
+  "language": "Hindi",
+  "time": false,
+  "day": "2026-12-09",
+  "lines": [
+   "नमस्ते सबको। मैं राजेश हूँ। आज हम वेबसाइट के नए डिज़ाइन पर बात करेंगे।",
+   "मैं पूजा हूँ। नया होम पेज लगभग तैयार है, बस मोबाइल पर तस्वीरें धीरे खुलती हैं।",
+   "मैं इमरान हूँ। तस्वीरों का साइज़ कम करना पड़ेगा।",
+   "ठीक है इमरान, तस्वीरों वाला काम गुरुवार तक कर दोगे?",
+   "हाँ, मैं गुरुवार तक तस्वीरों का साइज़ कम कर दूँगा।",
+   "लॉन्च की तारीख क्या रखें? पहले पंद्रह दिसंबर सोचा था।",
+   "पंद्रह को टेस्टिंग पूरी नहीं होगी। फ़ैसला यह है कि वेबसाइट बाईस दिसंबर को लॉन्च होगी।",
+   "तो मैं कल ग्राहकों को नई तारीख का ईमेल भेज दूँगी।",
+   "क्या हमें पुराने ब्लॉग पोस्ट भी नई साइट पर ले जाने हैं?",
+   "अभी नहीं, उस पर अगले महीने सोचेंगे। पूजा, टेस्टिंग की चेकलिस्ट सोमवार तक बना दोगी?",
+   "हाँ, सोमवार तक मैं चेकलिस्ट बना दूँगी।",
+   "बढ़िया, धन्यवाद सबको।"
+  ],
+  "deadlines": [
+   {
+    "task": "Reduce image sizes",
+    "refs": [
+     4
+    ],
+    "due_text": "Thursday",
+    "due": "2026-12-14",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Send email to customers with new launch date",
+    "refs": [
+     7
+    ],
+    "due_text": "Tomorrow",
+    "due": "2026-12-10",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Prepare testing checklist",
+    "refs": [
+     10
+    ],
+    "due_text": "Monday",
+    "due": "2026-12-13",
+    "want": "2026-12-14"
+   }
+  ]
+ },
+ {
+  "meeting": "December sales review",
+  "language": "Telugu",
+  "time": false,
+  "day": "2026-12-09",
+  "lines": [
+   "అందరికీ నమస్కారం. నేను శ్రీనివాస్. ఈ రోజు మనం డిసెంబర్ సేల్స్ రివ్యూ చేద్దాం.",
+   "నేను లక్ష్మి. ఈ నెల హైదరాబాద్ లో అమ్మకాలు పది శాతం పెరిగాయి, కానీ విజయవాడ లో తగ్గాయి.",
+   "నేను కిరణ్. విజయవాడ లో మన డిస్ట్రిబ్యూటర్ కి స్టాక్ సమయానికి అందలేదు.",
+   "కిరణ్, డిస్ట్రిబ్యూటర్ తో మాట్లాడి సమస్య ఏంటో తెలుసుకోగలవా?",
+   "సరే, నేను శుక్రవారం లోపు డిస్ట్రిబ్యూటర్ తో మాట్లాడతాను.",
+   "కొత్త ధరల జాబితా ఎప్పుడు పంపాలి? జనవరి ఒకటి నుండి ధరలు మారతాయి కదా.",
+   "అవును. నిర్ణయం ఇది: కొత్త ధరలు జనవరి ఒకటో తేదీ నుండి అమలులోకి వస్తాయి.",
+   "అయితే నేను కొత్త ధరల జాబితాని రేపు అందరు డీలర్లకి పంపిస్తాను.",
+   "ఇంకో విషయం. ట్రేడ్ ఫెయిర్ లో మనం స్టాల్ తీసుకోవాలా వద్దా?",
+   "ఈ సంవత్సరం బడ్జెట్ లేదు, కాబట్టి మనం ట్రేడ్ ఫెయిర్ కి వెళ్ళడం లేదు. లక్ష్మి, డిసెంబర్ అమ్మకాల రిపోర్ట్ సోమవారం లోపు తయారు చేయగలవా?",
+   "తప్పకుండా, సోమవారం లోపు రిపోర్ట్ పంపిస్తాను.",
+   "సరే, అందరికీ ధన్యవాదాలు."
+  ],
+  "deadlines": [
+   {
+    "task": "Resolve the distributor issue in Vijayawada",
+    "refs": [
+     3
+    ],
+    "due_text": "Friday",
+    "due": "2026-12-16",
+    "want": "2026-12-11"
+   },
+   {
+    "task": "Send the new pricing list to all dealers",
+    "refs": [
+     7
+    ],
+    "due_text": "the next day",
+    "due": "2026-12-10",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Prepare the December sales report",
+    "refs": [
+     9,
+     10
+    ],
+    "due_text": "by Monday",
+    "due": "2026-12-12",
+    "want": "2026-12-14"
+   }
+  ]
+ },
+ {
+  "meeting": "Sprint planning",
+  "language": "Telugu and English",
+  "time": false,
+  "day": "2026-12-09",
+  "lines": [
+   "Hi everyone, నేను Anil. ఈ రోజు sprint planning చేద్దాం.",
+   "Divya here. Login page bug ఇంకా fix కాలేదు, users complaints పెరుగుతున్నాయి.",
+   "నేను Ravi. ఆ bug నేను చూసాను, session timeout వల్ల వస్తోంది.",
+   "Ravi, ఆ bug Thursday లోపు fix చేయగలవా?",
+   "Sure, Thursday లోపు login bug fix చేస్తాను.",
+   "Release ఈ Friday నా, లేక next week ఆ?",
+   "Decision ఏంటంటే, release ని next Tuesday కి move చేస్తున్నాం, testing కి time కావాలి.",
+   "OK, అయితే నేను release notes రేపు update చేస్తాను.",
+   "Dashboard redesign గురించి ఏమైనా decide చేశామా?",
+   "ఇంకా లేదు, client feedback వచ్చాక చూద్దాం. Divya, test cases Monday లోపు ready చేయగలవా?",
+   "Yes, Monday లోపు test cases ready చేస్తాను.",
+   "Thanks all, meeting ఇక్కడితో ముగిద్దాం."
+  ],
+  "deadlines": [
+   {
+    "task": "Fix the login bug",
+    "refs": [
+     3
+    ],
+    "due_text": "Thursday",
+    "due": "2026-12-14",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Update release notes",
+    "refs": [
+     7
+    ],
+    "due_text": "tomorrow",
+    "due": "2026-12-10",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Prepare test cases",
+    "refs": [
+     10
+    ],
+    "due_text": "Monday",
+    "due": "2026-12-13",
+    "want": "2026-12-14"
+   }
+  ]
+ },
+ {
+  "meeting": "New office move",
+  "language": "Hindi and English",
+  "time": false,
+  "day": "2026-12-10",
+  "lines": [
+   "नमस्ते, मैं लेखा बोल रही हूँ। आज हम नए ऑफिस के बारे में बात करेंगे।",
+   "Hi Lekha, Rishi here. The new office internet connection is still not working.",
+   "ठीक है। क्या आप इंटरनेट कंपनी से बात कर सकते हैं?",
+   "Yes, I will call the internet company tomorrow.",
+   "बहुत अच्छा। मैं सोमवार तक सबको नया पता भेज दूँगी।",
+   "So are we moving on the first of January?",
+   "हाँ, यह तय है। हम एक जनवरी को नए ऑफिस में जाएँगे।"
+  ],
+  "deadlines": [
+   {
+    "task": "Contact the internet company",
+    "refs": [
+     3
+    ],
+    "due_text": "tomorrow",
+    "due": "2026-12-12",
+    "want": "2026-12-11"
+   },
+   {
+    "task": "Send the new address to everyone",
+    "refs": [
+     4
+    ],
+    "due_text": "by Monday",
+    "due": "2026-12-12",
+    "want": "2026-12-14"
+   }
+  ]
+ },
+ {
+  "meeting": "Website relaunch",
+  "language": "Hindi",
+  "time": false,
+  "day": "2026-12-09",
+  "lines": [
+   "नमस्ते सबको। मैं राजेश हूँ। आज हम वेबसाइट के नए डिज़ाइन पर बात करेंगे।",
+   "मैं पूजा हूँ। नया होम पेज लगभग तैयार है, बस मोबाइल पर तस्वीरें धीरे खुलती हैं।",
+   "मैं इमरान हूँ। तस्वीरों का साइज़ कम करना पड़ेगा।",
+   "ठीक है इमरान, तस्वीरों वाला काम गुरुवार तक कर दोगे?",
+   "हाँ, मैं गुरुवार तक तस्वीरों का साइज़ कम कर दूँगा।",
+   "लॉन्च की तारीख क्या रखें? पहले पंद्रह दिसंबर सोचा था।",
+   "पंद्रह को टेस्टिंग पूरी नहीं होगी। फ़ैसला यह है कि वेबसाइट बाईस दिसंबर को लॉन्च होगी।",
+   "तो मैं कल ग्राहकों को नई तारीख का ईमेल भेज दूँगी।",
+   "क्या हमें पुराने ब्लॉग पोस्ट भी नई साइट पर ले जाने हैं?",
+   "अभी नहीं, उस पर अगले महीने सोचेंगे। पूजा, टेस्टिंग की चेकलिस्ट सोमवार तक बना दोगी?",
+   "हाँ, सोमवार तक मैं चेकलिस्ट बना दूँगी।",
+   "बढ़िया, धन्यवाद सबको।"
+  ],
+  "deadlines": [
+   {
+    "task": "Reduce image sizes for better performance",
+    "refs": [
+     4
+    ],
+    "due_text": "Thursday",
+    "due": "2026-12-14",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Send email updates to customers about the new launch date",
+    "refs": [
+     7
+    ],
+    "due_text": "Tomorrow",
+    "due": "2026-12-10",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Finalize the testing checklist",
+    "refs": [
+     10
+    ],
+    "due_text": "Monday",
+    "due": "2026-12-13",
+    "want": "2026-12-14"
+   }
+  ]
+ },
+ {
+  "meeting": "December sales review",
+  "language": "Telugu",
+  "time": false,
+  "day": "2026-12-09",
+  "lines": [
+   "అందరికీ నమస్కారం. నేను శ్రీనివాస్. ఈ రోజు మనం డిసెంబర్ సేల్స్ రివ్యూ చేద్దాం.",
+   "నేను లక్ష్మి. ఈ నెల హైదరాబాద్ లో అమ్మకాలు పది శాతం పెరిగాయి, కానీ విజయవాడ లో తగ్గాయి.",
+   "నేను కిరణ్. విజయవాడ లో మన డిస్ట్రిబ్యూటర్ కి స్టాక్ సమయానికి అందలేదు.",
+   "కిరణ్, డిస్ట్రిబ్యూటర్ తో మాట్లాడి సమస్య ఏంటో తెలుసుకోగలవా?",
+   "సరే, నేను శుక్రవారం లోపు డిస్ట్రిబ్యూటర్ తో మాట్లాడతాను.",
+   "కొత్త ధరల జాబితా ఎప్పుడు పంపాలి? జనవరి ఒకటి నుండి ధరలు మారతాయి కదా.",
+   "అవును. నిర్ణయం ఇది: కొత్త ధరలు జనవరి ఒకటో తేదీ నుండి అమలులోకి వస్తాయి.",
+   "అయితే నేను కొత్త ధరల జాబితాని రేపు అందరు డీలర్లకి పంపిస్తాను.",
+   "ఇంకో విషయం. ట్రేడ్ ఫెయిర్ లో మనం స్టాల్ తీసుకోవాలా వద్దా?",
+   "ఈ సంవత్సరం బడ్జెట్ లేదు, కాబట్టి మనం ట్రేడ్ ఫెయిర్ కి వెళ్ళడం లేదు. లక్ష్మి, డిసెంబర్ అమ్మకాల రిపోర్ట్ సోమవారం లోపు తయారు చేయగలవా?",
+   "తప్పకుండా, సోమవారం లోపు రిపోర్ట్ పంపిస్తాను.",
+   "సరే, అందరికీ ధన్యవాదాలు."
+  ],
+  "deadlines": [
+   {
+    "task": "Kiran will resolve the distributor issue in Vijayawada by Friday.",
+    "refs": [
+     4
+    ],
+    "due_text": "Friday",
+    "due": "2026-12-10",
+    "want": "2026-12-11"
+   },
+   {
+    "task": "Lakshmi will distribute the new pricing list to all dealers by tomorrow.",
+    "refs": [
+     7
+    ],
+    "due_text": "tomorrow",
+    "due": "2026-12-09",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Lakshmi will submit the December sales report by Monday.",
+    "refs": [
+     10
+    ],
+    "due_text": "Monday",
+    "due": "2026-12-13",
+    "want": "2026-12-14"
+   }
+  ]
+ },
+ {
+  "meeting": "Sprint planning",
+  "language": "Telugu and English",
+  "time": false,
+  "day": "2026-12-09",
+  "lines": [
+   "Hi everyone, నేను Anil. ఈ రోజు sprint planning చేద్దాం.",
+   "Divya here. Login page bug ఇంకా fix కాలేదు, users complaints పెరుగుతున్నాయి.",
+   "నేను Ravi. ఆ bug నేను చూసాను, session timeout వల్ల వస్తోంది.",
+   "Ravi, ఆ bug Thursday లోపు fix చేయగలవా?",
+   "Sure, Thursday లోపు login bug fix చేస్తాను.",
+   "Release ఈ Friday నా, లేక next week ఆ?",
+   "Decision ఏంటంటే, release ని next Tuesday కి move చేస్తున్నాం, testing కి time కావాలి.",
+   "OK, అయితే నేను release notes రేపు update చేస్తాను.",
+   "Dashboard redesign గురించి ఏమైనా decide చేశామా?",
+   "ఇంకా లేదు, client feedback వచ్చాక చూద్దాం. Divya, test cases Monday లోపు ready చేయగలవా?",
+   "Yes, Monday లోపు test cases ready చేస్తాను.",
+   "Thanks all, meeting ఇక్కడితో ముగిద్దాం."
+  ],
+  "deadlines": [
+   {
+    "task": "Fix the login bug",
+    "refs": [
+     4
+    ],
+    "due_text": "Thursday",
+    "due": "2026-12-16",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Update release notes",
+    "refs": [
+     7
+    ],
+    "due_text": "tomorrow",
+    "due": "2026-12-10",
+    "want": "2026-12-10"
+   },
+   {
+    "task": "Prepare test cases",
+    "refs": [
+     9,
+     10
+    ],
+    "due_text": "Monday",
+    "due": "2026-12-10",
+    "want": "2026-12-14"
+   }
+  ]
+ },
+ {
+  "meeting": "New office move",
+  "language": "Hindi and English",
+  "time": false,
+  "day": "2026-12-10",
+  "lines": [
+   "नमस्ते, मैं लेखा बोल रही हूँ। आज हम नए ऑफिस के बारे में बात करेंगे।",
+   "Hi Lekha, Rishi here. The new office internet connection is still not working.",
+   "ठीक है। क्या आप इंटरनेट कंपनी से बात कर सकते हैं?",
+   "Yes, I will call the internet company tomorrow.",
+   "बहुत अच्छा। मैं सोमवार तक सबको नया पता भेज दूँगी।",
+   "So are we moving on the first of January?",
+   "हाँ, यह तय है। हम एक जनवरी को नए ऑफिस में जाएँगे।"
+  ],
+  "deadlines": [
+   {
+    "task": "Contact the internet company",
+    "refs": [
+     3
+    ],
+    "due_text": "tomorrow",
+    "due": "2026-12-12",
+    "want": "2026-12-11"
+   },
+   {
+    "task": "Send updated contact information to all",
+    "refs": [
+     4
+    ],
+    "due_text": "by Monday",
+    "due": "2026-12-13",
+    "want": "2026-12-14"
+   }
+  ]
+ }
+]

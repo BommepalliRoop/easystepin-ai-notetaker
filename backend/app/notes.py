@@ -214,38 +214,60 @@ def _speaks_for_group(owner: str, refs: list[int], seg_text: dict, seg_speaker: 
 
 
 _DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
-_SOON = ("today", "tomorrow", "day after tomorrow")
-# Hindi and Telugu deadline words in English, and ("") the words around a day that don't change it: "by", which follows
-# the day there, "this", a time of day. Telugu joins endings to a word ("సోమవారానికి" is "by Monday"): ".*" takes them.
+_SOON = ("today", "tomorrow", "overmorrow")  # the day after tomorrow in one word, so that "tomorrow" isn't found in it
+# Hindi and Telugu deadline words in English, and ("") the words around a day that don't change it: "this", and "by",
+# which follows the day there. Telugu joins endings to a word ("సోమవారానికి" is "by Monday"): ".*" takes them.
 _SAID = {
     "monday": "सोमवार|సోమవార.*", "tuesday": "मंगलवार|మంగళవార.*", "wednesday": "बुधवार|బుధవార.*",
     "thursday": "गुरुवार|गुरूवार|बृहस्पतिवार|గురువార.*", "friday": "शुक्रवार|శుక్రవార.*", "saturday": "शनिवार|శనివార.*",
     "sunday": "रविवार|इतवार|ఆదివార.*", "today": "आज|ఈరోజ.*|ఇవాళ.*", "tomorrow": "कल|రేపు.*|రేపే|రేపటి.*",
-    "day after tomorrow": "परसों|ఎల్లుండి.*",
-    "": "the|by|on|this|until|till|morning|afternoon|evening|night|तक|को|से|के|की|इस|ही|सुबह|दोपहर|शाम|रात"
-        "|ఈ|కి|లోప.*|లోగా|కల్లా|వరక.*|నాటికి|ఉదయ.*|పొద్దున.*|మధ్యాహ్న.*|సాయంత్ర.*|రాత్రి.*"}
+    "overmorrow": "परसों|ఎల్లుండి.*",
+    "": "the|by|on|this|until|till|तक|को|से|के|की|इस|ही|ఈ|కి|లోప.*|లోగా|కల్లా|వరక.*|నాటికి"}
+# The time beside a day: a part of the day, or any time as words() splits it ("5 pm", "at 10 30", "5 बजे", "5 గంటలకు")
+_PART_OF_DAY = (r"morning|afternoon|evening|night|सुबह|दोपहर|शाम|रात"
+                r"|ఉదయ\S*|పొద్దున\S*|మధ్యాహ్న\S*|సాయంత్ర\S*|రాత్రి\S*")
+_TIME = (r"(?:at )?\d{1,4}(?: \d\d)? ?(?:[ap] ?m|o clock|बजे|గంట\S*)|at \d{1,4}(?: \d\d)?|\S+ (?:o clock|बजे|గంట\S*)"
+         r"|(?:at )?(?:noon|midnight)|eod|end of day|close of business|tonight|" + _PART_OF_DAY)
 
 
 def _in_english(said: str) -> str:
     """The day words in English, without the words around them: "सोमवार तक" is "monday"."""
-    text = " ".join(words(said)).replace("ఈ రోజ", "ఈరోజ")  # "today" is also written as two words, "this day"
+    text = " ".join(words(said)).replace("day after tomorrow", "overmorrow").replace("tonight", "today tonight")
+    text = text.replace("ఈ రోజ", "ఈరోజ")  # "today" is also written as two words, "this day"
     # "Before Friday" names that Friday, "the Friday before" doesn't. In Hindi and Telugu "before" comes after the day
     text = re.sub(r"^before | (पहले|ముందు)$", "", text)
     return " ".join(filter(None, (next((en for en, other in _SAID.items() if re.fullmatch(other, w)), w)
                                   for w in text.split())))
 
 
-def _fix_due(due: date | None, said: str | None, meeting: date) -> date | None:
+def _without(time: str, said: str) -> str:
+    return " ".join(re.sub(rf"(?<!\S)(?:{time})(?!\S)", "", said).split())
+
+
+def _date_of(day: str, meeting: date) -> date | None:
+    """The date of "tomorrow", or of a bare "friday": the first one after the meeting. None for any other words."""
+    if day in _SOON:
+        return meeting + timedelta(days=_SOON.index(day))
+    if day in _DAYS:
+        return meeting + timedelta(days=(_DAYS.index(day) - meeting.weekday() - 1) % 7 + 1)
+    return None
+
+
+def _fix_due(due: date | None, said: str | None, meeting: date, lines: str) -> date | None:
     """A deadline said as one day has one date, so it is worked out here: "today", "tomorrow", and a bare "Friday" as the
     first Friday after the meeting. Qwen3-32B turned "tomorrow" into a week later and "by Monday" into a Monday a month
     on. A longer weekday phrase ("next Friday") must fall on that weekday, or it gets no date and shows as said.
+    A time beside the day ("Monday at 11:30 AM") is left out only if the cited `lines` name a day with the same date.
+    Qwen3-8B wrote "Friday at 5 PM" for "రేపు సాయంత్రం 5 గంటలకల్లా" (tomorrow): no date is better than one from that.
+    A part of the day ("Friday evening") is left out also if they name no day: Qwen3-32B cites such lines at times.
     ponytail: English, and Hindi and Telugu in their own letters. "somvar" (Monday) or "फ्राइडे" (Friday) isn't read, so
-    the model's date stays; add such spellings when a real transcript has them."""
+    the model's date stays; add such spellings when a real transcript has them. Lines naming two days pass for both."""
     said = _in_english(said or "")
-    if said in _SOON:
-        return meeting + timedelta(days=_SOON.index(said))
-    if said in _DAYS:
-        return meeting + timedelta(days=(_DAYS.index(said) - meeting.weekday() - 1) % 7 + 1)
+    day = _without(_TIME, said)
+    exact = _date_of(day, meeting)
+    heard = [d for w in _in_english(lines).split() if (d := _date_of(w, meeting))]
+    if exact and (day == said or exact in heard or not heard and day == _without(_PART_OF_DAY, said)):
+        return exact
     named = [i for i, d in enumerate(_DAYS) if d in said]
     return None if due and len(named) == 1 and due.weekday() != named[0] else due
 
@@ -357,7 +379,8 @@ def validate(notes: dict, seg_text: dict[int, str], speakers: set[str], speaker_
                     except ValueError:
                         ok = False
                     # The words count even if the model's date can't be right (run 08: "by Monday", before the meeting)
-                    fixed = _fix_due(d if ok else None, it.get("due_text"), meeting_date)
+                    fixed = _fix_due(d if ok else None, it.get("due_text"), meeting_date,
+                                     " ".join(seg_text[r] for r in refs))
                     if not ok or fixed != d:
                         it["due"] = fixed.isoformat() if fixed else None
                         report["bad_due"] += 1

@@ -1,4 +1,4 @@
-# Where the work stands (15 December 2026)
+# Where the work stands (16 December 2026)
 
 ## The goal
 
@@ -69,12 +69,21 @@ from 15 December.
 This shows the whole app works with a model running on the same machine. One 3-minute meeting with an 8B model says
 nothing about the 32B's quality.
 
-## Fixed in the notes (runs 12–16 on branch `self-hosted-llm`, then 15 December)
+## Fixed in the notes (runs 12–16 on branch `self-hosted-llm`, then 15 and 16 December)
 
 - Long meetings: speaker names first-wins and `S1=Roop` tags, line references kept inside their part, at most
   5 open questions.
 - Dates: "today", "tomorrow" and a bare weekday are worked out from the meeting date. Since 15 December also "the day
-  after tomorrow" and a day with its time of day ("Friday evening", "tomorrow morning").
+  after tomorrow".
+- Deadlines with a time (16 December): "Monday at 11:30 AM", "by 5 pm tomorrow", "end of day Friday", "tonight" and
+  "कल शाम 5 बजे तक" get their day's date too. The time is left out only if the line the task cites names a day with the
+  same date, because the model may change the day when it translates: "రేపు సాయంత్రం 5 గంటలకల్లా" (tomorrow) became
+  "Friday at 5 PM". A part of the day ("Friday evening") is left out also if the line names no day: Qwen3-32B cited
+  such a line for 3 of the 10 deadlines in run 13's 3-hour meeting, and its words were right. Tried with Qwen3-8B on
+  the Mac, on 4 made-up meetings (English, Hindi, Telugu, mixed), twice each: of 40 such deadlines 34 are right, 6
+  have no date and none is wrong. Before, 21 were right, 18 had no date, nearly all beside a weekday, and 1 was wrong.
+  Its replies are in `bench/results/mac/`, and `deadline_check.py` there scores them again. Not tried with Qwen3-32B:
+  none of its saved replies has a time in a deadline.
 - Hindi and Telugu deadlines (15 December): "सोमवार तक" (by Monday), "రేపు" (tomorrow) and mixed ones like
   "Thursday లోపు" get their date too. In any language, the words now count even when the model's own date is
   impossible; before, the deadline was dropped without reading them. In Qwen3-32B's saved replies all 29 dated tasks of
@@ -93,10 +102,19 @@ nothing about the 32B's quality.
 
 ## Still wrong
 
-- Deadline words the date check can't read: "tomorrow" with a clock time ("by 5 pm tomorrow"), Hindi and Telugu in
-  Latin letters ("somvar"), and English days in Hindi or Telugu letters ("फ्राइडे"). The model's own date is then kept
-  unchecked. If the model gives the words but no date, none is worked out; none of the 64 tasks in the saved replies
-  did that.
+- Deadline words the date check can't read: Hindi and Telugu in Latin letters ("somvar"), and English days in Hindi or
+  Telugu letters ("फ्राइडे"). The model's own date is then kept unchecked. If the model gives the words but no date,
+  none is worked out; none of the 64 tasks in the saved replies did that.
+- A deadline with a time depends on the line it cites. If that line names no day, "Friday at 5 PM" keeps the model's
+  own date if it is a Friday and otherwise gets none, and "5 pm tomorrow" keeps the model's date unchecked. If it names
+  only another day, that goes for "Friday evening" too; none of the 63 deadlines in Qwen3-32B's saved notes cites such
+  a line.
+- A deadline's time isn't shown once it has a date: "by 5 pm tomorrow" is only a date on the page, in emails and in
+  exports. That now goes for "Monday at 11:30 AM" too, which had no date before and was shown as said. The words stay
+  in the saved notes (`due_text`).
+- Qwen3-8B may change the day itself when it puts a Hindi or Telugu deadline into English: 7 of 24 in the test above, 5
+  of them in the Telugu meeting. Most of these get no date, and the page shows the changed words as if they were said.
+  Qwen3-32B's words named the right day in all 29 deadlines of runs 08–09.
 - A weekday said on that same weekday is always taken as next week's: "Wednesday evening" in a Wednesday meeting gets
   the date a week later, even if that same evening was meant. None of the 64 saved deadlines is like that.
 - Made-up decisions (2 in run 13's 3-hour meeting) and made-up open questions (capped, not stopped). A prompt fix for
