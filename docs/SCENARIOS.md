@@ -107,6 +107,10 @@ Jokes, "if we had time", declined requests, finished work and reversed decisions
 | Two people edit tasks at the same moment | Both changes are kept | `test_two_people_editing_tasks_at_once_keep_both_changes` |
 | Sign-in at Microsoft or Google is cancelled, too slow, refused or down | The sign-in page says which, instead of showing an error | `test_sign_in_trouble_comes_back_as_a_reason` |
 | A wrong or missing key or setting | `scripts/check_keys.py` says which one, without showing it | `test_key_checker_tells_right_from_wrong_and_prints_no_key`, `test_mistyped_time_zone_is_explained_at_start` |
+| One meeting can't be read | It shows as failed; the worker goes on with everyone else's | `test_a_meeting_that_cannot_be_read_does_not_stop_the_worker` |
+| A calendar invitation with a very long title or an impossible date | That one is shortened or left out; everyone's calendar goes on | `test_one_odd_invitation_does_not_stop_anyones_calendar` |
+| Several people name speakers at the same time | Every name is kept | `test_people_naming_speakers_at_once_keep_every_name` |
+| An upload's title, date or addresses are wrong | Said before the recording is sent | `test_details_are_checked_without_the_recording` |
 
 ## Someone tries something they shouldn't
 
@@ -124,6 +128,10 @@ Jokes, "if we had time", declined requests, finished work and reversed decisions
 | A viewer changes someone else's task | Refused | `test_who_may_change_a_task_and_what_is_kept` |
 | HTML spoken or typed into notes | Shown as plain text in emails | `test_email_escapes_what_people_said` |
 | Old recordings, deleted meetings, leftover files | Deleted here, and at the vendor where its API allows it | `test_retention_purges_audio_and_transcripts`, `test_deleting_a_bot_meeting_deletes_the_vendors_copy`, `test_files_nobody_owns_are_swept_but_nothing_else_is_touched` |
+| Two addresses typed as one, or anything that isn't one plain address, to get round the sharing rule | Refused | `test_an_address_is_one_plain_address` |
+| A look-alike meeting link, such as `zoom.us.example.com` | Not taken for a Zoom, Teams or Meet link | `test_platform_detection` |
+| Values the database can't hold, such as huge numbers or odd characters | Refused with a reason, not a server error | `test_what_the_database_cannot_hold_is_refused_not_a_crash` |
+| Odd web addresses | The app's page or "not found", never a crash or a file from outside the web folder | `test_web_files_are_kept_by_the_browser_and_odd_addresses_do_no_harm` |
 
 ## Not proven yet
 

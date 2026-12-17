@@ -117,4 +117,10 @@ nothing falls back to the server's key. Admins can't type an address, except a Q
   access except provider APIs.
 - There is no SCIM deprovisioning yet. Disabling a user in your IdP blocks new sign-ins, but existing sessions
   last up to 12 hours unless an admin turns the user off in the app.
-- A penetration test is still to do.
+- **Tested by us, not by an outsider** (16 and 17 December 2026, `docs/STATUS.md`): access between people and companies,
+  sign-in, cookies, uploads, webhooks, hostile text and libraries. Still to test: the real server with its proxy and
+  HTTPS, real Microsoft and Google accounts, and load.
+- Google sign-in isn't set up yet. Before it is, decide whether to require Google's `hd` claim, the only proof that an
+  account belongs to a company. Requiring it shuts out personal Google accounts.
+- Signing out clears the cookie in that browser. A copy of the cookie would work until its 12 hours end.
+- `/api/docs` is public, and requests refused very early lack the security headers.

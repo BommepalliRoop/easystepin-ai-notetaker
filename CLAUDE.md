@@ -7,6 +7,7 @@ the benchmark results, what is still wrong, the branches (all merged into `main`
 ## Commands
 
 - Tests, from the project root: `.venv/bin/python -m pytest -q`
+- Whole-app checks in a real browser, and API attacks: `scripts/qa/README.md`
 - Benchmark harness and results: `bench/`, results in `bench/results/kaggle/README.md`
 
 ## Working rules

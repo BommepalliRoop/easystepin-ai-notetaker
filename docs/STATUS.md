@@ -1,4 +1,17 @@
-# Where the work stands (16 December 2026)
+# Where the work stands (17 December 2026)
+
+## Start here on another computer
+
+Everything is on GitHub; nothing is kept only on the first Mac, except the two things below.
+
+1. Clone the repository. The newest work is on branch `app-testing-fixes`, or on `main` once its pull request is merged.
+2. Set up as in `README.md`, "Try it in two minutes" (Python 3.12, Node 24, ffmpeg), then run the tests:
+   `.venv/bin/python -m pytest -q`. `scripts/demo.py` starts the app with made-up meetings.
+3. Read `CLAUDE.md` for the rules, then "Next steps" below.
+
+Not in git:
+- **`.env`**, which holds the real keys. The owner copies it privately, never through GitHub: the repository is public.
+- **The result of Kaggle run 17**, which stays in the owner's Kaggle account.
 
 ## The goal
 
@@ -28,7 +41,7 @@ OPENAI_EXTRA_BODY={"reasoning_effort": "none"}
 
 `reasoning_effort: "none"` is required: without it Qwen3 spends its whole output limit thinking and writes no notes.
 From run 07 on, the app itself ran inside the notebook (`bench/run_bench.py`, with its own Postgres), and results were
-copied back through the notebook console. The Kaggle session is stopped now.
+copied back through the notebook console. Run 17 waits in Kaggle's queue; no session was running on 17 December.
 
 ## What was measured
 
@@ -124,10 +137,9 @@ nothing about the 32B's quality.
   Qwen3-32B's words named the right day in all 29 deadlines of runs 08–09.
 - A weekday said on that same weekday is always taken as next week's: "Wednesday evening" in a Wednesday meeting gets
   the date a week later, even if that same evening was meant. None of the 64 saved deadlines is like that.
-- Made-up decisions (2 in run 13's 3-hour meeting) and made-up open questions (capped, not stopped). A prompt fix for
-  the decisions is written but not in git: it is an uncommitted change to `backend/app/notes.py` on the development
-  Mac, not on GitHub. Kaggle run 17, to measure it, never ran: its session waited in Kaggle's GPU queue on
-  14 December and was gone on 15 December, so it needs a new session, which downloads the model again.
+- Made-up decisions (2 in run 13's 3-hour meeting) and made-up open questions (capped, not stopped). A new wording of
+  the decisions rule is written but **not in the app**, because it isn't measured yet. The old and new wordings are `OLD`
+  and `NEW` in `bench/decisions_bench.py`. Kaggle run 17 compares them; see "Next steps".
 - The grounding check when the notes language is fixed (fixed on 15 December, branch
   `claude/compassionate-goldberg-h5ucis`): it and the date check now stay on when the fixed language is the one
   speech-to-text heard, such as English notes for an English meeting. Still off when they differ (English notes of a
@@ -174,6 +186,41 @@ nothing about the 32B's quality.
   with fake services only. Still wrong: a part that someone starts recording after the calendar end time is left out,
   and so is a second call in a Zoom personal room.
 
+## The whole app tested (16 and 17 December)
+
+A browser clicked through every page and form, and scripts attacked the API, on a separate copy with made-up data. How
+to repeat it: `scripts/qa/README.md`.
+
+**Nobody got in.** All 13 meeting routes refuse strangers, colleagues who weren't invited and other companies. Forged
+cookies, requests from other sites, unsigned webhooks and 19 pretend Microsoft and Google sign-ins were refused. Typed
+HTML and scripts never ran. None of the 74 libraries has a known weakness.
+
+**Found and fixed, server:**
+- One meeting that can't be read stopped the worker for every company.
+- One odd calendar invitation (a very long title, an impossible date) stopped calendar sync.
+- Two addresses typed as one got past the rule against sharing outside the company.
+- Two people naming speakers at once lost one of the names.
+- Values the database can't hold gave a server error on 18 routes. Now they are refused with a reason.
+- Look-alike meeting links (`zoom.us.example.com`) counted as Zoom links.
+- A failed sign-in ended on a page of raw text. It now returns to the sign-in page with the reason.
+
+**Found and fixed, web app:**
+- Sign out could fail without saying so, and an ended session wasn't always noticed.
+- The upload form sent the whole recording before it said that a field was wrong.
+- A late translation could replace the page shown, and saving one speaker's name could undo another's.
+- Four pages were too wide on a phone, long names pushed Sign out off the screen, and list boxes were too small in Safari.
+- Every page now has its own tab title, and errors stay in sight.
+
+**Checked after the fixes:** 154 tests pass; 280 page views in many sizes with no errors and none too wide; the forms in
+Chrome's and Safari's engines; the API attack scripts again; 3,605 random requests without a server error (18 routes
+failed before).
+
+**Not covered:** a real server with its proxy and HTTPS; real Microsoft, Google and Zoom accounts; load; Firefox; a real phone;
+an outside tester.
+
+**Left for the owner to decide:** the gaps in `docs/SECURITY.md`; overlapping timeline markers in 3-hour meetings; Hindi
+and Telugu notes aren't marked as such for screen readers; the audit page shows only the latest 200 entries.
+
 ## Branches
 
 | Branch | What | State |
@@ -184,6 +231,7 @@ nothing about the 32B's quality.
 | `claude/zoom-recordings-2b1dac` | The same for Zoom cloud recordings, through a Server-to-Server OAuth app | 2 commits, 125 tests pass, in `main` through `meeting-recordings` |
 | `meeting-recordings` | The three above merged together, on top of `self-hosted-llm`, and notes emailed from the sender's own Microsoft mailbox (`Mail.Send`) | Merged into `main` (pull request #2), 132 tests pass, the web app builds |
 | `claude/compassionate-goldberg-h5ucis` | Notes that Microsoft won't send go by SMTP, and the owner is told when they can't go at all; dates in the notes checked against what was said; the checks kept on for English notes of an English meeting, and off for lines in another script; a stated deadline kept as a key point; merged with `main`'s 15 December key point fix; recordings stopped and started again joined, also a Zoom meeting started again, broken downloads deleted, a nearly full disk never filled | Merged into `main` (pull request #3), 141 tests pass, the web app builds |
+| `app-testing-fixes` | The fixes and test scripts of 16 and 17 December, and the benchmark for made-up decisions | Pull request open, 154 tests pass, the web app builds |
 
 The three recording branches are cut from `self-hosted-llm`; `meeting-recordings` combines them. Why they exist:
 the owner didn't want to depend on Recall.ai, a paid bot service. Instead, the meeting platform records the meeting
@@ -206,12 +254,17 @@ The handover notes in `docs/handover/` were written before the merge.
 
 ## Next steps
 
-1. Microsoft: once the admin has approved the permissions and turned on recording and transcription in the Teams meeting
+1. Read Kaggle run 17. It has been queued since 16 December in the owner's private notebook `notebook084f3fa349`; don't
+   start a second one. Version 1 is a trial without a GPU and should end as failed, "no GPU here". Version 2 is the real
+   run: about 1.5 hours, it stops by itself and leaves `run17.jsonl` in its output. Save that file in
+   `bench/results/kaggle/`, read it with `python bench/decisions_bench.py show <file>`, and apply the pass mark in the
+   README there, "Decisions nobody made (run 17)". Only if it passes does `NEW` go into `backend/app/notes.py`.
+2. Microsoft: once the admin has approved the permissions and turned on recording and transcription in the Teams meeting
    policy, try one real recorded Teams meeting. To try it before a server exists, run the app locally with
    `BASE_URL=http://localhost:8000` and add `http://localhost:8000/auth/callback/microsoft` as a second redirect.
    Google and Zoom: make their apps and add the keys.
-2. Put the app online at `notes.easystepin.com`. A server costs money, so the owner approves it first. The local `.env`
+3. Put the app online at `notes.easystepin.com`. A server costs money, so the owner approves it first. The local `.env`
    has the server keys (`SECRET_KEY`, `FERNET_KEY`, `POSTGRES_PASSWORD`), and the app's production start-up checks pass
    with it. It has no AI key: an admin picks the AI under Admin, AI provider.
-3. Decide where the model runs for real use: a GPU server of the company's own, or a hosted provider.
-4. Work through "Still wrong" above.
+4. Decide where the model runs for real use: a GPU server of the company's own, or a hosted provider.
+5. Work through "Still wrong" above.
