@@ -613,3 +613,23 @@ def translate(db, notes: dict, lang: str, org_id=None, meeting_id=None) -> dict:
                     f"TARGET LANGUAGE: {lang}\n{json.dumps(payload, ensure_ascii=False, sort_keys=True)}",
                     schema=NOTES_SCHEMA, org_id=org_id, meeting_id=meeting_id)
     return r.data
+
+
+TRANSLATE_LINES_SYSTEM = """Translate each transcript line into the requested language.
+Return one item per input line, with the id exactly as given. Translate only the text. Keep names, numbers and
+product names as spoken. The lines come from speech recognition and may be garbled or mix languages: translate what
+is written, never add anything, never guess what was meant, and translate a line that makes no sense literally."""
+_LINES_SCHEMA = _obj({"lines": {"type": "array", "items": _obj({"id": {"type": "integer"}, "text": {"type": "string"}})}})
+LINES_BATCH_CHARS = 3000  # one answer stays well inside the model's output limit, even in a script that needs many tokens
+
+
+def translate_lines(db, rows: list[tuple[int, str]], lang: str, org_id=None, meeting_id=None) -> dict[int, str]:
+    """rows: [(segment id, text)], one batch. Each batch is cached by the model call, so a language is paid for once.
+    A line the model leaves out keeps its original text."""
+    import json
+    payload = "\n".join(json.dumps({"id": i, "text": t}, ensure_ascii=False) for i, t in rows)
+    r = ai.complete(db, "translate", ai.models(db, org_id)["qa"], TRANSLATE_LINES_SYSTEM,
+                    f"TARGET LANGUAGE: {lang}\n{payload}", schema=_LINES_SCHEMA, max_tokens=12000,
+                    org_id=org_id, meeting_id=meeting_id)
+    asked = {i for i, _ in rows}
+    return {x["id"]: x["text"] for x in r.data.get("lines", []) if x.get("id") in asked and x.get("text", "").strip()}

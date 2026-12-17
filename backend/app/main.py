@@ -297,6 +297,8 @@ def create_meeting(body: NewMeeting, request: Request, user: User = Depends(curr
         outside = [e for e in emails if not e.endswith("@" + org.domain)]
         if outside:
             raise HTTPException(422, f"External participants are not allowed by policy: {', '.join(outside)}")
+    if body.upload == "0" * 32:  # the form's check before sending the file (web/src/Meetings.tsx): the details are fine
+        return {"checked": True}
     part, ext = _part(user, body.upload), Path(body.filename).suffix.lower()
     dest = part.with_suffix(ext if ext in AUDIO_TYPES else ".bin")
     db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(str(dest), 0))))  # the same question twice at once
@@ -598,6 +600,33 @@ def translate(mid: int, body: TranslateBody, user: User = Depends(current_user),
         raise HTTPException(409, "Notes are not ready yet")
     rate_limit(("llm", user.id), 30)
     return notes_mod.translate(db, m.notes, body.lang, org_id=m.org_id, meeting_id=m.id)
+
+
+class TranslateLines(BaseModel):
+    lang: str = Field(min_length=2, max_length=20)
+    after: int = Field(-1, ge=-1)  # the last line already translated: each call does one batch, so none runs for minutes
+
+
+@app.post("/api/meetings/{mid}/translate-transcript")
+def translate_transcript(mid: int, body: TranslateLines, user: User = Depends(current_user), db=Depends(get_db)):
+    """The next batch of transcript lines in another language. The stored transcript is never changed.
+    Answers {"lines": {id: text}, "next": the id to ask after, or null when that was the last batch}."""
+    m = meeting_for(db, user, mid)
+    if m.transcript_purged:
+        raise HTTPException(409, "The transcript was deleted by the retention policy")
+    segs = db.scalars(select(Segment).where(Segment.meeting_id == m.id, Segment.idx > body.after)
+                      .order_by(Segment.idx)).all()
+    batch, size = [], 0
+    for s in segs:
+        if batch and size + len(s.text) > notes_mod.LINES_BATCH_CHARS:
+            break
+        batch.append(s)
+        size += len(s.text)
+    if not batch:
+        return {"lines": {}, "next": None}
+    rate_limit(("llm-lines", user.id), 60)
+    lines = notes_mod.translate_lines(db, [(s.idx, s.text) for s in batch], body.lang, org_id=m.org_id, meeting_id=m.id)
+    return {"lines": lines, "next": batch[-1].idx if len(batch) < len(segs) else None}
 
 
 @app.get("/api/meetings/{mid}/export.md", response_class=PlainTextResponse)

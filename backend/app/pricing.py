@@ -39,6 +39,9 @@ LLM = {
     # as input.
     "openai:gpt-6-luna": dict(input=0.10, output=0.50, cache_read=0.01, cache_write=0.0,
                               long_from=272_000, long_input=0.20, long_output=0.75),
+    # gpt-4.1-mini: $0.40 / $0.10 cached / $1.60 per million, as listed on OpenAI's model page (seen in a web search,
+    # 2026-12-17; the pricing page itself did not load). Batch is half price. Re-check before quoting.
+    "openai:gpt-4.1-mini": dict(input=0.40, output=1.60, cache_read=0.10, cache_write=0.0),
     "openai:gpt-5.4-nano": dict(input=0.20, output=1.25, cache_read=0.02, cache_write=0.0),
     "openai:gpt-5.4-mini": dict(input=0.75, output=4.50, cache_read=0.075, cache_write=0.0),
     "openai:gpt-6.3-astra": dict(input=8.00, output=40.00, cache_read=0.40, cache_write=0.0,

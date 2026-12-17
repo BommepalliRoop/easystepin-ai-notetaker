@@ -33,6 +33,7 @@ const grow = (t: HTMLTextAreaElement | null) => {
 export default function MeetingView({ id, me }: { id: number; me: Me }) {
   const { data: m, error, reload, setData } = useApi<Meeting>(`/api/meetings/${id}`);
   const [translated, setTranslated] = useState<Notes | null>(null);
+  const [lines, setLines] = useState<Record<number, string> | null>(null); // transcript lines in the chosen language, by segment id
   const [lang, setLang] = useState("");
   const [hit, setHit] = useState<number | null>(null);
   const [panel, setPanel] = useState<"share" | null>(null);
@@ -133,13 +134,26 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
     ...(notes?.decisions ?? []).map((d) => ({ kind: "decision" as const, seg: d.refs[0], text: d.text })),
     ...(notes?.action_items ?? []).map((a) => ({ kind: "task" as const, seg: a.refs[0], text: `${name(a.owner)}: ${a.task}` })),
   ];
-  const original = () => { asked.current = ""; setLang(""); setTranslated(null); };
+  const original = () => { asked.current = ""; setLang(""); setTranslated(null); setLines(null); };
   const doTranslate = async (l: string) => {
     if (!l) { original(); setMsg(null); return; }
-    asked.current = l; setLang(l); setMsg("Translating…");
+    asked.current = l; setLang(l); setMsg("Translating…"); setLines(null);
+    const notesDone = api<Notes>(`/api/meetings/${m.id}/translate`, { body: { lang: l } })
+      .then((t) => { if (asked.current === l) setTranslated(t); });
+    const linesDone = (async () => { // a batch at a time, so a long meeting shows lines as they arrive
+      let after = -1;
+      while (m.segments.length && !m.transcript_purged) {
+        const r = await api<{ lines: Record<number, string>; next: number | null }>(
+          `/api/meetings/${m.id}/translate-transcript`, { body: { lang: l, after } });
+        if (asked.current !== l) return;
+        setLines((all) => ({ ...all, ...r.lines }));
+        if (r.next === null) return;
+        after = r.next;
+      }
+    })();
     try {
-      const t = await api<Notes>(`/api/meetings/${m.id}/translate`, { body: { lang: l } });
-      if (asked.current === l) { setTranslated(t); setMsg(null); }
+      await Promise.all([notesDone, linesDone]);
+      if (asked.current === l) setMsg(null);
     } catch (x: any) {
       if (asked.current === l) { original(); tell(x); }
     }
@@ -177,6 +191,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
     <aside className="panel transcript" aria-label="Transcript">
       <header>
         <h2>Transcript</h2>
+        {lines && <p className="small muted" role="status">Translated to {lang}. Hold the pointer over a line to see what was said.</p>}
         {m.has_audio && <Player src={`/api/meetings/${m.id}/audio`} duration={m.duration_s} audio={audio} onTime={(t) => {
           if (playhead.current) playhead.current.style.left = `${(t / Math.max(m.duration_s, 1)) * 100}%`;
           setLive(m.segments.findLast((s) => s.start <= t)?.id ?? null);
@@ -192,7 +207,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
               <span className="who2">{name(s.speaker)}</span>
               <button className="when" onClick={() => audio.current && ((audio.current.currentTime = s.start), audio.current.play(), setFollow(true))}
                 aria-label={`Play from ${fmtClock(s.start)}`}>{fmtClock(s.start)}</button>
-              <div className="txt">{s.text}</div>
+              <div className="txt" title={lines?.[s.id] ? `Original: ${s.text}` : undefined}>{lines?.[s.id] ?? s.text}</div>
             </div>
           </div>
         ))}
@@ -227,7 +242,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
         </>}
         actions={<>
           {m.notes && (
-            <select aria-label="Show notes in another language" value={lang} onChange={(e) => doTranslate(e.target.value)}>
+            <select aria-label="Show notes and transcript in another language" value={lang} onChange={(e) => doTranslate(e.target.value)}>
               <option value="">Original language</option>
               {LANGS.map(([c, l]) => <option key={c} value={l}>{l}</option>)}
             </select>
