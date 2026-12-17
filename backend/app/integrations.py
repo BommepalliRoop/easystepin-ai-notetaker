@@ -30,6 +30,10 @@ log = logging.getLogger(__name__)
 
 # ------------------------------------------------------------------ email
 
+# One plain address. "a@out.com, b@ours.com" ends in our domain too, but mail for it goes to both.
+EMAIL = re.compile(r'[^\s@<>()\[\]\\,;:"]+@[\w-]+(\.[\w-]+)+')
+
+
 def send_email(to: list[str], subject: str, html_body: str, text_body: str, access: str | None = None) -> bool:
     """`access`: a Microsoft Graph token for Mail.Send, to send from that person's own mailbox. Without one, SMTP."""
     s = settings()
@@ -105,16 +109,13 @@ def render_notes_email(meeting, notes: dict, link: str, names: dict) -> tuple[st
 BOT_NAME = "EasyStepIn Notes"
 
 
+PLATFORMS = {"zoom.us": "zoom", "teams.microsoft.com": "teams", "teams.live.com": "teams", "meet.google.com": "meet"}
+
+
 def detect_platform(url: str | None) -> str | None:
-    if not url:
-        return None
-    if "zoom.us" in url:
-        return "zoom"
-    if "teams.microsoft.com" in url or "teams.live.com" in url:
-        return "teams"
-    if "meet.google.com" in url:
-        return "meet"
-    return None
+    """By how the host name ends: "https://zoom.us.example.com/" is somebody else's server."""
+    host = re.match(r"https://([\w.-]+)/\S", url or "")
+    return next((p for d, p in PLATFORMS.items() if host and f".{host[1].lower()}".endswith(f".{d}")), None)
 
 
 _JOIN_RX = re.compile(r"https://(?:[\w-]+\.)?(?:zoom\.us/[jw]/\S+|teams\.(?:microsoft|live)\.com/\S+|meet\.google\.com/[\w-]+)")

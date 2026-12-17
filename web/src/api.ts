@@ -23,7 +23,7 @@ export async function api<T = any>(path: string, opts: Opts = {}): Promise<T> {
   }
   const r = await fetch(path, { method: opts.method ?? (body ? "POST" : "GET"), headers, body, credentials: "same-origin",
     signal: opts.piece && AbortSignal.timeout(600_000) }).catch(unreachable); // long enough for 4 MB on a very slow line, but a dead one must end
-  if (r.status === 401 && !path.startsWith("/api/me")) window.dispatchEvent(new Event("esn:signed-out"));
+  if (r.status === 401) window.dispatchEvent(new Event("esn:signed-out"));
   const isJson = (r.headers.get("content-type") || "").includes("json");
   const data = await (isJson ? r.json() : r.text()).catch(unreachable);
   // Not JSON: a proxy's own error page, or a crash.
@@ -110,6 +110,8 @@ export function usePath() {
 /** "2026-12-10" is a calendar day, not midnight in London: read it in the viewer's own time zone. */
 const day = (iso: string) => new Date(iso.length === 10 ? `${iso}T00:00` : iso);
 export const isoDay = (d: Date) => d.toLocaleDateString("en-CA"); // YYYY-MM-DD, local
+/** Now, as a date-and-time field takes it: the viewer's own time, with no zone. */
+export const localNow = () => `${isoDay(new Date())}T${new Date().toTimeString().slice(0, 5)}`;
 export const overdue = (due: string | null) => !!due && due < isoDay(new Date());
 export const fmtDay = (iso: string) => {
   const d = day(iso), ago = Math.round((day(isoDay(new Date())).getTime() - day(isoDay(d)).getTime()) / 864e5);

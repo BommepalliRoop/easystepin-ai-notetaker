@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, fmtDate, fmtDay, fmtTime, overdue, useApi } from "./api";
+import { api, fmtDate, fmtDay, fmtTime, localNow, overdue, useApi } from "./api";
 import { A, Band, notetakerOff, recordOff, Wait, type Me } from "./App";
 
 export type Cite = { key: string; meeting_id: number; segment: number | null };
@@ -99,7 +99,7 @@ export function TaskList({ tasks }: { tasks: Task[] }) {
     catch (x: any) { setErr(x.message); setDone((d) => ({ ...d, [key(t)]: !v })); }
   };
   return (<>
-    {err && <p className="error" role="alert">{err}</p>}
+    {err && <p className="error stay" role="alert">{err}</p>}
     <ul className="tasks">{tasks.map((t) => (
       <li key={key(t)} className={`task ${done[key(t)] ? "done" : ""}`}>
         <input type="checkbox" checked={!!done[key(t)]} disabled={!t.can_tick} onChange={() => tick(t)} aria-label={`Mark “${t.task}” done`}
@@ -194,8 +194,7 @@ export function CalendarPage({ me }: { me: Me }) {
         actions={<button className="ghost" onClick={() => run(api("/api/calendar/sync", { method: "POST" }))}>Refresh from calendar</button>} />
       <div className="wrap">
       {(error || err) && <p className="error" role="alert">{error || err}</p>}
-      {off && <p className="note">{recordOff(me, "meet") ? off : "Without the notetaker, only Google Meet meetings can be recorded: "
-        + "someone in the call presses Record in Meet, or the organizer turns on auto-recording in the event."}</p>}
+      {off && <p className="note">{off}</p>}
       {!data && !error && <Wait rows={4} />}
       {data?.length === 0 && <div className="empty"><h2>No upcoming meetings</h2><p>Meetings from your calendar appear here a week ahead.</p></div>}
       {[...days].map(([day, evs]) => (
@@ -206,7 +205,7 @@ export function CalendarPage({ me }: { me: Me }) {
               <div className="mtime">{fmtTime(e.start)}</div>
               <div>
                 <div className="mtitle">{e.meeting_id ? <A to={`/meetings/${e.meeting_id}`}>{e.title}</A> : e.title}</div>
-                <div className="msum">{e.platform ? `${e.platform === "meet" ? "Google Meet" : e.platform === "teams" ? "Teams" : "Zoom"}, ${e.attendees} attendees` : "No online meeting link"}</div>
+                <div className="msum">{e.platform ? `${e.platform === "meet" ? "Google Meet" : e.platform === "teams" ? "Teams" : "Zoom"}, ${e.attendees} attendee${e.attendees === 1 ? "" : "s"}` : "No online meeting link"}</div>
               </div>
               <div className="mmeta">
                 {e.platform && (
@@ -228,7 +227,7 @@ export function CalendarPage({ me }: { me: Me }) {
         <p className="small muted">Creates a {me.email.endsWith("gmail.com") ? "Google Meet" : "Teams or Meet"} meeting in your calendar and invites attendees.</p>
         <div className="form-grid">
           <div><label htmlFor="ct">Title</label><input id="ct" name="title" required maxLength={300} /></div>
-          <div><label htmlFor="cs">Starts</label><input id="cs" name="start" type="datetime-local" required /></div>
+          <div><label htmlFor="cs">Starts</label><input id="cs" name="start" type="datetime-local" required min={localNow()} /></div>
           <div><label htmlFor="cm">Length</label>
             <select id="cm" name="minutes" defaultValue="30">{[15, 30, 45, 60, 90].map((m) => <option key={m} value={m}>{m} minutes</option>)}</select></div>
           <div><label htmlFor="ca">Attendees' emails</label><input id="ca" name="attendees" placeholder={`team@${me.org.domain}`} /></div>

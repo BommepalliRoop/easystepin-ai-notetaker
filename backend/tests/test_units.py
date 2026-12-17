@@ -213,7 +213,12 @@ def test_svix_signature():
 
 
 def test_platform_detection():
-    assert integrations.detect_platform("https://us02web.zoom.us/j/123") == "zoom"
+    links = {"https://us02web.zoom.us/j/123": "zoom", "https://zoom.us/my/asha": "zoom", "https://teams.live.com/meet/94": "teams",
+             "https://teams.microsoft.com/l/meetup-join/19%3a": "teams", "https://Meet.Google.com/abc-defg-hij": "meet",
+             # Somebody else's server, dressed up as one of these
+             "https://zoom.us.evil.example/j/1": None, "https://evil.example/zoom.us/j/1": None, "https://notzoom.us/j/1": None,
+             "https://zoom.us@evil.example/j/1": None, "https://evil.example\\@zoom.us/j/1": None, "https://[zoom.us": None, "": None}
+    assert {url: integrations.detect_platform(url) for url in links} == links
     assert integrations.find_join_url("Join: https://meet.google.com/abc-defg-hij now") == "https://meet.google.com/abc-defg-hij"
 
 
@@ -873,7 +878,7 @@ def test_meet_meeting_without_a_bot_moves_cancels_and_says_why_nothing_came(db, 
         return m.error
     assert held_13_hours_ago([{"name": "conferenceRecords/c9", "endTime": "2026-01-01T10:00:00Z", "recordings": []}]) == \
         "Nobody recorded this meeting in Google Meet."
-    assert "organizer" in held_13_hours_ago([])  # Google shows the call only to its organizer
+    assert "organiser" in held_13_hours_ago([])  # Google shows the call only to its organiser
 
 
 # ------------------------------------------------------------------ Zoom's own cloud recordings (no bot)

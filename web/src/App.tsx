@@ -62,8 +62,13 @@ if (signinNote) history.replaceState(null, "", location.pathname); // a reload m
 const KEYS = [["/", "Search your meetings"], ["k", "Play or pause the recording"], ["← →", "Skip back or forward 5 seconds"],
   ["Esc", "Close the form you opened"], ["?", "Show these shortcuts"]];
 
-/** The blue band at the top of every page. */
-export function Band({ title, sub, actions, children }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; children?: ReactNode }) {
+const useTitle = (page: string) => useEffect(() => { document.title = `${page} | EasyStepIn Notes`; }, [page]);
+
+/** The blue band at the top of every page. `tab` names the browser tab where the title isn't plain text or only greets. */
+export function Band({ title, tab = String(title), sub, actions, children }: {
+  title: ReactNode; tab?: string; sub?: ReactNode; actions?: ReactNode; children?: ReactNode;
+}) {
+  useTitle(tab);
   return (
     <div className="band">
       <div className="wrap">
@@ -98,7 +103,8 @@ const SAMPLE: Seg[] = [
 const NAMES: Record<string, string> = { S1: "Aman", S2: "Flo", S3: "Daniel" };
 
 function Login({ note }: { note: string | null }) {
-  const { data: p } = useApi<{ microsoft: boolean; google: boolean; dev: boolean }>("/auth/providers");
+  const { data: p, error } = useApi<{ microsoft: boolean; google: boolean; dev: boolean }>("/auth/providers");
+  useTitle("Sign in");
   const [email, setEmail] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [line, setLine] = useState(SAMPLE[5]);
@@ -114,6 +120,7 @@ function Login({ note }: { note: string | null }) {
         <h1>Meeting notes you can check</h1>
         <p className="muted">Sign in with your work account to see your meetings, decisions and tasks.</p>
         {note && <p className="error" role="alert">{note}</p>}
+        {error && <p className="error" role="alert">{error}</p>}
         <div className="sso">
           {p?.microsoft && <a className="btn primary" href="/auth/login/microsoft">Sign in with Microsoft</a>}
           {p?.google && <a className="btn" href="/auth/login/google">Sign in with Google</a>}
@@ -156,7 +163,7 @@ const NAV: [string, string, string][] = [ // path, label, icon
 
 export default function App() {
   const path = usePath();
-  const { data: me, loading, reload, setData } = useApi<Me>("/api/me");
+  const { data: me, error, loading, reload, setData } = useApi<Me>("/api/me");
   const uploads = useUploads();
   const help = useRef<HTMLDialogElement>(null);
   const [note, setNote] = useState(signinNote); // signed in already: connecting a calendar is a sign-in too
@@ -184,9 +191,11 @@ export default function App() {
     return () => removeEventListener("keydown", on);
   }, []);
 
-  if (loading && !me) return null;
+  if (loading && !me && !error) return null; // after an error the sign-in page stays, whatever is typed in it, while this tries again
   if (!me) return <Login note={note} />;
 
+  const signOut = () => api("/auth/logout", { method: "POST" }).then(() => { setNote(null); return reload(); })
+    .catch(() => setNote("Signing out didn't work, so you are still signed in. Check your connection and try again."));
   const current = (to: string) => (to === "/" ? path === "/" || path.startsWith("/meetings") : path.startsWith(to));
   const mid = path.match(/^\/meetings\/(\d+)/)?.[1];
 
@@ -213,8 +222,8 @@ export default function App() {
             ))}
           </nav>
           <div className="who">
-            <span>{me.name || me.email}</span>
-            <button className="link" onClick={async () => { await api("/auth/logout", { method: "POST" }); reload(); }}>Sign out</button>
+            <span title={me.name || me.email}>{me.name || me.email}</span>
+            <button className="link" onClick={signOut}>Sign out</button>
           </div>
         </div>
       </header>

@@ -1,5 +1,6 @@
 """End-to-end: upload -> worker -> notes, plus access control, Q&A grounding, dedupe, escalation, retention."""
 import json
+import re
 import shutil
 import subprocess
 import uuid
@@ -9,13 +10,15 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
+import pytest
 from authlib.integrations.base_client import MismatchingStateError, OAuthError
+from joserfc.errors import BadSignatureError
 
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select, update
 
 from app import ai, search, security, stt, worker
-from app.config import settings
+from app.config import WEB, settings
 from app.main import app
 from app.models import AIUsage, AuditLog, Job, Meeting, Org, Segment, User, engine, now
 from conftest import chat, fake_service, login, send
@@ -229,11 +232,61 @@ def test_meeting_date_is_the_office_day_and_bad_input_is_refused(wav, db):
     db.commit()
     drain(db)
     assert "DATE: 2026-12-10 (Thursday)" in seen[0]
-    assert upload(a, wav, started_at="last week").status_code == 422
+    for when in ("last week", "9999-12-31T23:59:59Z", "0001-01-01T00:00:00+14:00"):  # the last two can't be read back
+        assert upload(a, wav, started_at=when).status_code == 422, when
+        assert a.post("/api/calendar/events", json={"title": "x", "start": when}).status_code == 422, when
     for url in ("/api/meetings?offset=-1", "/api/meetings?limit=-1", "/api/admin/usage?days=-1", "/api/admin/audit?limit=-1"):
         assert a.get(url).status_code == 422, url
     pol = a.get("/api/admin/policy").json()
     assert a.put("/api/admin/policy", json=pol | {"consent_message": "x" * 501}).status_code == 422
+
+
+def test_an_address_is_one_plain_address(wav, db, monkeypatch):
+    """Two in one went round "no sharing outside the company": the notes were emailed to the first."""
+    stt.fake_segments, ai.fake_responder = TRANSCRIPT, notes_responder
+    a = login("a@plain.com")
+    mid = upload(a, wav, participants="b@plain.com c@plain.com;d@plain.com,\n o'neil+notes@plain.com ").json()["id"]
+    on_it = lambda: {x["email"] for x in a.get(f"/api/meetings/{mid}").json()["access"]}
+    people = {"a@plain.com", "b@plain.com", "c@plain.com", "d@plain.com", "o'neil+notes@plain.com"}
+    assert on_it() == people
+    drain(db)
+    sent = []
+    monkeypatch.setattr(worker.integrations, "send_email", lambda to, *_: sent.append(set(to)) or True)
+    share = lambda *emails: a.post(f"/api/meetings/{mid}/share", json={"emails": emails}).status_code
+    for bad in ("evil@out.com, x@plain.com", "evil@out.com x@plain.com", "evil@out.com\nBcc: x@plain.com", "<evil@out.com>x@plain.com",
+                '"evil@out.com"@plain.com', "x@@plain.com", "@plain.com", "x@plain.com."):
+        assert share("b@plain.com", bad) in (403, 422), bad
+    assert share() == 422 and share(" ") == 422  # nobody named must not mean everybody
+    drain(db)
+    assert on_it() == people and not sent
+    security.grant(db, db.get(Meeting, mid), "evil@out.com, x@plain.com", "viewer")  # kept from before, or from a calendar
+    db.commit()
+    worker.share_notes(db, mid)
+    assert sent == [people]
+
+
+def test_details_are_checked_without_the_recording(wav):
+    """The form asks first, so a mistyped address isn't found out only after 400 MB were sent."""
+    a = login("a@early.com")
+    ask = lambda **kw: a.post("/api/meetings", json={"upload": "0" * 32, "size": 1, "consent": True} | kw)
+    assert ask(participants="b@early.com").status_code == 409  # nothing wrong but the missing recording
+    for bad in ({"participants": "b@early"}, {"participants": "b@gmail.com"}, {"started_at": "0026-12-16T10:00:00Z"}, {"consent": False}):
+        assert ask(**bad).status_code == 422, bad
+
+
+def test_what_the_database_cannot_hold_is_refused_not_a_crash(wav):
+    a = login("a@hold.com")
+    mid = upload(a, wav).json()["id"]
+    policy = a.get("/api/admin/policy").json()
+    big, nul, half = 2 ** 63, "a\x00b", '"a\\ud800b"'  # a number too big, a character it has no room for, half a character
+    for r in (a.get(f"/api/meetings/{big}"), a.get(f"/api/meetings?offset={big}"), a.get(f"/api/search?q=x&meeting_id={2 ** 40}"),
+              a.get("/api/search", params={"q": nul}), a.patch(f"/api/meetings/{mid}", json={"title": nul}),
+              a.patch(f"/api/meetings/{mid}", content=f'{{"title": {half}}}', headers={"content-type": "application/json"}),
+              a.put("/api/admin/policy", json=policy | {"consent_message": nul * 20}), upload(a, wav, title=nul),
+              upload(a, wav, language="\x00")):
+        assert r.status_code == 422 and "can't be" in r.json()["detail"], (r.request.url, r.text)
+        assert r.headers["x-frame-options"] == "DENY"
+    assert a.get(f"/api/meetings/{mid}").json()["title"] == "standup"
 
 
 def test_unreadable_upload_is_refused_and_not_kept(wav, db):
@@ -284,6 +337,19 @@ def test_too_much_data_is_refused_before_it_is_stored(wav, monkeypatch):
     monkeypatch.setattr(shutil, "disk_usage", lambda p: shutil._ntuple_diskusage(10, 10, 0))
     assert a.put(f"{url}?at=0", content=b"x").status_code == 507  # the database needs room on this disk too
     assert set(worker.storage().iterdir()) == before
+
+
+@pytest.mark.skipif(not WEB.exists(), reason="the web app isn't built")
+def test_web_files_are_kept_by_the_browser_and_odd_addresses_do_no_harm():
+    c = TestClient(app)
+    page = c.get("/meetings/12")
+    assert page.status_code == 200 and page.headers["cache-control"] == "no-cache"
+    script = re.search(r'/assets/[^"]+[.]js', page.text)[0]
+    assert "max-age=31536000" in c.get(script).headers["cache-control"]  # its name changes whenever it does
+    assert c.get("/assets/gone-12345678.js").status_code == 404  # an update removed it: a page would be run as a script
+    for odd in ("%00", "a" * 300, "a/" * 2000):
+        assert c.get(f"/{odd}").text == page.text, odd
+        assert c.get(f"/assets/{odd}").status_code == 404, odd
 
 
 def test_recording_is_never_served_as_a_web_page(wav):
@@ -547,6 +613,7 @@ def test_sign_in_trouble_comes_back_as_a_reason(monkeypatch, db):
     for provider, answer, reason in [
         ("microsoft", OAuthError("access_denied"), "cancelled"), ("microsoft", MismatchingStateError(), "expired"),
         ("google", httpx.ConnectError("down"), "failed"),
+        ("microsoft", BadSignatureError(), "failed"), ("google", ValueError("not a token at all"), "failed"),
         ("google", {"userinfo": {"email": "new@trouble.com", "email_verified": False}}, "unverified"),
         ("microsoft", {"userinfo": {"email": "off@trouble.com"}}, "disabled"),
     ]:
@@ -575,8 +642,10 @@ def test_an_organisation_can_use_its_own_ai_provider_and_key(wav, db, monkeypatc
     wrong = [{"provider": "deepseek", "model": "deepseek-flash", "key": "k", "url": "https://evil.example/v1"},
              {"provider": "qwen", "model": "qwen4-max", "key": "k", "url": "https://evil.example/v1"},
              {"provider": "qwen", "model": "qwen4-max", "key": "k", "url": "http://ws.maas.aliyuncs.com/v1"},
-             {"provider": "nobody", "model": "m", "key": "k"}, {"provider": "deepseek", "model": "two words", "key": "k"}]
-    assert [a.put("/api/admin/ai", json=w).status_code for w in wrong] == [422] * 5 and not seen  # nothing was called
+             {"provider": "nobody", "model": "m", "key": "k"}, {"provider": "deepseek", "model": "two words", "key": "k"},
+             {"provider": "deepseek", "model": "m" * 81, "key": "k"},  # the usage table keeps 80 characters
+             {"provider": "qwen", "model": "qwen4-max", "key": "k", "url": "https://["}]
+    assert [a.put("/api/admin/ai", json=w).status_code for w in wrong] == [422] * 7 and not seen  # nothing was called
 
     r = a.put("/api/admin/ai", json={"provider": "deepseek", "model": "deepseek-flash", "key": "sk-org-secret-9876"})
     assert r.status_code == 200, r.text

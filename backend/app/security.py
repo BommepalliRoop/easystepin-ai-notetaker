@@ -176,11 +176,11 @@ async def callback(provider: str, request: Request, db=Depends(get_db)):
         if not email or (provider == "google" and not info.get("email_verified")):
             raise HTTPException(403, "Verified email required")
         sign_in(db, request, email, info.get("name", ""), provider, token.get("refresh_token"))
-    except (OAuthError, httpx.HTTPError) as e:  # cancelled, came back too late, or the provider didn't answer
-        log.warning("sign-in with %s failed: %s", provider, e)
-        return RedirectResponse(f"/?signin={STOPPED.get(getattr(e, 'error', None), 'failed')}")
     except HTTPException as e:
         return RedirectResponse(f"/?signin={REFUSED.get(e.detail, 'failed')}")
+    except Exception as e:  # noqa: BLE001 - cancelled, came back too late, no answer, or a token that fails its checks
+        log.warning("sign-in with %s failed: %s", provider, e, exc_info=not isinstance(e, (OAuthError, httpx.HTTPError)))
+        return RedirectResponse(f"/?signin={STOPPED.get(getattr(e, 'error', None), 'failed')}")
     return RedirectResponse("/")
 
 

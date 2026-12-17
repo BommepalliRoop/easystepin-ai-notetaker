@@ -1,13 +1,13 @@
 """HTTP API + static web app.  Run: uvicorn app.main:app --app-dir backend"""
 import json
 import logging
+import re
 import shutil
 import time
 import unicodedata
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
-from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Annotated, Literal
@@ -16,15 +16,15 @@ import httpx
 from cryptography.fernet import InvalidToken
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
-from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, StringConstraints, field_validator
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, field_validator
 from sqlalchemy import case, delete, func, select, text
+from sqlalchemy.exc import DataError
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import ai, export, integrations, notes as notes_mod, pricing, search, security, stt, worker
 from .config import WEB, settings
 from .models import (DEFAULT_POLICY, AIUsage, AuditLog, CalendarEvent, Job, LLMCache, Meeting, MeetingAccess, Org, Segment,
-                     User, audit, get_db, init_db, now)
+                     User, audit, get_db, init_db, now, plausible)
 from .security import current_user, grant, meeting_for, readable_ids, require_admin
 from .security import router as auth_router
 from .text import forms, words as split_words
@@ -113,6 +113,14 @@ def vendor_failed(request: Request, exc):
 def ai_failed(request: Request, exc):
     log.error("AI call failed: %s", exc)
     return JSONResponse({"detail": "The AI service couldn't answer. Try again in a minute."}, 502)
+
+
+@app.exception_handler(DataError)
+@app.exception_handler(UnicodeEncodeError)
+def unfit(request: Request, exc):
+    """The database can't hold it: a mistake in the request, not a crash of ours."""
+    log.warning("refused %s %r: %s", request.method, request.url.path, getattr(exc, "orig", exc))
+    return JSONResponse({"detail": "That can't be handled: a number is too large, or a character isn't allowed."}, 422)
 
 
 @app.get("/healthz")
@@ -208,12 +216,12 @@ def search_meetings(q: str, meeting_id: int | None = None, user: User = Depends(
 
 
 def _emails(raw: str | list | None) -> list[str]:
-    items = raw if isinstance(raw, list) else (raw or "").replace(";", ",").split(",")
+    items = raw if isinstance(raw, list) else re.split(r"[,;\s]+", raw or "")
     out = []
     for e in items:
         e = e.strip().lower()
         if e:
-            if "@" not in e or len(e) > 320:
+            if not integrations.EMAIL.fullmatch(e) or len(e) > 320:
                 raise HTTPException(422, f"Invalid email: {e}")
             out.append(e)
     return list(dict.fromkeys(out))
@@ -226,6 +234,7 @@ AUDIO_TYPES = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav", "
                ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".mkv": "video/x-matroska",
                ".avi": "video/x-msvideo", ".3gp": "video/3gpp"}
 UploadKey = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]  # picked by the browser, new for each upload
+When = Annotated[datetime, AfterValidator(plausible)]
 
 
 def _part(user: User, key: str) -> Path:
@@ -274,7 +283,7 @@ class NewMeeting(BaseModel):
     participants: str = ""
     language: str = Field("", max_length=10)
     consent: bool = False
-    started_at: datetime | None = None
+    started_at: When | None = None
 
 
 @app.post("/api/meetings")
@@ -426,11 +435,14 @@ class MeetingPatch(BaseModel):
 
 @app.patch("/api/meetings/{mid}")
 def patch_meeting(mid: int, body: MeetingPatch, user: User = Depends(current_user), db=Depends(get_db)):
+    """Names for the speakers sent only (blank = no name), under a row lock: two people naming speakers keep both names."""
     m = meeting_for(db, user, mid, need="editor")
+    db.refresh(m, with_for_update=True)
     if body.title is not None:
         m.title = body.title.strip() or m.title
     if body.speaker_map is not None:
-        m.speaker_map = {k[:20]: v.strip()[:100] for k, v in body.speaker_map.items() if v.strip()}
+        names = m.speaker_map | {k[:20]: v.strip()[:100] for k, v in body.speaker_map.items()}
+        m.speaker_map = {k: v for k, v in names.items() if v}
     worker.enqueue(db, "reindex", meeting_id=m.id)
     audit(db, user, "edit_meeting", f"meeting:{m.id}")
     db.commit()
@@ -516,6 +528,8 @@ def share(mid: int, body: ShareBody, request: Request, user: User = Depends(curr
     m = meeting_for(db, user, mid, need="owner")
     org = db.get(Org, user.org_id)
     emails = _emails(body.emails)
+    if not emails:
+        raise HTTPException(422, "Enter at least one email address")
     if not org.pol("share_external") and any(not e.endswith("@" + org.domain) for e in emails):
         raise HTTPException(403, "Sharing outside the organisation is disabled by policy")
     for e in emails:
@@ -699,7 +713,7 @@ def calendar_sync(user: User = Depends(current_user), db=Depends(get_db)):
 
 class NewEvent(BaseModel):
     title: str = Field(max_length=300)
-    start: datetime
+    start: When
     minutes: int = Field(30, ge=5, le=600)
     attendees: list[str] = []
     record: bool = True
@@ -765,7 +779,7 @@ def put_policy(body: Policy, request: Request, admin: User = Depends(require_adm
 
 # ------------------------------------------------------------------ the organisation's own AI provider
 
-Model = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100, pattern=r"^\S*$")]
+Model = Annotated[str, StringConstraints(strip_whitespace=True, max_length=80, pattern=r"^\S*$")]  # as AIUsage.model
 
 
 class AIChoice(BaseModel):
@@ -800,13 +814,12 @@ def put_ai(body: AIChoice, request: Request, admin: User = Depends(require_admin
     if not name:
         raise HTTPException(422, "Pick one of the listed AI providers")
     hosts = ai.PROVIDERS.get(body.provider, {}).get("hosts")
-    at = urlsplit(body.url)
     # Only the provider's own domain, or for "own" a server listed in OWN_AI_SERVERS: any address would let an admin
     # make the server call machines inside its network
     if body.provider == "own":
         if body.url.rstrip("/") not in ai.own_servers():
             raise HTTPException(422, "Pick one of the servers listed in the server's OWN_AI_SERVERS")
-    elif body.url and not (hosts and at.scheme == "https" and (at.hostname or "").endswith(hosts)):
+    elif body.url and not (hosts and re.match(rf"https://[\w.-]+{re.escape(hosts)}(/|$)", body.url, re.I)):
         raise HTTPException(422, f"The address must start with https:// and end in {hosts}" if hosts else f"{name} takes no address")
     try:  # a saved key goes only to the provider and address it was entered for
         saved = security.decrypt(old["key"]) if (old.get("provider"), old.get("url", "")) == (body.provider, body.url) else None
@@ -938,14 +951,16 @@ async def recall_webhook(request: Request, db=Depends(get_db)):
 # ------------------------------------------------------------------ web app (built React bundle)
 
 if WEB.exists():
-    app.mount("/assets", StaticFiles(directory=WEB / "assets"), name="assets")
-
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str):
-        if path.startswith(("api/", "auth/", "webhooks/")):
-            raise HTTPException(404)
-        f = (WEB / path).resolve()
-        if path and f.is_file() and WEB in f.parents:
-            hashed = path.startswith("assets/")  # Vite fingerprints these, so they never change
+        try:
+            f = (WEB / path).resolve()
+            ours = f.is_file() and WEB in f.parents
+        except (OSError, ValueError):  # no file can have such a name
+            ours = False
+        if ours:
+            hashed = f.parent == WEB / "assets"  # Vite fingerprints these, so they never change
             return FileResponse(f, headers={"cache-control": "public, max-age=31536000, immutable" if hashed else "no-cache"})
+        if path.startswith(("api/", "auth/", "webhooks/", "assets/")):  # a script that is gone must not get the page instead
+            raise HTTPException(404)
         return FileResponse(WEB / "index.html", headers={"cache-control": "no-cache"})

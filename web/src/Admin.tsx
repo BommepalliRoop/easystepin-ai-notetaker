@@ -87,7 +87,7 @@ function UsageTab() {
           </div>
         )}
       </div>
-      <div className="list" style={{ overflowX: "auto" }}>
+      <div className="list" tabIndex={0} role="region" aria-label="AI usage by task and model">
         <table>
           <thead><tr><th>Task</th><th>Model</th><th className="num">Calls</th><th className="num">Input tokens</th><th className="num">Cache reads</th>
             <th className="num">Output tokens</th><th className="num">Audio min</th><th className="num">Avg latency</th><th className="num">Cost</th></tr></thead>
@@ -289,7 +289,7 @@ function AuditTab() {
     <>
       {error && <p className="error">{error}</p>}
       {!data && !error && <Wait rows={5} />}
-      <div className="list" style={{ overflowX: "auto" }}>
+      <div className="list" tabIndex={0} role="region" aria-label="Audit log">
         <table>
           <thead><tr><th>When</th><th>Who</th><th>Action</th><th>On</th><th>Details</th></tr></thead>
           <tbody>{data?.map((a, i) => (
