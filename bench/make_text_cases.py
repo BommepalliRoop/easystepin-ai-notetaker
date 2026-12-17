@@ -81,6 +81,80 @@ TENGLISH = ("Sprint planning", {"S1": "Anil", "S2": "Divya", "S3": "Ravi"}, [
     ("Get the test cases ready", "Divya", "Monday")],
     ["Move the release to next Tuesday so testing gets time"])
 
+# For bench/decisions_bench.py. In these three nothing is decided.
+CHECK_IN = ("Support check-in", {"S1": "Meena", "S2": "Ravi", "S3": "Priya"}, [
+    ("S1", "Hi all, Meena here. Let's go round quickly."),
+    ("S2", "Ravi here. Chat volume was normal this week, about two hundred a day."),
+    ("S3", "Hi, it's Priya. Email replies are back under four hours since the new templates went in."),
+    ("S1", "Good. Anything on the refund backlog?"),
+    ("S2", "It's at thirty eight, it was sixty last Friday. It's going down on its own."),
+    ("S3", "The help center search got a few complaints, mostly from people on tablets."),
+    ("S1", "Is that new?"),
+    ("S3", "No, we've had those since summer."),
+    ("S2", "Someone asked whether we'd ever do phone support. I said I didn't know."),
+    ("S1", "Neither do I, honestly. That's a budget question for next year."),
+    ("S3", "Nothing else from me."),
+    ("S1", "Same here. Thanks both, have a good weekend."),
+], [], [])
+
+IDEAS = ("Ideas for the spring campaign", {"S1": "Karen", "S2": "Daniel", "S3": "Flo"}, [
+    ("S1", "Hi, Karen here. Today is only about collecting ideas for spring."),
+    ("S2", "Daniel here. We could do a photo contest, those went well two years ago."),
+    ("S3", "Flo here. Or a discount for teams that switch from the monthly to the yearly plan."),
+    ("S1", "I like the contest more, but it's a lot of work to judge."),
+    ("S2", "We could let customers vote."),
+    ("S3", "Votes get gamed, we saw that with the logo poll."),
+    ("S1", "True. What about a webinar series?"),
+    ("S2", "Maybe. The last one had forty people, which isn't much."),
+    ("S3", "It depends on the speaker, I think."),
+    ("S1", "Okay, these are all good. I have the contest, the discount and the webinars on my list."),
+    ("S2", "Do we know the budget yet?"),
+    ("S1", "Not yet, finance hasn't said anything. Thanks, that's it for today."),
+], [], [])
+
+HINDI_STATUS = ("Training update", {"S1": "Rajesh", "S2": "Pooja"}, [
+    ("S1", "नमस्ते, मैं राजेश हूँ। ट्रेनिंग का हाल बताइए।"),
+    ("S2", "मैं पूजा हूँ। इस महीने अठारह लोगों ने ट्रेनिंग पूरी की, पिछले महीने बारह थे।"),
+    ("S1", "अच्छा। लोग क्या कह रहे हैं?"),
+    ("S2", "ज़्यादातर को वीडियो पसंद आए, पर कुछ को लगता है कि वे बहुत लंबे हैं।"),
+    ("S1", "हाँ, यह मैंने भी सुना है।"),
+    ("S2", "एक सवाल आया था कि क्या ट्रेनिंग तेलुगु में भी होगी।"),
+    ("S1", "पता नहीं, अभी इस पर कोई बात नहीं हुई है।"),
+    ("S2", "बाक़ी सब वैसा ही चल रहा है।"),
+    ("S1", "ठीक है, धन्यवाद।"),
+], [], [])
+
+# In these two the group settles things without saying "decide" or "agreed".
+QUIET = ("Customer day planning", {"S1": "Anil", "S2": "Divya", "S3": "Kiran"}, [
+    ("S1", "Anil here. Two weeks to the customer day, so let's sort out what's open."),
+    ("S2", "Hi, Divya. We have sixty two sign-ups so far."),
+    ("S3", "Kiran here. Do we do it at the office or at the hotel?"),
+    ("S2", "The office only takes fifty."),
+    ("S1", "Hotel, then."),
+    ("S3", "Good, they still have the big room."),
+    ("S2", "Lunch was a bit slow last year, by the way."),
+    ("S3", "That was the buffet line."),
+    ("S2", "And the talks, do we record them?"),
+    ("S1", "Last time nobody watched the recordings."),
+    ("S3", "Right, it was eleven views or so."),
+    ("S1", "Then no recordings this year."),
+    ("S2", "Fine by me."),
+    ("S1", "Great, thanks both."),
+], [], ["Hold the customer day at the hotel", "Do not record the talks this year"])
+
+HINDI_QUIET = ("Holiday hours", {"S1": "Imran", "S2": "Lakshmi"}, [
+    ("S1", "मैं इमरान हूँ। त्योहार की छुट्टियों की बात करते हैं।"),
+    ("S2", "मैं लक्ष्मी हूँ। सोमवार को ऑफिस खुला रखें या बंद?"),
+    ("S1", "पिछले साल सोमवार को कोई ग्राहक नहीं आया था।"),
+    ("S2", "तो बंद रखते हैं।"),
+    ("S1", "हाँ, ठीक है।"),
+    ("S2", "फ़ोन लाइन का क्या करें?"),
+    ("S1", "वह चालू रहेगी, इमरजेंसी के लिए।"),
+    ("S2", "अच्छा। कैंटीन वाले पूछ रहे थे कि कितने लोग आएँगे।"),
+    ("S1", "अभी पता नहीं।"),
+    ("S2", "ठीक है, धन्यवाद।"),
+], [], ["Keep the office closed on Monday", "Keep the phone line on for emergencies"])
+
 PEOPLE = {"S1": "Roop", "S2": "Ravi", "S3": "Priya", "S4": "Meena"}
 TASKS = [("update the onboarding emails", "Friday"), ("send the invoice report to finance", "Monday"),
          ("fix the search timeout on the reports page", "Thursday"), ("book the venue for the team offsite", "tomorrow"),

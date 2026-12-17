@@ -495,6 +495,21 @@ The 180-minute meetings now have 4 decisions (run 09) and 6 (run 13) against 4 r
 - Run 13's 2 made-up decisions ("The team agreed to continue monitoring…").
 - Only English: a deadline stated in another language stays a decision.
 
+## Decisions nobody made (run 17)
+
+Run 13's 3-hour meeting had 2 made-up decisions, both from part 4 of 8, where nothing was decided ("The team agreed to
+continue monitoring the admin panel…"). Runs 09 and 13 sent Qwen3-32B 12 such parts. It left the list of decisions
+empty in 3; in 7 it wrote a task or a deadline there, which the app's checks drop, in 1 the 2 made-up decisions, and in
+1 "No specific decisions were made during this segment of the meeting."
+
+**What is tested.** A new wording of the decisions rule in the app's instructions: a report of how work is going is not
+a decision, and when nothing was decided the list stays empty. `bench/decisions_bench.py` sends the app's own requests
+(the 13 of the long meetings are the same, byte for byte, as run 13's) with the old wording and with the new one.
+
+**The pass mark, set before the run.** The new wording goes in only if both hold:
+- it loses no more real decisions than the old one;
+- it shows fewer made-up ones, and the old wording does show some. If it shows none either, this run can't tell.
+
 ## The checks of 15 December, on the saved notes (run 18)
 
 Three changes to the notes' checks, replayed on the saved notes of runs 07, 08, 09 and 13 with each meeting's lines
@@ -673,5 +688,7 @@ This is an upper bound:
 - `15_decision_repeats_check.py` and `.txt`: the saved notes of runs 07, 08, 09 and 13 with repeated tasks (run 15)
   and stated deadlines (run 16) dropped from the decisions, and repeated tasks dropped from the key points
   (15 December, see `docs/STATUS.md`), and its output.
+- `17_run.py` and `17_plan.json`: what run 17 does in the notebook, and which cases it asks (no results yet). Its
+  `cases.diff` is the change to `bench/make_text_cases.py` that came with these files
 - `18_checks_replay.py` and `.txt`: the saved notes of runs 07, 08, 09 and 13 through the checks of 15 December
   (run 18), and its output.
