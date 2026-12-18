@@ -566,7 +566,8 @@ def teams_speaker_timeline(access: str, recs: list[dict], lengths=()) -> list[tu
         turns = []
         if t := next((t for t in transcripts if t["contentCorrelationId"] == rec["contentCorrelationId"]), None):
             shift = (_parse(t["createdDateTime"]) - _parse(rec["createdDateTime"])).total_seconds()  # transcribing can start first
-            vtt = _graph(access, f"{path}/{t['id']}/content").text  # WebVTT, each line tagged <v Speaker Name>
+            # WebVTT, each line tagged <v Speaker Name>. Graph answers 400 "Invalid format '*/*'" unless the format is named.
+            vtt = _graph(access, f"{path}/{t['id']}/content", **{"$format": "text/vtt"}).text
             turns = [(n, _secs(a) + shift, _secs(b) + shift) for a, b, v in _TEAMS_CUE.findall(vtt)
                      if (n := " ".join(html.unescape(v).split())[:100])]
         parts.append((turns, (_parse(rec["endDateTime"]) - _parse(rec["createdDateTime"])).total_seconds()))
