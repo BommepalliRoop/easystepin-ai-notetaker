@@ -21,7 +21,7 @@ from sqlalchemy import delete, func, or_, select, update
 from . import ai, integrations, notes, stt
 from .config import settings
 from .models import (AuditLog, CalendarEvent, Chunk, Job, LLMCache, Meeting, MeetingAccess, Org, Segment, User, audit,
-                     engine, init_db, now, SessionLocal)
+                     engine, init_db, now, plausible, SessionLocal)
 from .pricing import stt_cost
 from .search import index_meeting
 from .security import decrypt, encrypt, grant
@@ -76,19 +76,27 @@ def reclaim(db, grace_s: int = 30):
 
 def _failed(db, j: Job, error: str, say: str = "Something went wrong while processing this meeting."):
     """`error` is for whoever runs the system; `say` is what people see on the meeting."""
-    j.last_error = error[:2000]
+    j.status, j.last_error = "failed", error[:2000]
     if j.attempts < MAX_ATTEMPTS:
         j.status, j.run_after = "queued", now() + timedelta(seconds=30 * 2 ** j.attempts)
-        m = db.get(Meeting, j.payload.get("meeting_id") or 0)
+    if mid := j.payload.get("meeting_id"):
+        try:
+            with db.begin_nested():
+                _show_failure(db, j, mid, say)
+        except Exception:  # noqa: BLE001 - one meeting that can't be read must not stop the worker for everyone
+            log.exception("meeting %s can't show that job %s failed", mid, j.id)
+
+
+def _show_failure(db, j: Job, mid: int, say: str):
+    if j.status == "queued":
+        m = db.get(Meeting, mid)
         if m and j.kind == "process_meeting" and m.status == "processing":  # say so, instead of timing a step that stopped
             m.progress = {**(m.progress or {"steps": []}), "retry_at": j.run_after.isoformat()}
         return
-    j.status = "failed"
-    if j.kind == "share_notes" and (m := db.get(Meeting, j.payload["meeting_id"])):
+    if j.kind == "share_notes" and (m := db.get(Meeting, mid)):
         email_failed(m, "Sending failed three times. Use Share to send them again.")
-    if mid := j.payload.get("meeting_id"):
-        # a failed email must not turn finished notes into a failed meeting
-        db.execute(update(Meeting).where(Meeting.id == mid, Meeting.status != "ready").values(status="failed", error=say))
+    # a failed email must not turn finished notes into a failed meeting
+    db.execute(update(Meeting).where(Meeting.id == mid, Meeting.status != "ready").values(status="failed", error=say))
 
 
 def enqueue_periodic(db, kind: str, every_s: float):
@@ -331,8 +339,7 @@ def share_notes(db, meeting_id: int, by_user_id: int | None = None, emails: list
         to = [owner.email]
     else:
         to = list(db.scalars(select(MeetingAccess.email).where(MeetingAccess.meeting_id == m.id)))
-    if not org.pol("share_external"):
-        to = [e for e in to if e.endswith("@" + org.domain)]
+    to = [e for e in to if integrations.EMAIL.fullmatch(e) and (org.pol("share_external") or e.endswith("@" + org.domain))]
     subject, html_body, text_body = integrations.render_notes_email(
         m, m.notes or {}, f"{settings().base_url}/meetings/{m.id}", m.speaker_map or {})
     sender = db.get(User, by_user_id) if by_user_id else owner  # who shared it by hand, else the meeting's owner
@@ -416,8 +423,8 @@ def sync_calendars(db):
             except Exception:  # noqa: BLE001 - the app shows the same message
                 log.exception("could not tell user %s their calendar is disconnected", u.id)
         except Exception:  # noqa: BLE001 - one user's failure must not stop the others
+            db.rollback()  # first: after a failed write, even reading u.id raises again
             log.exception("calendar sync failed for user %s", u.id)
-            db.rollback()
 
 
 class CalendarLost(Exception):
@@ -450,8 +457,8 @@ def sync_user_calendar(db, u: User):
             _sync_event(db, u, org, ev)
             db.commit()  # per event: keeps every booked bot on record and releases the per-meeting lock
         except Exception as e:  # noqa: BLE001 - one bad event must not block the rest; retried next sync
-            log.exception("calendar event sync failed for user %s", u.id)
             db.rollback()
+            log.exception("calendar event sync failed for user %s", u.id)
             if isinstance(e, integrations.httpx.HTTPStatusError) and e.response.status_code == 507:
                 no_bot_free(db)
     if len(events) < 250:  # complete list: anything missing was cancelled, or moved out of the window
@@ -465,8 +472,8 @@ def sync_user_calendar(db, u: User):
                     db.delete(row)
                     db.commit()
                 except Exception:  # noqa: BLE001
-                    log.exception("could not cancel bot for event %s", row.id)
                     db.rollback()
+                    log.exception("could not cancel bot for event %s", row.id)
 
 
 def no_bot_free(db):
@@ -483,7 +490,8 @@ def _sync_event(db, u: User, org: Org, ev: dict):
         row = CalendarEvent(org_id=u.org_id, user_id=u.id, external_id=ev["external_id"],
                             record=org.pol("auto_join") == "all")
         db.add(row)
-    row.title, row.start, row.end, row.attendees = ev["title"], ev["start"], ev["end"], ev["attendees"]
+    row.title, row.attendees = (ev["title"] or "Meeting")[:300], ev["attendees"]
+    row.start, row.end = plausible(ev["start"]), plausible(ev["end"])  # else this one invitation is left out
     row.join_url, row.platform = ev["join_url"], integrations.detect_platform(ev["join_url"])
     if org.pol("auto_join") == "off":
         row.record = False
@@ -805,7 +813,7 @@ def _fetch_meet(db, m: Meeting) -> str | None:
     """Downloads the recording once Meet has saved it. Until then, returns what to tell people if it never comes."""
     access, calls = _meet_calls(db, m)
     if not calls:
-        return ("No Google Meet call was found for this meeting. Google shows it only to the meeting's organizer, who needs to "
+        return ("No Google Meet call was found for this meeting. Google shows it only to the meeting's organiser, who needs to "
                 "sign in to EasyStepIn Notes with Google, or sign out and in again if they signed in before Meet recordings were set up.")
     if m.status == "scheduled":
         m.status = "recording"

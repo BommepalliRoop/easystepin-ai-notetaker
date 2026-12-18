@@ -8,13 +8,13 @@ import shutil
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import docx
 import httpx
 import pytest
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 
 from app import ai, integrations, notes, search, stt, worker
 from app.models import AIUsage, CalendarEvent, Job, Meeting, MeetingAccess, Org, Segment, SessionLocal, User, now
@@ -122,6 +122,23 @@ def test_reschedule_seen_first_by_a_new_attendee_leaves_one_bot(cal, db):
     cal.sync(b)  # has not seen the old time, so books the new one
     cal.sync(a)
     assert len(cal.created) - len(cal.cancelled) == 1 and len(meetings(db, "race.com")) == 1
+
+
+def test_one_odd_invitation_does_not_stop_anyones_calendar(cal, db):
+    """Anyone can send one. A title of over 300 letters ended the sync for that person and everyone after them."""
+    (a, b), clients = team("odd.com", 2)
+    start = now() + timedelta(hours=2)
+    unfit, endless, long, untitled = (event(a, start, [a], n) | {"external_id": f"odd-{n}"} | odd for n, odd in [
+        (800, {"external_id": "x" * 301}), (801, {"end": datetime(9999, 12, 31, 23, 59, 59, tzinfo=timezone.utc)}),
+        (802, {"title": "x" * 400}), (803, {"title": None})])
+    cal.events |= {a: [unfit, endless, long, untitled], b: [event(b, start, [b], 804)]}
+    worker.sync_calendars(db)
+    worker.sync_calendars(db)  # the second time reads back what the first one kept
+    titles = lambda who: {e["title"] for e in clients[who].get("/api/calendar").json()}
+    assert (titles(a), titles(b)) == ({"x" * 300, "Meeting"}, {"Sprint planning"})
+    cal.events[a] = [long]  # the untitled one was cancelled
+    worker.sync_calendars(db)
+    assert titles(a) == {"x" * 300}
 
 
 def test_recurring_calls_on_one_link_get_one_record_each(cal, db):
@@ -490,6 +507,27 @@ def test_dead_worker_is_detected_but_a_slow_one_is_left_alone(db):
     db.commit()
 
 
+def test_a_meeting_that_cannot_be_read_does_not_stop_the_worker(db):
+    """An upload dated 9999 did this: the worker died on it at every start, and no company got its notes."""
+    (a,), _ = team("unreadable.com", 1)
+    drain(db)
+    bad, good = ready_meeting(db, a, [a]), ready_meeting(db, a, [a])
+    db.execute(text("update meetings set started_at = '10000-01-01 12:00+00' where id = :id"), {"id": bad.id})
+    died, third, after = (Job(payload={"meeting_id": m.id}, **kw) for m, kw in [
+        (bad, {"kind": "process_meeting", "status": "running", "attempts": 1, "locked_at": now() - timedelta(hours=2)}),
+        (bad, {"kind": "share_notes", "attempts": 2}), (good, {"kind": "reindex"})])
+    db.add_all([died, third, after])
+    db.commit()
+    with SessionLocal()() as fresh:  # as after a restart: nothing is remembered from before
+        drain(fresh)
+    for j in (died, third, after):
+        db.refresh(j)
+    assert (died.status, third.status, after.status) == ("queued", "failed", "done")
+    db.execute(delete(Job).where(Job.id == died.id))
+    db.execute(delete(Meeting).where(Meeting.id == bad.id))
+    db.commit()
+
+
 def test_stopped_worker_finishes_its_job_first(db, monkeypatch):
     """Updating the app must not throw away a transcription that is being paid for."""
     done = []
@@ -820,6 +858,19 @@ def test_two_people_editing_tasks_at_once_keep_both_changes(db):
     assert [x.get("done") for x in m.notes["action_items"]] == [True] * 6 + [None]
 
 
+def test_people_naming_speakers_at_once_keep_every_name(db):
+    (a,), clients = team("names.com", 1)
+    m = ready_meeting(db, a, [a], speaker_map={"S9": "Wrong"})
+
+    def call(tag):
+        return clients[a].patch(f"/api/meetings/{m.id}", json={"speaker_map": {tag: f" Person {tag} "}}).status_code
+    with ThreadPoolExecutor(6) as pool:
+        assert set(pool.map(call, [f"S{i}" for i in range(1, 7)])) == {200}
+    assert clients[a].patch(f"/api/meetings/{m.id}", json={"title": "Plan", "speaker_map": {"S9": " "}}).status_code == 200  # blank = no name
+    db.refresh(m)
+    assert m.title == "Plan" and m.speaker_map == {f"S{i}": f"Person S{i}" for i in range(1, 7)}
+
+
 def test_who_may_change_a_task_and_what_is_kept(db):
     (a, b), clients = team("taskrules.com", 2)
     m = tasks_meeting(db, a, b)
@@ -879,6 +930,8 @@ def test_no_free_notetaker_is_explained_and_tried_again(cal, db, monkeypatch):
     job = db.scalar(select(Job).where(Job.kind == "sync_calendars", Job.status == "queued"))
     assert job and job.run_after < now() + timedelta(seconds=40)  # the meeting is about to start: don't wait 10 minutes
     assert not meetings(db, "busy.com")  # no record without a notetaker
+    db.delete(job)  # or, after a pause of 30 seconds, it runs in the middle of another test
+    db.commit()
 
 
 def test_notetaker_not_set_up_says_so(monkeypatch):

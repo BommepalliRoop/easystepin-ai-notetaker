@@ -1,0 +1,17 @@
+diff --git a/backend/app/notes.py b/backend/app/notes.py
+index df92c1d..9b6a887 100644
+--- a/backend/app/notes.py
++++ b/backend/app/notes.py
+@@ -47,8 +47,10 @@ WHAT TO EXTRACT
+ - summary: 3-6 sentences (max 120 words): purpose, main outcomes, and what happens next.
+ - key_points: the important discussion points (max 10), each one sentence.
+ - decisions: only things the group explicitly agreed, approved, chose or concluded. A proposal, idea or
+-  option that was merely discussed is NOT a decision. Report where things stood at the END of the meeting: when a
+-  decision, date, owner or number is corrected or withdrawn later, give only the final version and cite the correction.
++  option that was merely discussed is NOT a decision, and neither is a report of how work is going ("the warehouse
++  ships on time"). Many meetings, and many parts of a long one, decide nothing: then return an empty list. Report where
++  things stood at the END of the meeting: when a decision, date, owner or number is corrected or withdrawn later, give
++  only the final version and cite the correction.
+ - action_items: a concrete task someone committed to ("I'll send the deck") or was clearly asked to do
+   and accepted ("Rahul, can you fix the build?" - "Sure"). Start `task` with a verb. Not tasks: requests that were
+   declined, jokes, hypotheticals ("if we had time I'd..."), and work that is already done.

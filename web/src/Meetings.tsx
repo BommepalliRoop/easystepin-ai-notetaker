@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, LANGS, fmtClock, fmtDate, fmtDay, fmtMinutes, fmtTime, isoDay, navigate, useApi } from "./api";
+import { api, LANGS, fmtClock, fmtDate, fmtDay, fmtMinutes, fmtTime, isoDay, localNow, navigate, useApi } from "./api";
 import { A, Band, notetakerOff, Wait, type Me } from "./App";
 import { greeting, Overview, useAhead } from "./Home";
 import { Answer, type QA } from "./Pages";
@@ -31,11 +31,19 @@ const unfit = (f: File, me: Me) =>
 
 function Upload({ me, send, close }: { me: Me; send: Send; close: () => void }) {
   const [files, setFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState("");
   const err = files.map((f) => unfit(f, me)).filter(Boolean).join("\n");
-  const submit = (e: React.FormEvent<HTMLFormElement>) => {
+  const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const { file: _, ...details } = Object.fromEntries(new FormData(e.currentTarget));
     details.started_at = new Date(String(details.started_at)).toISOString(); // the picker has no time zone
+    setBusy(true);
+    try { // the server checks the details before it looks for the recording: a typo shows now, not after the whole upload
+      await api("/api/meetings", { body: { ...details, upload: "0".repeat(32), size: 1 } });
+    } catch (x: any) {
+      if (x.status === 422) { setRefused(x.message); setBusy(false); return; }
+    }
     send(files, details);
     close();
   };
@@ -50,7 +58,7 @@ function Upload({ me, send, close }: { me: Me; send: Send; close: () => void }) 
         </div>
         <div>
           <label htmlFor="started_at">When the meeting took place</label>
-          <input id="started_at" name="started_at" type="datetime-local" required defaultValue={`${isoDay(new Date())}T${new Date().toTimeString().slice(0, 5)}`} />
+          <input id="started_at" name="started_at" type="datetime-local" required defaultValue={localNow()} min="2000-01-01T00:00" max={`${isoDay(new Date())}T23:59`} />
           <p className="small muted" style={{ margin: "4px 0 0" }}>Deadlines such as “by Friday” are worked out from this date.</p>
         </div>
         {files.length < 2 && <div>
@@ -74,8 +82,8 @@ function Upload({ me, send, close }: { me: Me; send: Send; close: () => void }) 
         Everyone in this recording agreed to it being recorded, transcribed and summarised by AI.
       </label>
       <p className="small muted">Participants get read access and, if your organisation enables it, the notes by email.</p>
-      {err && <p className="error" role="alert" style={{ whiteSpace: "pre-line" }}>{err}</p>}
-      <button className="primary" disabled={!!err}>Upload and create notes</button>
+      {(err || refused) && <p className="error" role="alert" style={{ whiteSpace: "pre-line" }}>{err || refused}</p>}
+      <button className="primary" disabled={!!err || busy}>{busy ? "Checking…" : "Upload and create notes"}</button>
     </form>
   );
 }
@@ -170,7 +178,7 @@ export default function Meetings({ me, send }: { me: Me; send: Send }) {
 
   return (
     <>
-      <Band title={greeting(me)} sub={ahead.line || "Everything you attended or that was shared with you."}
+      <Band title={greeting(me)} tab="Meetings" sub={ahead.line || "Everything you attended or that was shared with you."}
         actions={<>
           <button className="ghost" onClick={() => setDrawer(drawer === "bot" ? null : "bot")} aria-expanded={drawer === "bot"}
             aria-keyshortcuts={drawer === "bot" ? "Escape" : undefined}>Send notetaker</button>

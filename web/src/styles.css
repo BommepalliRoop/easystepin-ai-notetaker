@@ -27,7 +27,8 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; }
 html { scrollbar-gutter: stable; scroll-padding-top: calc(var(--top) + 16px); }
-body { font: 400 16px/1.5 var(--sans); color: var(--ink); background: var(--bg); -webkit-font-smoothing: antialiased; }
+body { font: 400 16px/1.5 var(--sans); color: var(--ink); background: var(--bg); -webkit-font-smoothing: antialiased;
+  overflow-wrap: anywhere; } /* a word wider than the screen breaks; other words don't */
 a { color: var(--blue); text-underline-offset: 3px; }
 h1 { font-size: 36px; line-height: 1.12; font-weight: 500; margin: 0; letter-spacing: -0.015em; text-wrap: balance; }
 h2 { font-size: 20px; line-height: 1.3; font-weight: 600; margin: 0 0 12px; }
@@ -55,7 +56,9 @@ main > .wrap > .panel, main > .wrap > .note, main > .wrap > .alert, main > .wrap
 .top nav a:hover { color: var(--blue); }
 .top nav a[aria-current] { color: var(--blue); font-weight: 600; border-bottom-color: var(--lime); }
 .top nav svg { display: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.who { display: flex; align-items: center; gap: 14px; font-size: 15px; color: var(--muted); white-space: nowrap; }
+.who { display: flex; align-items: center; gap: 14px; font-size: 15px; color: var(--muted); white-space: nowrap; min-width: 0; }
+.who span { overflow: hidden; text-overflow: ellipsis; } /* a long name gives way, never Sign out */
+.who button { flex: none; }
 
 /* ---- the band: the company site's navy-to-sapphire, with the rings its logo and home page share */
 .band { color: #fff; padding: 38px 0 34px; background:
@@ -89,6 +92,7 @@ button.danger:hover { background: var(--coral-soft); border-color: var(--coral-i
 .link, .link:hover { border: 0; background: none; padding: 0; min-height: 24px; }
 .link:hover { text-decoration: underline; text-underline-offset: 3px; }
 input, select, textarea { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--field-line); border-radius: 8px; padding: 8px 12px; width: 100%; min-height: 40px; }
+select { height: max(40px, 2.5em); } /* Safari ignores min-height on a list box */
 input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; margin: 2px 0 0; accent-color: var(--blue); flex: none; cursor: pointer; }
 input[type="file"] { padding: 4px; }
 ::file-selector-button { font: inherit; font-weight: 500; color: var(--blue); background: var(--sky); border: 0; border-radius: 5px; padding: 4px 14px; margin-right: 12px; cursor: pointer; }
@@ -110,6 +114,7 @@ progress { display: block; width: 100%; height: 10px; margin: 4px 0 14px; accent
 .uploads progress, .uploads .row { margin: 8px 0; }
 .error, .alert { background: var(--coral-soft); color: var(--ink); padding: 11px 16px; margin: 12px 0; border-radius: 8px; }
 .note { background: var(--sky); padding: 11px 16px; border-radius: 8px; }
+.stay { position: sticky; top: calc(var(--top) + 8px); z-index: 6; } /* in sight wherever on the page you are */
 /* boxes only where they do a job: content is a plain section under a thin line, a form you opened is tinted,
    and the one white card is the timeline sitting on the blue band */
 .panel { border-top: 1px solid var(--line); padding-top: 20px; }
@@ -266,7 +271,7 @@ mark { background: var(--lime-soft); color: inherit; border-radius: 2px; } /* a 
 
 /* ---- admin */
 .list { overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; font-size: 15px; margin-top: 12px; }
+table { width: 100%; border-collapse: collapse; font-size: 15px; margin-top: 12px; overflow-wrap: normal; }
 th, td { text-align: left; padding: 11px 16px 11px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { font-weight: 500; color: var(--muted); }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }

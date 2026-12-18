@@ -21,12 +21,19 @@ def now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def plausible(d: datetime) -> datetime:
+    """For dates from outside. Near the years 1 and 9999 one can be stored, but not read back in the office's time zone."""
+    if not 1900 <= d.year <= 2100:
+        raise ValueError("Pick a date between 1900 and 2100")
+    return d
+
+
 # Org-level policy. Admins edit it in the Admin screen; every key has a safe default.
 DEFAULT_POLICY = {
     "auto_join": "organizer_opt_in",  # off | organizer_opt_in | all
     "consent_message": (
         "EasyStepIn Notes is recording and transcribing this meeting to produce notes. "
-        "Tell the organizer if you do not consent and the recording will be stopped."
+        "Tell the organiser if you do not consent and the recording will be stopped."
     ),
     "audio_retention_days": 7,  # raw audio is the most sensitive and least useful artefact
     "transcript_retention_days": 365,

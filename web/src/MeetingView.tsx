@@ -40,6 +40,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
   const [editing, setEditing] = useState<number | null>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const playhead = useRef<HTMLDivElement>(null);
+  const asked = useRef(""); // the language picked last: an answer for an earlier pick comes too late
   const [live, setLive] = useState<number | null>(null); // the line being played
   const [follow, setFollow] = useState(true);
 
@@ -115,7 +116,10 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
   const tell = (x: Error) => setMsg(x.message);
   const done = (text: string) => { setMsg(text); setTimeout(() => setMsg((x) => (x === text ? null : x)), 4000); }; // a confirmation fades; an error stays
   const save = (patch: Partial<Pick<Meeting, "title" | "speaker_map">>) =>
-    api(`/api/meetings/${m.id}`, { method: "PATCH", body: patch }).then(() => { done("Saved."); setData((d) => d && { ...d, ...patch }); }).catch(tell);
+    api(`/api/meetings/${m.id}`, { method: "PATCH", body: patch }).then(() => {
+      done("Saved."); // only the names sent: someone else may have named other speakers meanwhile
+      setData((d) => d && { ...d, ...patch, speaker_map: { ...d.speaker_map, ...patch.speaker_map } });
+    }).catch(tell);
   const saveTask = (i: number, change: Partial<Action>) =>
     api<Action>(`/api/meetings/${m.id}/action-items/${i}`, { method: "PATCH", body: { was: m.notes!.action_items[i].task, ...change } }).then((a) => {
       setMsg(null); setEditing(null);
@@ -129,18 +133,22 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
     ...(notes?.decisions ?? []).map((d) => ({ kind: "decision" as const, seg: d.refs[0], text: d.text })),
     ...(notes?.action_items ?? []).map((a) => ({ kind: "task" as const, seg: a.refs[0], text: `${name(a.owner)}: ${a.task}` })),
   ];
+  const original = () => { asked.current = ""; setLang(""); setTranslated(null); };
   const doTranslate = async (l: string) => {
-    setLang(l);
-    if (!l) { setTranslated(null); return; }
-    setMsg("Translating…");
-    try { setTranslated(await api(`/api/meetings/${m.id}/translate`, { body: { lang: l } })); setMsg(null); }
-    catch (x: any) { setMsg(x.message); }
+    if (!l) { original(); setMsg(null); return; }
+    asked.current = l; setLang(l); setMsg("Translating…");
+    try {
+      const t = await api<Notes>(`/api/meetings/${m.id}/translate`, { body: { lang: l } });
+      if (asked.current === l) { setTranslated(t); setMsg(null); }
+    } catch (x: any) {
+      if (asked.current === l) { original(); tell(x); }
+    }
   };
 
   const again = (language?: string) => { // a language = write the transcript again too
     const lose = [m.notes && "the notes, with any tasks you edited or ticked off", language !== undefined && m.segments.length > 0 && "the transcript and speaker names"].filter(Boolean);
     if (lose.length && !confirm(`This replaces ${lose.join(", and ")}. Continue?`)) return;
-    api(`/api/meetings/${m.id}/reprocess`, { method: "POST", ...(language !== undefined && { body: { language } }) }).then(reload).catch(tell);
+    api(`/api/meetings/${m.id}/reprocess`, { method: "POST", ...(language !== undefined && { body: { language } }) }).then(() => { original(); return reload(); }).catch(tell);
   };
   const manage = (
     <section className="small muted noprint">
@@ -199,11 +207,16 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
     <>
       <img className="letterhead" src="/brand/logo.png" alt="EasyStepIn" />
       <Band
+        tab={m.title}
         title={canEdit
           ? <textarea key={m.title} className="title" rows={1} aria-label="Meeting title" defaultValue={m.title} maxLength={300}
               ref={grow} onInput={(e) => grow(e.currentTarget)} // key: the notes' title arrives while the page is open
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
-              onBlur={(e) => e.target.value !== m.title && save({ title: e.target.value })} />
+              onBlur={(e) => {
+                const title = e.target.value.trim();
+                if (!title) { e.target.value = m.title; grow(e.target); } // a meeting keeps its title
+                else if (title !== m.title) save({ title });
+              }} />
           : m.title}
         sub={<>
           {m.status !== "ready" && <Status s={m.status} step={m.step} />}
@@ -233,11 +246,11 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
         <div className="panel noprint">
           <Ribbon segs={m.segments} duration={m.duration_s} pins={pins} onJump={jump} playhead={m.has_audio ? playhead : undefined} label={(tag) => (canEdit
             ? <input key={m.speaker_map[tag]} aria-label={`Name for speaker ${tag.slice(1)}`} defaultValue={m.speaker_map[tag] ?? ""} placeholder={`Speaker ${tag.slice(1)}`}
-                maxLength={100} onBlur={(e) => e.target.value !== (m.speaker_map[tag] ?? "") && save({ speaker_map: { ...m.speaker_map, [tag]: e.target.value } })} />
+                maxLength={100} onBlur={(e) => e.target.value !== (m.speaker_map[tag] ?? "") && save({ speaker_map: { [tag]: e.target.value } })} />
             : <span className="clip" title={name(tag)}>{name(tag)}</span>)} />
         </div>
       )}
-      {msg && <p className="note" role="status">{msg}</p>}
+      {msg && <p className="note stay" role="status">{msg}</p>}
       {panel === "share" && <Share m={m} me={me} onDone={(text) => { setPanel(null); reload(); done(text); }} onChange={reload} />}
 
       {m.status === "failed" && (<>
@@ -250,7 +263,7 @@ export default function MeetingView({ id, me }: { id: number; me: Me }) {
           <h2>{inCall ? "Recording in progress" : m.status === "scheduled" ? (noBot ? "Waiting for the meeting" : "Notetaker scheduled") : "Creating your notes"}</h2>
           <Progress m={m} />
           <p className="muted">
-            {noBot && (inCall || m.status === "scheduled") ? "Someone in the call must press Record in the meeting app, unless the organizer turned on "
+            {noBot && (inCall || m.status === "scheduled") ? "Someone in the call must press Record in the meeting app, unless the organiser turned on "
                 + "auto-recording. Notes are created once the app has saved the recording."
               : inCall ? "The notetaker is in the meeting. Notes are created automatically when it ends."
               : m.status === "scheduled" ? "The notetaker will join when the meeting starts."
@@ -358,7 +371,7 @@ function TaskEdit({ a, speakers, name, onSave, onCancel }: { a: Action; speakers
           <div><label htmlFor="eo">Owner</label>
             <input id="eo" name="owner" defaultValue={a.owner ? name(a.owner) : ""} list="owners" placeholder="Unassigned" maxLength={100} />
             <datalist id="owners">{speakers.map((t) => <option key={t} value={name(t)} />)}</datalist></div>
-          <div><label htmlFor="ed">Due</label><input id="ed" name="due" type="date" defaultValue={a.due ?? ""} /></div>
+          <div><label htmlFor="ed">Due</label><input id="ed" name="due" type="date" min="2000-01-01" defaultValue={a.due ?? ""} /></div>
         </div>
         <div className="row"><button className="primary">Save task</button><button type="button" onClick={onCancel} aria-keyshortcuts="Escape">Cancel</button></div>
       </form>
