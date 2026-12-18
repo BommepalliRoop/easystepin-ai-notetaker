@@ -690,5 +690,7 @@ This is an upper bound:
   (15 December, see `docs/STATUS.md`), and its output.
 - `17_run.py` and `17_plan.json`: what run 17 does in the notebook, and which cases it asks (no results yet). Its
   `cases.diff` is the change to `bench/make_text_cases.py` that came with these files
+- `17_notes_prompt.diff`: the new decisions rule as a change to `backend/app/notes.py`, ready to apply with
+  `git apply` if run 17 passes. Not applied: the app still has the old rule.
 - `18_checks_replay.py` and `.txt`: the saved notes of runs 07, 08, 09 and 13 through the checks of 15 December
   (run 18), and its output.
