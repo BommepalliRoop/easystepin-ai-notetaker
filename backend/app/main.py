@@ -506,11 +506,9 @@ def reprocess(mid: int, body: Reprocess | None = None, user: User = Depends(curr
     if m.audio_path or has_text:
         m.status, m.notes = "queued", None
         worker.enqueue(db, "process_meeting", meeting_id=m.id)
-    elif m.source == "bot":  # the download failed, or Teams' recording turned up late: try again
-        m.status = "recording"
+    elif m.source == "bot":  # the download failed, or the recording turned up late: try again. With no bot, Meet's and
+        m.status = "recording"  # Zoom's own checks look again, and the job only fetches Teams' recording
         worker.enqueue(db, "fetch_bot_recording", meeting_id=m.id)
-    elif m.source == "bot":  # no bot: the meeting app recorded it, and the worker's next look tries again
-        m.status = "recording"
     else:
         raise HTTPException(409, "The recording is no longer available")
     db.commit()
