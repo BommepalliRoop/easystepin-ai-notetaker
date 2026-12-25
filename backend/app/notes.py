@@ -569,7 +569,7 @@ def extract(db, *, rows, speaker_map, title, when: datetime, participants, out_l
         return _merge_parts(outs)
 
     # The checks compare the notes' words with what was said, so they need both in one language. A notes language an
-    # admin fixed is often the meeting's own. ponytail: Whisper names a language in full ("english"): checks stay off.
+    # admin fixed is often the meeting's own.
     def code(lang: str | None) -> str:  # "en_us", "en-IN" -> "en"
         return (lang or "").lower().replace("_", "-").split("-")[0]
     same_lang = out_lang in ("auto", "") or code(out_lang) == code(spoken)

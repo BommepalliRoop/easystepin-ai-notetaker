@@ -1,10 +1,10 @@
-# Where the work stands (17 December 2026)
+# Where the work stands (25 December 2026)
 
 ## Start here on another computer
 
 Everything is on GitHub; nothing is kept only on the first Mac, except the two things below.
 
-1. Clone the repository. The newest work is on branch `app-testing-fixes`, or on `main` once its pull request is merged.
+1. Clone the repository. The newest work is on `main`, and on any branch in "Branches" below that isn't merged yet.
 2. Set up as in `README.md`, "Try it in two minutes" (Python 3.12, Node 24, ffmpeg), then run the tests:
    `.venv/bin/python -m pytest -q`. `scripts/demo.py` starts the app with made-up meetings.
 3. Read `CLAUDE.md` for the rules, then "Next steps" below.
@@ -143,13 +143,14 @@ nothing about the 32B's quality.
 - The grounding check when the notes language is fixed (fixed on 15 December, branch
   `claude/compassionate-goldberg-h5ucis`): it and the date check now stay on when the fixed language is the one
   speech-to-text heard, such as English notes for an English meeting. Still off when they differ (English notes of a
-  Hindi meeting), and with Whisper (`openai_compat`), which names the language in full ("english"). Replayed on the
-  saved English notes of runs 07, 09 and 13 (run 18 in `bench/results/kaggle/README.md`): 0 to 7 items a meeting are
-  now marked "check this", mostly key points that sum up many lines and a few that cite the wrong lines, and none of
-  the 11 meetings asks the stronger model again. Lines in another script, such as Hindi between English lines, are
-  left out of both checks: they share no words with English notes. Without that, run 07's Hindi and English meeting,
-  heard as English, would have 2 of 6 items marked and ask the stronger model again, and run 08's Hindi and Telugu
-  meetings every item. Hindi written in Latin letters is still compared, and would be marked.
+  Hindi meeting). With Whisper (`openai_compat`) they were always off, because it names the language in full
+  ("english") and the app compares codes ("en"); since 25 December the app's ten languages are turned into codes.
+  Replayed on the saved English notes of runs 07, 09 and 13 (run 18 in `bench/results/kaggle/README.md`): 0 to 7 items
+  a meeting are now marked "check this", mostly key points that sum up many lines and a few that cite the wrong lines,
+  and none of the 11 meetings asks the stronger model again. Lines in another script, such as Hindi between English
+  lines, are left out of both checks: they share no words with English notes. Without that, run 07's Hindi and English
+  meeting, heard as English, would have 2 of 6 items marked and ask the stronger model again, and run 08's Hindi and
+  Telugu meetings every item. Hindi written in Latin letters is still compared, and would be marked.
 - A stated deadline that the model didn't make a task (fixed on 15 December, branch
   `claude/compassionate-goldberg-h5ucis`): it was dropped from the decisions and then was nowhere in the notes. Now
   it moves to the key points. Replayed on the saved notes of runs 07, 08, 09 and 13: the decisions are unchanged, and
@@ -231,7 +232,8 @@ and Telugu notes aren't marked as such for screen readers; the audit page shows 
 | `claude/zoom-recordings-2b1dac` | The same for Zoom cloud recordings, through a Server-to-Server OAuth app | 2 commits, 125 tests pass, in `main` through `meeting-recordings` |
 | `meeting-recordings` | The three above merged together, on top of `self-hosted-llm`, and notes emailed from the sender's own Microsoft mailbox (`Mail.Send`) | Merged into `main` (pull request #2), 132 tests pass, the web app builds |
 | `claude/compassionate-goldberg-h5ucis` | Notes that Microsoft won't send go by SMTP, and the owner is told when they can't go at all; dates in the notes checked against what was said; the checks kept on for English notes of an English meeting, and off for lines in another script; a stated deadline kept as a key point; merged with `main`'s 15 December key point fix; recordings stopped and started again joined, also a Zoom meeting started again, broken downloads deleted, a nearly full disk never filled | Merged into `main` (pull request #3), 141 tests pass, the web app builds |
-| `app-testing-fixes` | The fixes and test scripts of 16 and 17 December, and the benchmark for made-up decisions | Pull request open, 154 tests pass, the web app builds |
+| `app-testing-fixes` | The fixes and test scripts of 16 and 17 December, and the benchmark for made-up decisions | Merged into `main` (pull request #4), 154 tests pass, the web app builds |
+| `claude/compassionate-goldberg-h5ucis`, again from 25 December | Whisper's language names turned into codes, so the notes' checks stay on with Whisper | Not merged, 155 tests pass |
 
 The three recording branches are cut from `self-hosted-llm`; `meeting-recordings` combines them. Why they exist:
 the owner didn't want to depend on Recall.ai, a paid bot service. Instead, the meeting platform records the meeting

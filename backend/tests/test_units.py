@@ -717,6 +717,25 @@ def test_checks_stay_on_when_the_fixed_notes_language_is_the_one_spoken(db):
     assert flags("hi") == flags(None) == ["high", "high"]  # off: nothing to compare English notes with
 
 
+def test_whisper_gives_the_language_as_a_code_so_the_checks_stay_on(monkeypatch, tmp_path):
+    """Whisper servers name the language in full ("english", Groq "English"), the other services give a code ("en").
+    The notes' checks compare it with the code an admin fixed, so with Whisper they were always off."""
+    import openai
+    real, heard = openai.OpenAI, {}
+    whisper = httpx.MockTransport(lambda r: httpx.Response(200, json={
+        "task": "transcribe", "language": heard["language"], "duration": 2.0, "text": "Fine by me.",
+        "segments": [{"id": 0, "start": 0.0, "end": 2.0, "text": " Fine by me."}]}))
+    monkeypatch.setattr(openai, "OpenAI", lambda **kw: real(**kw, http_client=httpx.Client(transport=whisper)))
+    monkeypatch.setattr(config.settings(), "openai_stt_api_key", "whisper")
+    (audio := tmp_path / "meeting.wav").write_bytes(b"RIFF")
+
+    def language(name):
+        heard["language"] = name
+        return stt._openai_compat(audio, None).language
+    assert [language(n) for n in ("english", "English", "hindi", "en")] == ["en", "en", "hi", "en"]
+    assert [language(n) for n in ("spanish", None)] == ["spanish", None]  # not one of the app's languages: kept
+
+
 def test_lines_in_another_script_are_not_compared_with_english_notes():
     """A meeting that mixes Hindi and English, heard as English: a Hindi line has no words to match English notes."""
     lines = ["Hi Lekha, Rishi here. The office internet is still not working.",

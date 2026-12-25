@@ -333,6 +333,12 @@ def _sarvam(path: Path, language: str | None, terms: list[str] = ()) -> Transcri
     return Transcript(segs, {"od": "or"}.get(found, found) or None, _sarvam_key(language))
 
 
+# Whisper servers name the language in full ("english", "English"); the app uses codes, as the other services do.
+# These are the app's own languages (LANGS in web/src/api.ts); any other name is kept as given.
+_CODES = dict(zip("english hindi tamil telugu kannada marathi bengali german french japanese".split(),
+                  "en hi ta te kn mr bn de fr ja".split()))
+
+
 def _openai_compat(path: Path, language: str | None, terms: list[str] = ()) -> Transcript:
     """Groq / OpenAI / self-hosted Whisper servers. No diarization: every segment is S1."""
     import openai
@@ -342,7 +348,8 @@ def _openai_compat(path: Path, language: str | None, terms: list[str] = ()) -> T
         r = client.audio.transcriptions.create(model=s.openai_stt_model, file=f, response_format="verbose_json",
                                                **({"language": language} if language else {}))
     segs = [Seg("S1", x.start, x.end, x.text.strip()) for x in (r.segments or []) if x.text.strip()]
-    return Transcript(segs, getattr(r, "language", None), f"openai_compat:{s.openai_stt_model}")
+    lang = getattr(r, "language", None)
+    return Transcript(segs, _CODES.get((lang or "").lower(), lang), f"openai_compat:{s.openai_stt_model}")
 
 
 fake_segments: list[dict] = []  # tests may set this instead of writing a sidecar file
